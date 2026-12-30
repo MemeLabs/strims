@@ -103,6 +103,9 @@ internal open class Field<T>(initial: T, private val check: (T) -> Phrase?) {
   private var checked by mutableStateOf<Checked<T>?>(null)
   private var sent = false
 
+  /** Whether it can be edited. If not, nothing is wrong with it, as the reader couldn't put it right. */
+  var enabled by mutableStateOf(true)
+
   /** Where a refused form finds the input. */
   val anchor = Anchor()
 
@@ -114,11 +117,11 @@ internal open class Field<T>(initial: T, private val check: (T) -> Phrase?) {
     }
 
   val problem: Phrase?
-    get() = check(value)
+    get() = if (enabled) check(value) else null
 
   /** What was wrong when last checked, unless another field has put it right. */
   val error: Phrase?
-    get() = checked?.let { (value, problem) -> problem?.takeIf { check(value) != null } }
+    get() = checked?.let { (value, wrong) -> wrong?.takeIf { enabled && check(value) != null } }
 
   val dirty: Boolean
     get() = value != saved
@@ -130,6 +133,11 @@ internal open class Field<T>(initial: T, private val check: (T) -> Phrase?) {
   /** The input lost the focus. */
   open fun leave() {
     if (!sent) judge()
+  }
+
+  /** Forgets the error. */
+  fun clearError() {
+    checked = null
   }
 
   /** The form was sent. */

@@ -4,6 +4,7 @@
 package gg.strims.app.ui
 
 import android.os.SystemClock
+import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -39,6 +40,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -61,6 +63,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionOnScreen
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
@@ -68,6 +71,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -120,10 +124,12 @@ fun <T> SelectBox(
   initiallyOpen: Boolean = false,
 ) {
   val menu = remember { MenuState(initiallyOpen) }
+  // A screen reader reads the menu only once it has the focus, which the text typed in would keep.
+  val searches = searchable && !touchExploration()
   var query by remember { mutableStateOf("") }
   val focus = LocalFocusManager.current
   val selected = options.find { it.first == value }?.second
-  val found = if (searchable) options.filter { it.second.matches(query) } else options
+  val found = if (searches) options.filter { it.second.matches(query) } else options
   val leave = {
     if (menu.open) {
       menu.open = false
@@ -133,25 +139,28 @@ fun <T> SelectBox(
   }
   val close = {
     leave()
-    if (searchable) focus.clearFocus()
+    if (searches) focus.clearFocus()
   }
   val pick = { i: Int ->
     onChange(found[i].first)
     close()
   }
+  val shown = selected ?: placeholder
   Box(Modifier.menuField(menu)) {
     Row(
       modifier
         .fillMaxWidth()
         .field()
-        .semantics { contentDescription = label }
+        .semantics {
+          contentDescription = label
+          stateDescription = shown
+        }
         .clickable(role = Role.DropdownList) { if (menu.open) close() else menu.tap() }
         .padding(vertical = 2.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      val shown = selected ?: placeholder
       val color = if (selected == null) Colors.inputPlaceholder else Colors.inputText
-      if (menu.open && searchable) {
+      if (menu.open && searches) {
         val typing = remember { FocusRequester() }
         var focused by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) { typing.requestFocus() }
@@ -184,7 +193,7 @@ fun <T> SelectBox(
     if (menu.open) {
       val chosen = if (query.isBlank()) found.indexOfFirst { it.first == value } else 0
       // A menu that is typed in leaves the keyboard to its field.
-      OptionMenu(found.map { it.second }, chosen, loading, size, menu, !searchable, close, pick)
+      OptionMenu(found.map { it.second }, chosen, loading, size, menu, !searches, close, pick)
     }
   }
 }
@@ -208,6 +217,9 @@ fun TagBox(
   val presses = remember { MutableInteractionSource() }
   var focused by remember { mutableStateOf(false) }
   val word = typed.trim()
+  // A menu that opened by itself would take a screen reader from the text, so there the arrow opens it.
+  val explores = touchExploration()
+  val open = { menu.open = !explores }
   val offered = options.filter { it !in tags && it.matches(word) }
   val creates = word.isNotEmpty() && (options + tags).none { it.equals(word, ignoreCase = true) }
   val pick = { i: Int ->
@@ -215,8 +227,8 @@ fun TagBox(
     onType("")
     menu.open = false
   }
-  LaunchedEffect(presses) {
-    presses.interactions.collect { if (it is PressInteraction.Release) menu.open = true }
+  LaunchedEffect(presses, explores) {
+    presses.interactions.collect { if (it is PressInteraction.Release) open() }
   }
   if (initiallyOpen) LaunchedEffect(Unit) { typing.requestFocus() }
   Box(Modifier.menuField(menu)) {
@@ -224,9 +236,9 @@ fun TagBox(
       Modifier.fillMaxWidth()
         .field()
         // Not clickable, which a screen reader would stop at beside the text field.
-        .pointerInput(menu) {
+        .pointerInput(menu, explores) {
           detectTapGestures {
-            menu.tap()
+            if (!explores) menu.tap()
             typing.requestFocus()
           }
         }
@@ -244,7 +256,7 @@ fun TagBox(
           typed,
           {
             onType(it)
-            menu.open = true
+            open()
           },
           modifier
             .weight(1f)
@@ -253,7 +265,7 @@ fun TagBox(
             .focusRequester(typing)
             .onFocusChanged {
               if (it.isFocused) {
-                menu.open = true
+                open()
               } else if (focused) {
                 menu.open = false
                 onType("")
@@ -276,6 +288,7 @@ fun TagBox(
             KeyboardActions(
               onDone = {
                 if (word.isEmpty()) defaultKeyboardAction(ImeAction.Done)
+                else if (explores) menu.open = true
                 else if (creates || offered.isNotEmpty()) pick(0)
               }
             ),
@@ -290,11 +303,14 @@ fun TagBox(
             .size(18.dp),
         )
       }
-      Icon(Icons.chevronDown, Modifier.padding(horizontal = 8.dp).size(18.dp))
+      val opens =
+        if (!explores) Modifier
+        else Modifier.clickable(role = Role.DropdownList) { menu.open = true }.describedAs(R.string.common_showOptions)
+      Icon(Icons.chevronDown, opens.padding(horizontal = 8.dp).size(18.dp))
     }
     if (menu.open) {
       val names = if (creates) offered + tr(R.string.common_createOption, "name" to word) else offered
-      OptionMenu(names, if (word.isEmpty()) -1 else 0, loading, 16.sp, menu, false, { menu.open = false }, pick)
+      OptionMenu(names, if (word.isEmpty()) -1 else 0, loading, 16.sp, menu, explores, { menu.open = false }, pick)
     }
   }
 }
@@ -375,6 +391,18 @@ private class MenuPosition(private val above: Float, private val below: Float) :
     val rises = popupContentSize.height > below && above > below
     return IntOffset(anchorBounds.left, if (rises) anchorBounds.top - popupContentSize.height else anchorBounds.bottom)
   }
+}
+
+/** Whether a screen reader reads what is touched, and swipes from each thing to the next. */
+@Composable
+internal fun touchExploration(): Boolean {
+  val manager = LocalContext.current.getSystemService(AccessibilityManager::class.java)
+  return produceState(manager.isTouchExplorationEnabled, manager) {
+      val listener = AccessibilityManager.TouchExplorationStateChangeListener { value = it }
+      manager.addTouchExplorationStateChangeListener(listener)
+      awaitDispose { manager.removeTouchExplorationStateChangeListener(listener) }
+    }
+    .value
 }
 
 /** The [names] to pick from, the [chosen] one marked and in view, under or over [menu]'s field. */

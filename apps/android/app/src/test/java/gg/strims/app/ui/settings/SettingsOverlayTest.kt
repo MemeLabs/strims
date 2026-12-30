@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -33,6 +34,9 @@ class SettingsOverlayTest {
 
   private val open = mutableStateOf(true)
   private var closed = 0
+  private val pulls = mutableListOf<Boolean>()
+
+  private val restoration = StateRestorationTester(compose)
 
   @Before
   fun show() {
@@ -44,8 +48,8 @@ class SettingsOverlayTest {
       }
     val scope = CoroutineScope(Dispatchers.Unconfined)
     val frontend = Frontend(RpcClient { silent })
-    compose.setContent {
-      SettingsOverlay(open.value, frontend, scope, ChatOnLeft(false) {}, { closed++ }, Page.Appearance)
+    restoration.setContent {
+      SettingsOverlay(open.value, frontend, scope, ChatOnLeft(false) {}, { closed++ }, Page.Appearance, pulls::add)
     }
   }
 
@@ -67,6 +71,11 @@ class SettingsOverlayTest {
   private fun assertNav(open: Boolean) =
     compose.onNodeWithContentDescription("Close menu").run { if (open) assertExists() else assertDoesNotExist() }
 
+  private fun back() {
+    compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+    compose.waitForIdle()
+  }
+
   @Test
   fun `the sections open by a drag from their edge, not from the page`() {
     drag(Offset(200f, 500f), Offset(180f, 0f))
@@ -85,6 +94,7 @@ class SettingsOverlayTest {
     drag(Offset(200f, 25f), Offset(0f, 150f))
     assertEquals(0, closed)
     title.assertIsDisplayed()
+    assertEquals(listOf(true, false), pulls)
     assertEquals(0f, compose.onNodeWithContentDescription("Close settings").fetchSemanticsNode().positionInRoot.y)
     drag(Offset(200f, 25f), Offset(0f, 260f))
     assertEquals(1, closed)
@@ -92,13 +102,18 @@ class SettingsOverlayTest {
 
   @Test
   fun `back goes to the sections and then out`() {
-    fun back() {
-      compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
-      compose.waitForIdle()
-    }
     back()
     assertNav(open = true)
     assertEquals(0, closed)
+    back()
+    assertEquals(1, closed)
+  }
+
+  @Test
+  fun `the settings are where they were in a new window`() {
+    back()
+    restoration.emulateSavedInstanceStateRestore()
+    assertNav(open = true)
     back()
     assertEquals(1, closed)
   }

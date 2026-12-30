@@ -3,6 +3,14 @@
 
 package gg.strims.app.ui.settings
 
+import android.content.Context
+import android.graphics.Rect
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityManager
+import android.view.inspector.WindowInspector
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -13,12 +21,14 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -35,6 +45,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider.getApplicationContext
 import gg.strims.app.Phrase
 import gg.strims.app.R
 import gg.strims.app.ui.LandingPage
@@ -44,13 +55,19 @@ import gg.strims.app.ui.TextInput
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowViewGroup
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -264,6 +281,113 @@ class FormTest {
     text("Network").assertDoesNotExist()
     compose.onNodeWithText("Lobby").performClick()
     assertEquals(2, network.value)
+  }
+
+  private fun windows(): List<View> {
+    compose.waitForIdle()
+    return WindowInspector.getGlobalWindowViews()
+  }
+
+  private val View.params
+    get() = layoutParams as WindowManager.LayoutParams
+
+  private fun menuWindow() = windows().single { it.params.type >= WindowManager.LayoutParams.FIRST_SUB_WINDOW }
+
+  private fun menuTakesFocus() = menuWindow().params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE == 0
+
+  @Test
+  @Config(shadows = [CoveredView::class])
+  fun `a menu fits between the bars and the keyboard`() {
+    CoveredView.keyboard = 0
+    compose.setContent {
+      FormGroup(form) {
+        Box(Modifier.height(340.dp))
+        SelectRow("Network", form.field(1), (1..40).map { it to "Item $it" })
+      }
+    }
+    val field = compose.onNodeWithContentDescription("Network").fetchSemanticsNode().boundsInWindow
+    compose.onNodeWithText("Item 1").performClick()
+    assertTrue(menuWindow().params.y >= field.bottom)
+    compose.onNodeWithText("Item 2").performClick()
+
+    CoveredView.keyboard = 300
+    compose.onNodeWithText("Item 2").performClick()
+    val menu = menuWindow()
+    assertTrue(menu.params.y >= 0)
+    assertTrue(menu.params.y + menu.height <= field.top)
+  }
+
+  /** A view in a window whose bottom a keyboard may cover. */
+  @Implements(ViewGroup::class)
+  class CoveredView : ShadowViewGroup() {
+    @Implementation
+    public override fun getWindowVisibleDisplayFrame(outRect: Rect) {
+      super.getWindowVisibleDisplayFrame(outRect)
+      outRect.bottom -= keyboard
+    }
+
+    companion object {
+      var keyboard = 0
+    }
+  }
+
+  private fun explore() {
+    val manager = getApplicationContext<Context>().getSystemService(AccessibilityManager::class.java)
+    shadowOf(manager).setTouchExplorationEnabled(true)
+  }
+
+  @Test
+  fun `a screen reader gets to a list's menu`() {
+    val network = form.field(3)
+    show { SelectRow("Network", network, options) }
+    compose.onNodeWithText("Late night").performClick()
+    assertFalse(menuTakesFocus())
+    compose.onNodeWithText("Lobby").performClick()
+
+    explore()
+    compose.waitForIdle()
+    val field = compose.onNodeWithContentDescription("Network")
+    field.assert(hasStateDescription("Lobby")).performClick()
+    assertTrue(menuTakesFocus())
+    compose.onNodeWithText("Café").performClick()
+    assertEquals(1, network.value)
+    field.assert(hasStateDescription("Café"))
+  }
+
+  @Test
+  fun `a screen reader stays in a tag's text until it asks for the menu`() {
+    explore()
+    val tags = form.tags()
+    show { TagsRow("Tags", tags, listOf("comfy", "music")) }
+    text("Tags").performClick().performTextInput("mus")
+    compose.onNodeWithText("music").assertDoesNotExist()
+    compose.onNodeWithContentDescription("Show options").performClick()
+    assertTrue(menuTakesFocus())
+    compose.onNodeWithText("music").performClick()
+    text("Tags").performTextInput("late")
+    text("Tags").performImeAction()
+    compose.onNodeWithText("Create \"late\"").performClick()
+    assertEquals(listOf("music", "late"), tags.value)
+  }
+
+  @Test
+  fun `a wrong text turned off lets the form go`() {
+    val on = form.field(true)
+    val count = form.field("x", wholeNumber(0L..9))
+    show {
+      ToggleRow("On", on)
+      NumberRow("Count", count, enabled = on.value)
+    }
+    compose.onNodeWithText("Send").performClick()
+    compose.waitForIdle()
+    compose.onNodeWithText("Send").performScrollTo()
+    assertEquals(0, sent)
+    on.value = false
+    compose.waitForIdle()
+    assertNull(count.error)
+    compose.onNodeWithText("Send").performClick()
+    compose.waitForIdle()
+    assertEquals(1, sent)
   }
 
   @Test

@@ -34,6 +34,7 @@ import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
@@ -43,6 +44,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.SaverScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -69,6 +73,10 @@ import gg.strims.app.ui.Icons
 import gg.strims.app.ui.Text
 import gg.strims.app.ui.describedAs
 import gg.strims.app.ui.tr
+import java.io.ByteArrayOutputStream
+import java.io.ObjectInputStream
+import java.io.ObjectOutputStream
+import java.io.Serializable
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -154,6 +162,29 @@ internal class Settings(val frontend: Frontend, val scope: CoroutineScope, initi
     if (page != this.page) visits++
     this.page = page
   }
+
+  /** The pages, and nothing typed in them. */
+  private class Place(val trail: List<Page>, val page: Page, val atList: Boolean, val navShown: Boolean) : Serializable
+
+  /** Keeps the reader's place for when the system makes the window anew. */
+  class Saver(private val frontend: Frontend, private val scope: CoroutineScope) :
+    androidx.compose.runtime.saveable.Saver<Settings, ByteArray> {
+    override fun SaverScope.save(value: Settings): ByteArray {
+      val place = value.run { Place(ArrayList(trail), page, atList, navShown) }
+      return ByteArrayOutputStream().also { ObjectOutputStream(it).writeObject(place) }.toByteArray()
+    }
+
+    override fun restore(value: ByteArray): Settings? {
+      // Another version of the app may have left it.
+      val place = runCatching { ObjectInputStream(value.inputStream()).readObject() as Place }.getOrNull() ?: return null
+      return Settings(frontend, scope, place.page).apply {
+        trail.clear()
+        trail += place.trail
+        atList = place.atList
+        navShown = place.navShown
+      }
+    }
+  }
 }
 
 /** The visit of [Settings.visits] a page is shown for. */
@@ -162,7 +193,7 @@ internal val LocalVisit = staticCompositionLocalOf { 0 }
 /** Whether the chat drawer opens from the left. */
 class ChatOnLeft(val value: Boolean, val onChange: (Boolean) -> Unit)
 
-/** The settings over the whole screen while [open]. */
+/** The settings over the whole screen while [open]. [onPull] learns whether they're pulled down off what is behind. */
 @Composable
 fun SettingsOverlay(
   open: Boolean,
@@ -171,6 +202,7 @@ fun SettingsOverlay(
   chatOnLeft: ChatOnLeft,
   onClose: () -> Unit,
   initialPage: Page? = null,
+  onPull: (Boolean) -> Unit = {},
 ) =
   AnimatedVisibility(
     open && frontend != null,
@@ -178,9 +210,20 @@ fun SettingsOverlay(
     exit = slideOutVertically(tween(200)) { it },
   ) {
     if (frontend == null) return@AnimatedVisibility
-    val state = remember(frontend) { Settings(frontend, scope, initialPage) }
+    val state =
+      rememberSaveable(frontend, saver = Settings.Saver(frontend, scope)) {
+        Settings(frontend, scope, initialPage)
+      }
     val pull = remember { Animatable(0f) }
     LaunchedEffect(open) { if (open) pull.animateTo(0f) }
+    val pulled by remember { derivedStateOf { pull.value > 0 } }
+    val currentOnPull by rememberUpdatedState(onPull)
+    if (pulled) {
+      DisposableEffect(Unit) {
+        currentOnPull(true)
+        onDispose { currentOnPull(false) }
+      }
+    }
     BackHandler { if (!state.goBack()) onClose() }
     Column(
       Modifier.fillMaxSize()

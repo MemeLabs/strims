@@ -3,6 +3,7 @@
 
 package gg.strims.app.ui.settings
 
+import androidx.compose.runtime.saveable.SaverScope
 import gg.strims.app.Phrase
 import gg.strims.app.R
 import gg.strims.app.rpc.Frontend
@@ -92,6 +93,19 @@ class StateTest {
     assertNull(name.error)
     name.value = ""
     assertEquals(wrong, name.error)
+  }
+
+  @Test
+  fun aForgottenErrorLeavesTheFieldChanged() {
+    val form = Form(scope)
+    val name = form.field("a", required(R.string.common_nameRequired))
+    name.value = ""
+    form.submit {}
+    name.clearError()
+    assertNull(name.error)
+    assertTrue(form.dirty)
+    name.value = " "
+    assertEquals(Phrase(R.string.common_nameRequired), name.error)
   }
 
   @Test
@@ -186,6 +200,26 @@ class StateTest {
     assertTrue(settings.goBack())
     assertTrue(settings.navOpen)
     assertFalse(settings.goBack())
+  }
+
+  @Test
+  fun aPlaceIsKeptWithThePagesBeforeIt() {
+    val settings = settings(null)
+    settings.pick(Section.ChatServers)
+    settings.open(Page.EditChatServer(1))
+    settings.open(Page.NewEmote(1, empty = true))
+    val saver = Settings.Saver(settings.frontend, scope)
+    val saved = with(saver) { SaverScope { true }.save(settings) }
+    val restored = saver.restore(saved)!!
+    assertEquals(Section.ChatServers, restored.page.section)
+    for (page in listOf(Page.NewEmote(1, empty = true), Page.EditChatServer(1), Page.ChatServers)) {
+      assertEquals(page, restored.page)
+      assertFalse(restored.navOpen)
+      assertTrue(restored.goBack())
+    }
+    assertTrue(restored.navOpen)
+    assertFalse(restored.goBack())
+    assertNull(saver.restore(saved.copyOf(saved.size / 2)))
   }
 
   @Test

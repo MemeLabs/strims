@@ -6,6 +6,7 @@ package gg.strims.app.ui.settings
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import gg.strims.app.R
+import java.io.Serializable
 
 enum class Section(@param:StringRes val title: Int, val page: Page) {
   Profile(R.string.settings_profile_heading, Page.Profile),
@@ -21,7 +22,7 @@ enum class Section(@param:StringRes val title: Int, val page: Page) {
 }
 
 /** A page and the one above it, if it isn't its section's first. An `empty` list's page goes on to a new item's. */
-sealed class Page(val parent: Page? = null) {
+sealed class Page(val parent: Page? = null) : Serializable {
   val section: Section
     get() = generateSequence(this) { it.parent }.last().let { top -> Section.entries.first { it.page == top } }
 
