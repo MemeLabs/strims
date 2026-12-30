@@ -20,7 +20,7 @@ use http::HeaderMap;
 use http::header::COOKIE;
 use strims_dao::seal::StorageKey;
 use strims_proto::auth::v1::register_auth_frontend_service;
-use strims_rpc::{Client, Config as RpcConfig, Router, connect, wire::MAX_VARINT_LEN};
+use strims_rpc::{Client, Config as RpcConfig, Connection, Router, connect, wire::MAX_VARINT_LEN};
 use strims_session::AuthService;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc;
@@ -61,18 +61,11 @@ pub(crate) fn connect_local(manager: Rc<SvcManager>, session_key: [u8; 32]) -> C
     let (to_service, from_ui) = mpsc::channel(LOCAL_BACKLOG);
     let (to_ui, from_service) = mpsc::channel(LOCAL_BACKLOG);
 
-    let mut router = Router::new();
-    let auth = AuthService::new(
+    let service = frontend(
         manager,
         Some(StorageKey::from_bytes(session_key)),
-        router.clone(),
-    );
-    register_auth_frontend_service(&mut router, Rc::new(auth));
-    let (_, service) = connect(
-        RpcConfig::frontend(),
         Box::pin(messages(from_ui)),
         Box::pin(sender(to_ui)),
-        Some(router),
     );
     let (client, ui) = connect(
         RpcConfig::frontend(),
@@ -160,6 +153,27 @@ fn session_cookie(key: &[u8; 32]) -> String {
     )
 }
 
+/// A frontend RPC connection of `manager`'s profiles, with a router of its
+/// own. A persisted sign-in's token is sealed with `session_key`; without
+/// one the UI gets the profile key itself to keep.
+pub(crate) fn frontend<R, W, B, E>(
+    manager: Rc<SvcManager>,
+    session_key: Option<StorageKey>,
+    reader: R,
+    writer: W,
+) -> Connection<R, W>
+where
+    R: Stream<Item = Result<B, E>> + Unpin,
+    B: AsRef<[u8]>,
+    W: Sink<Vec<u8>, Error = E> + Unpin,
+{
+    let mut router = Router::new();
+    let auth = AuthService::new(manager, session_key, router.clone());
+    register_auth_frontend_service(&mut router, Rc::new(auth));
+    let (_, conn) = connect(RpcConfig::frontend(), reader, writer, Some(router));
+    conn
+}
+
 /// Answers `upgrade` on `stream` by `deadline` and serves the frontend on
 /// the connection until it ends, or its place among the API's connections
 /// goes; 503 when the API's table refuses it.
@@ -209,19 +223,12 @@ pub(crate) async fn serve<S>(
         .sink_map_err(WsError::Ws)
         .with(|b: Vec<u8>| ready(Ok::<_, WsError>(Message::Binary(b.into()))));
 
-    let mut router = Router::new();
-    let auth = AuthService::new(
+    tracing::debug!(%addr, "frontend connected");
+    let conn = frontend(
         api.manager.clone(),
         Some(StorageKey::from_bytes(session_key)),
-        router.clone(),
-    );
-    register_auth_frontend_service(&mut router, Rc::new(auth));
-    tracing::debug!(%addr, "frontend connected");
-    let (_, conn) = connect(
-        RpcConfig::frontend(),
         Box::pin(reader),
         Box::pin(writer),
-        Some(router),
     );
     tokio::select! {
         biased;

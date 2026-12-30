@@ -438,7 +438,7 @@ impl<K: Kv, H: Host, V: VideoHost, T: Timer> Shared<K, H, V, T> {
         let closed = {
             let mut h = self.hls.borrow_mut();
             h.config_writes = h.config_writes.wrapping_add(1);
-            if c.enabled {
+            if c.enabled || self.config.hls.local {
                 return;
             }
             mem::take(&mut h.streams)
@@ -800,12 +800,12 @@ impl<K: Kv, H: Host, V: VideoHost, T: Timer> VideoControl<K, H, V, T> {
                 break c;
             }
         };
-        if !config.enabled {
+        if !config.enabled && !settings.local {
             return Err(VideoError::HlsDisabled);
         }
         let base = match config.public_server_addr.as_str() {
-            "" => settings.base_url.as_str(),
-            addr => addr,
+            addr if !addr.is_empty() && !settings.local => addr,
+            _ => settings.base_url.as_str(),
         };
         let base = base.trim_end_matches('/');
         if base.is_empty() {

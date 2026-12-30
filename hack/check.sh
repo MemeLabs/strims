@@ -126,7 +126,7 @@ binary() {
 }
 
 wasm_excludes=(--exclude strims-node --exclude strims-sim --exclude strims-kv-redb
-  --exclude strims-testworld --exclude strims-svc)
+  --exclude strims-testworld --exclude strims-svc --exclude strims-mobile)
 
 fmt() { cargo fmt --all --check; }
 clippy() {

@@ -39,6 +39,7 @@ members = [
   "crates/strims-testbed",
   "crates/strims-relayload",
   "crates/strims-svc",
+  "crates/strims-mobile",
   "crates/strims-wasm",
 ]
 # Vendored crates build as dependencies only (third_party/README.md).
@@ -197,6 +198,13 @@ opt-level = 2
 lto = "fat"
 codegen-units = 1
 panic = "abort"
+
+# The node in the mobile apps. A panic unwinds: it ends the node's thread,
+# not the app.
+[profile.release-mobile]
+inherits = "release"
+panic = "unwind"
+strip = true
 
 [profile.release-wasm]
 inherits = "release"

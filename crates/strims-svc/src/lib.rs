@@ -189,6 +189,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration as StdDuration;
 
+use futures_util::{Sink, Stream};
 use rand_core::SeedableRng;
 use strims_base::rng::DetRng;
 use strims_dao::Table;
@@ -722,6 +723,20 @@ impl Svc {
     pub fn profile_key(&self) -> Option<&[u8]> {
         let (session, _) = self.headless.as_ref()?;
         session.profile.key.as_ref().map(|k| k.public.as_slice())
+    }
+
+    /// A UI's frontend RPC connection over a transport of the caller's: a
+    /// stream of received bytes, split anywhere, and a sink of whole Calls.
+    /// It has no session key, so a persisted sign-in gives the UI the
+    /// profile key itself to keep. It holds the service's store while it
+    /// lives.
+    pub fn connect_over<R, W, B, E>(&self, reader: R, writer: W) -> strims_rpc::Connection<R, W>
+    where
+        R: Stream<Item = Result<B, E>> + Unpin,
+        B: AsRef<[u8]>,
+        W: Sink<Vec<u8>, Error = E> + Unpin,
+    {
+        api::frontend(self.manager.clone(), None, reader, writer)
     }
 
     /// Stops the servers and the running node.

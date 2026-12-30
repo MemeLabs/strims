@@ -379,6 +379,9 @@ pub struct HlsSettings {
     /// `http://127.0.0.1:8082`: playlist URLs start with it when the
     /// stored HLS config has no public server address.
     pub base_url: String,
+    /// The profile's player runs in the driver's process: streams open at
+    /// [`base_url`](Self::base_url) whatever the stored HLS config says.
+    pub local: bool,
     /// Streams open at once.
     pub max_streams: usize,
     /// How long the open of a new stream waits for its first segment
@@ -457,6 +460,7 @@ impl Default for HlsSettings {
         HlsSettings {
             serve: false,
             base_url: String::new(),
+            local: false,
             max_streams: 4,
             open_wait: Duration::from_secs(6),
             idle_timeout: Duration::from_secs(60),

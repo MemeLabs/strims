@@ -1,0 +1,45 @@
+[package]
+name = "strims-mobile"
+description = "The node in the mobile apps' processes: a uniffi binding of the headless service"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+required-features = ["bindgen"]
+
+[features]
+# The generator of the apps' side of the binding.
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+strims-svc.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+futures-util = { workspace = true, features = ["sink", "std"] }
+tokio = { workspace = true, features = ["rt", "macros", "sync"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt", "env-filter"] }
+uniffi = { version = "0.33", default-features = false, features = ["macro-scaffolding"] }
+
+[dev-dependencies]
+strims-proto = { workspace = true, features = ["services"] }
+strims-rpc.workspace = true
+tokio = { workspace = true, features = ["time"] }
+
+# The workspace's lints, but for `unsafe_code`: uniffi's scaffolding exports
+# C functions.
+[lints.rust]
+unused_must_use = "deny"
+
+[lints.clippy]
+disallowed_methods = "deny"
+disallowed_types = "deny"
+unwrap_used = "warn"
+expect_used = "warn"
+indexing_slicing = "warn"
+panic = "warn"

@@ -1,0 +1,2 @@
+[crates.strims_mobile.bindings.kotlin]
+package_name = "gg.strims.app.node"

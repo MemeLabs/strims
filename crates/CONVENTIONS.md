@@ -191,7 +191,7 @@ release simulations. From the repo root:
   [cargo-nextest](https://nexte.st) runs every test in a process of its
   own, as many at once as there are cores, and skips doctests.
   `.config/nextest.toml` sets each heavy test's share of the cores.
-- `cargo check --workspace --exclude strims-node --exclude strims-sim --exclude strims-kv-redb --exclude strims-testworld --exclude strims-svc --target wasm32-unknown-unknown`
+- `cargo check --workspace --exclude strims-node --exclude strims-sim --exclude strims-kv-redb --exclude strims-testworld --exclude strims-svc --exclude strims-mobile --target wasm32-unknown-unknown`
 - `cargo clippy -p strims-node-core -p strims-wasm --target wasm32-unknown-unknown --all-targets --features strims-wasm/e2e -- -D warnings`
 - `GECKODRIVER=<path to geckodriver> cargo test -p strims-wasm --target wasm32-unknown-unknown`
   runs strims-wasm's tests in a headless Firefox worker. It needs
