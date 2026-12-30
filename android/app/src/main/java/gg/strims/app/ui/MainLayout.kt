@@ -32,7 +32,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,7 +43,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -84,13 +82,13 @@ fun MainLayout(
   LaunchedEffect(hasVideo) { if (!hasVideo) fullscreen = false }
   val embed = state.source?.item?.listing?.embed
   val embedFullscreen = remember { EmbedFullscreen() }
-  if (fullscreen || embedFullscreen.view != null) Fullscreen(landscape = state.aspectRatio > 1)
+  if (fullscreen || embedFullscreen.showing) Fullscreen(landscape = state.aspectRatio > 1)
   var searching by rememberSaveable { mutableStateOf(initialSearch != null) }
   BackHandler(network != null, onHome)
   BackHandler(searching) { searching = false }
   BackHandler(drawer.open && !fullscreen) { drawer.open = false }
   BackHandler(fullscreen) { fullscreen = false }
-  BackHandler(embedFullscreen.view != null, embedFullscreen::exit)
+  BackHandler(embedFullscreen.showing, embedFullscreen::exit)
 
   val actions =
     PlayerActions(
@@ -111,8 +109,18 @@ fun MainLayout(
     remember(player) {
       movableContentOf<Modifier> { modifier ->
         val playing = currentState.source?.item?.listing?.embed
-        if (playing != null) EmbedPlayer(playing, embedFullscreen, { currentActions.close() }, modifier)
-        else VideoPlayer(player, currentState, currentFullscreen, currentActions, modifier, controlsVisible)
+        if (playing == null) {
+          VideoPlayer(player, currentState, currentFullscreen, currentActions, modifier, controlsVisible)
+        } else {
+          EmbedPlayer(
+            playing,
+            embedFullscreen,
+            expanded = currentFullscreen,
+            onExpand = { currentActions.toggleFullscreen() },
+            onClose = { currentActions.close() },
+            modifier,
+          )
+        }
       }
     }
   val placed: @Composable (Modifier) -> Unit = { if (hasVideo && !fullscreen) video(it) }
@@ -188,9 +196,6 @@ fun MainLayout(
       )
     }
     if (hasVideo && fullscreen) video(Modifier.fillMaxSize())
-    embedFullscreen.view?.let { view ->
-      key(view) { AndroidView({ view }, Modifier.fillMaxSize().background(Color.Black)) }
-    }
   }
 }
 

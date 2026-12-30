@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <!-- A node on the LAN: ws://, or wss:// with a CA installed on the device. -->
   <application android:networkSecurityConfig="@xml/debug_network">
-    <activity android:name=".StoryActivity" android:exported="true" />
+    <activity
+        android:name=".StoryActivity"
+        android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode"
+        android:exported="true" />
   </application>
 </manifest>

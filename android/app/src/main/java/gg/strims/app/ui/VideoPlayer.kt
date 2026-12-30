@@ -104,7 +104,7 @@ fun VideoPlayer(
     Alignment.Center,
   ) {
     if (player != null) PlayerSurface(player, Modifier.aspectRatio(state.aspectRatio))
-    if (state.failure != null) Unplayable(state.failure)
+    if (state.failure != null) Unplayable(state.failure, Modifier.padding(bottom = 50.dp))
     else if (!state.playing && !state.paused) Spinner()
 
     AnimatedVisibility(
@@ -149,9 +149,9 @@ private fun Spinner() {
 }
 
 @Composable
-internal fun Unplayable(detail: String) =
+internal fun Unplayable(detail: String, modifier: Modifier = Modifier, onRetry: (() -> Unit)? = null) =
   Column(
-    Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, bottom = 50.dp),
+    modifier.fillMaxSize().padding(horizontal = 16.dp),
     Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
     Alignment.CenterHorizontally,
   ) {
@@ -181,4 +181,5 @@ internal fun Unplayable(detail: String) =
     if (detail.isNotEmpty()) {
       Text(detail, Modifier.widthIn(max = 480.dp), 12.8.sp, Color.White.copy(alpha = 0.7f), maxLines = 3)
     }
+    if (onRetry != null) PrimaryButton("Try again", onRetry)
   }

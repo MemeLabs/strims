@@ -19,6 +19,7 @@ import gg.strims.app.session.Invite
 import gg.strims.app.session.JoinedNetwork
 import gg.strims.app.session.NetworkActions
 import gg.strims.app.session.NetworksState
+import gg.strims.app.session.parseEmbed
 import gg.strims.app.ui.AddNetworkDialog
 import gg.strims.app.ui.AddNetworkPage
 import gg.strims.app.ui.DrawerState
@@ -36,6 +37,9 @@ import gg.strims.network.v1.Invitation
 import gg.strims.network.v1.InvitationV0
 import gg.strims.network.v1.bootstrap.BootstrapClient
 import gg.strims.network.v1.bootstrap.BootstrapClientWebSocketOptions
+import gg.strims.network.v1.directory.Listing
+import gg.strims.network.v1.directory.Listing.Embed
+import gg.strims.network.v1.directory.Listing.Embed.Service
 import gg.strims.network.v1.directory.ListingSnippet
 import gg.strims.network.v1.directory.Network
 import gg.strims.network.v1.directory.NetworkListingsItem
@@ -98,6 +102,11 @@ private val stories: Map<String, @Composable () -> Unit> =
           true,
         )
       },
+    "embed" to { Embedded("https://www.twitch.tv/videos/1960356700?t=2m5s") },
+    "embed_unknown" to { Embedded(null) },
+    // Too long a name for the service to answer.
+    "embed_refused" to
+      { Embedded(Embed(Service.DIRECTORY_LISTING_EMBED_SERVICE_YOUTUBE, "x".repeat(40_000))) },
     "chat" to { Main(PlayerState(), DrawerState(open = true), chat = chatStory()) },
     "chat_rooms" to { Main(PlayerState(), DrawerState(open = true), chat = chatStory(), panels = ChatPanels(rooms = true)) },
     "chat_settings" to
@@ -138,6 +147,15 @@ private fun Main(
     controlsVisible = controls,
     initialSearch = search,
   )
+
+@Composable
+private fun Embedded(url: String?) = Embedded(url?.let(::parseEmbed) ?: Embed())
+
+@Composable
+private fun Embedded(embed: Embed) {
+  val item = remember { DirectoryItem(Network(), NetworkListingsItem(listing = Listing(embed = embed))) }
+  Main(PlayerState(source = item), DrawerState(open = true))
+}
 
 @Composable
 private fun AddNetwork(page: AddNetworkPage) {

@@ -8,6 +8,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.text.Html
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
@@ -37,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -48,19 +50,27 @@ import gg.strims.app.BuildConfig
 import gg.strims.app.session.label
 import gg.strims.app.session.playerUrl
 import gg.strims.network.v1.directory.Listing.Embed
+import gg.strims.network.v1.directory.Listing.Embed.Service
+import okhttp3.HttpUrl
 
 val EMBED_BAR_HEIGHT = 40.dp
 
-/** The view a service's player shows full screen, while it does. */
+/** The view a service's player shows full screen, over the whole window, while it does. */
 @Stable
 class EmbedFullscreen {
-  var view by mutableStateOf<View?>(null)
+  var showing by mutableStateOf(false)
     private set
+  private var view: View? = null
   private var callback: WebChromeClient.CustomViewCallback? = null
 
-  fun show(view: View, callback: WebChromeClient.CustomViewCallback) {
+  /** Shows [view] over [window] at once: until it's attached the page is hidden, and players pause. */
+  fun show(view: View, window: ViewGroup, callback: WebChromeClient.CustomViewCallback) {
+    hide()
+    view.setBackgroundColor(android.graphics.Color.BLACK)
+    window.addView(view, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
     this.view = view
     this.callback = callback
+    showing = true
   }
 
   /** Has the page leave full screen; it then asks for its view to be taken down, by [hide]. */
@@ -69,30 +79,58 @@ class EmbedFullscreen {
   }
 
   fun hide() {
+    view?.let { (it.parent as? ViewGroup)?.removeView(it) }
     view = null
     callback = null
+    showing = false
   }
 }
 
-/** A stream in its service's own player, over a bar to close it: nothing may cover the player. */
+/**
+ * Whether the app shows the player full screen, not the player itself. Twitch's won't play while something covers its
+ * page, as its own full screen does.
+ */
+val Embed.expands: Boolean
+  get() =
+    service == Service.DIRECTORY_LISTING_EMBED_SERVICE_TWITCH_STREAM ||
+      service == Service.DIRECTORY_LISTING_EMBED_SERVICE_TWITCH_VOD
+
+/**
+ * A stream in its service's own player, over a bar of the app's controls: nothing may cover the player.
+ * [expanded], it's alone.
+ */
 @Composable
-fun EmbedPlayer(embed: Embed, fullscreen: EmbedFullscreen, onClose: () -> Unit, modifier: Modifier = Modifier) =
+fun EmbedPlayer(
+  embed: Embed,
+  fullscreen: EmbedFullscreen,
+  expanded: Boolean,
+  onExpand: () -> Unit,
+  onClose: () -> Unit,
+  modifier: Modifier = Modifier,
+) =
   Column(modifier.background(Color.Black)) {
     key(embed) { ServicePlayer(embed, fullscreen, Modifier.fillMaxWidth().weight(1f)) }
-    Row(
-      Modifier.fillMaxWidth().height(EMBED_BAR_HEIGHT).background(Colors.layoutPlayer).padding(start = 10.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Text(embed.label, Modifier.weight(1f), 14.4.sp, maxLines = 1)
-      Icon(
-        Icons.close,
-        Modifier.semantics { contentDescription = "Close" }
-          .clickable(role = Role.Button, onClick = onClose)
-          .padding(8.dp)
-          .size(24.dp),
-      )
+    if (!expanded) {
+      Row(
+        Modifier.fillMaxWidth().height(EMBED_BAR_HEIGHT).background(Colors.layoutPlayer).padding(start = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(embed.label, Modifier.weight(1f), 14.4.sp, maxLines = 1)
+        if (embed.expands) BarButton(Icons.fullscreen, "Full screen", onExpand)
+        BarButton(Icons.close, "Close", onClose)
+      }
     }
   }
+
+@Composable
+private fun BarButton(icon: ImageVector, label: String, onClick: () -> Unit) =
+  Icon(
+    icon,
+    Modifier.semantics { contentDescription = label }
+      .clickable(role = Role.Button, onClick = onClick)
+      .padding(8.dp)
+      .size(24.dp),
+  )
 
 @Composable
 private fun ServicePlayer(embed: Embed, fullscreen: EmbedFullscreen, modifier: Modifier) {
@@ -102,14 +140,14 @@ private fun ServicePlayer(embed: Embed, fullscreen: EmbedFullscreen, modifier: M
     webView?.onResume()
     onStopOrDispose { webView?.onPause() }
   }
-  val url = remember(embed) { embed.playerUrl(EmbedPage.HOST)?.toString() }
+  val url = remember(embed) { embed.playerUrl(EmbedPage.HOST) }
   Box(modifier) {
     when {
       url == null -> Unplayable("The app doesn't know this service.")
-      failure != null -> Unplayable(failure.orEmpty())
+      failure != null -> Unplayable(failure.orEmpty(), onRetry = { failure = null })
       else ->
         AndroidView(
-          { context -> createWebView(context, url, fullscreen) { failure = it }.also { webView = it } },
+          { context -> createWebView(context, embed, url, fullscreen) { failure = it }.also { webView = it } },
           Modifier.fillMaxSize(),
           onRelease = {
             fullscreen.hide()
@@ -123,7 +161,8 @@ private fun ServicePlayer(embed: Embed, fullscreen: EmbedFullscreen, modifier: M
 @SuppressLint("SetJavaScriptEnabled")
 private fun createWebView(
   context: Context,
-  url: String,
+  embed: Embed,
+  url: HttpUrl,
   fullscreen: EmbedFullscreen,
   onFail: (String) -> Unit,
 ): WebView =
@@ -137,14 +176,18 @@ private fun createWebView(
     settings.allowContentAccess = false
     webChromeClient =
       object : WebChromeClient() {
-        override fun onShowCustomView(view: View, callback: CustomViewCallback) = fullscreen.show(view, callback)
+        override fun onShowCustomView(view: View, callback: CustomViewCallback) =
+          fullscreen.show(view, rootView as ViewGroup, callback)
 
         override fun onHideCustomView() = fullscreen.hide()
       }
     webViewClient =
       object : WebViewClient() {
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) =
-          EmbedPage.serve(request.url, url)
+          EmbedPage.serve(request.url, url, !embed.expands)
+
+        // The player's document, and not what it loads in turn.
+        private fun isPlayer(request: Uri) = request.toString() == url.toString()
 
         // The page stays on the player; links out of it are the browser's.
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -158,11 +201,11 @@ private fun createWebView(
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-          if (request.url.toString() == url) onFail(error.description.toString())
+          if (isPlayer(request.url)) onFail(describe(error.errorCode, url.host))
         }
 
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, res: WebResourceResponse) {
-          if (request.url.toString() == url) onFail("The service answered ${res.statusCode}.")
+          if (isPlayer(request.url)) onFail("${url.host} answered with an error (${res.statusCode}).")
         }
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
@@ -173,6 +216,16 @@ private fun createWebView(
     loadUrl(EmbedPage.URL)
   }
 
+private fun describe(error: Int, host: String): String =
+  when (error) {
+    WebViewClient.ERROR_HOST_LOOKUP,
+    WebViewClient.ERROR_CONNECT,
+    WebViewClient.ERROR_IO -> "Can't reach $host. Check your connection."
+    WebViewClient.ERROR_TIMEOUT -> "$host took too long to answer."
+    WebViewClient.ERROR_FAILED_SSL_HANDSHAKE -> "Can't connect to $host securely."
+    else -> "$host didn't load."
+  }
+
 /** The page the players are framed in: a stub the app serves itself, until one is hosted. */
 private object EmbedPage {
   // YouTube has apps identify themselves by their id.
@@ -180,10 +233,10 @@ private object EmbedPage {
   const val URL = "https://$HOST/embed"
 
   /** Answers the page's own host, which is never asked for over the network. */
-  fun serve(request: Uri, player: String): WebResourceResponse? {
+  fun serve(request: Uri, player: HttpUrl, fullscreen: Boolean): WebResourceResponse? {
     if (request.host != HOST) return null
     val found = request.path == "/embed"
-    val body = if (found) html(player) else ""
+    val body = if (found) html(player, fullscreen) else ""
     return WebResourceResponse(
       "text/html",
       "utf-8",
@@ -194,7 +247,7 @@ private object EmbedPage {
     )
   }
 
-  private fun html(player: String) =
+  private fun html(player: HttpUrl, fullscreen: Boolean) =
     """
     <!doctype html>
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -202,7 +255,9 @@ private object EmbedPage {
       html, body { margin: 0; height: 100%; background: #000; overflow: hidden }
       iframe { display: block; width: 100%; height: 100%; border: 0 }
     </style>
-    <iframe src="${android.text.Html.escapeHtml(player)}" allow="autoplay; fullscreen; encrypted-media"></iframe>
+    <iframe
+      src="${Html.escapeHtml(player.toString())}"
+      allow="autoplay; encrypted-media${if (fullscreen) "; fullscreen" else ""}"></iframe>
     """
       .trimIndent()
 }
