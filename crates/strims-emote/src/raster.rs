@@ -31,6 +31,9 @@ const MAX_COST: u64 = 12 << 20;
 /// The standard deviation, in pixels, from which a blur is approximated by
 /// three averages, whose cost doesn't grow with it.
 const WIDE_BLUR: f32 = 8.0;
+/// The standard deviation, in pixels, that a shadow is still blurred at when
+/// it's drawn smaller than it shows.
+const FINE_BLUR: f32 = 4.0;
 
 /// How a group is laid on a texture's pixels: `x px = x * sx + dx`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -392,9 +395,12 @@ impl<'a> Rasterizer<'a> {
             return None;
         }
         let (left, top) = (area.x.floor(), area.y.floor());
+        // A wide blur leaves no detail that needs every pixel.
+        let coarse = (sx.min(sy) / FINE_BLUR).floor().clamp(1.0, 16.0);
+        let (sx, sy) = (sx / coarse, sy / coarse);
         let (width, height) = (
-            (area.right().ceil() - left) as u32,
-            (area.bottom().ceil() - top) as u32,
+            ((area.right() - left) / coarse).ceil() as u32,
+            ((area.bottom() - top) / coarse).ceil() as u32,
         );
         let steps = if s.blur > 0.0 { 4 } else { 1 };
         self.left = self
@@ -405,7 +411,8 @@ impl<'a> Rasterizer<'a> {
             anti_alias: true,
             ..Brush::default()
         };
-        fill_shape(&mut own, &shape.map(Matrix::translate(-left, -top)), &brush);
+        let at = Matrix::translate(left, top).of(Matrix::scale(coarse, coarse));
+        fill_shape(&mut own, &shape.map(at.invert()?), &brush);
         blur(&mut own, sx, sy);
         let Rgba { r, g, b, a } = s.color;
         for p in own.data_mut().as_chunks_mut::<4>().0 {
@@ -416,7 +423,6 @@ impl<'a> Rasterizer<'a> {
             opacity: 1.0,
             blend: BlendMode::SourceOver,
         };
-        let at = Matrix::translate(left, top);
         draw(onto, own.as_ref(), at, &page.into(), look);
         brush.blend_mode = BlendMode::DestinationOut;
         fill_shape(onto, &s.hole.map(matrix), &brush);

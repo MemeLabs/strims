@@ -135,4 +135,8 @@
     white-space: nowrap;
     background: #1b1b1b;
   }
+
+  .chat_story_reference__cell--clip {
+    overflow: clip;
+  }
 }

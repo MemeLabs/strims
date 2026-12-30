@@ -4,6 +4,7 @@
 """Compares strims-emote's pictures of modified emotes with Chromium's.
 
     python3 hack/emote-compare/compare.py --port 8190 [--build] [--only NAME ...]
+    python3 hack/emote-compare/compare.py --port 8190 --styled [--build]
     python3 hack/emote-compare/compare.py --cases
 
 Shoots the storybook's "Native reference" story (src/devtools/stories/
@@ -11,7 +12,8 @@ components/Chat/Emote.stories.tsx) at each of --times and --scales, then has
 the crate's `compare` example draw the same cells from the same asset bundle
 and write target/emote-compare/index.html: each cell's web picture, native
 picture and difference. `--only` keeps the cells whose modifiers are all
-named.
+named. `--styled` takes the "Styled emotes" story instead: emotes with CSS of
+their own, some beside each other.
 
 With `--cases`, Chromium draws the pairs of style sheets in the crate's
 tests/data/same.json instead, on a page without the storybook. The report,
@@ -34,38 +36,39 @@ sys.path.insert(0, str(ROOT / "hack" / "storybook"))
 import check  # noqa: E402
 
 OUT = ROOT / "target" / "emote-compare"
-STORY = "/devtools.html#/storybook-frame/components/Chat/Emote/Native%20reference"
+STORY = "/devtools.html#/storybook-frame/components/Chat/Emote/"
 # Tall enough for every cell.
 HEIGHT = 2000
 PROTOTYPED = ["wide", "spin", "gold", "love", "angel"]
 
 READY = """(() => {
   const bundle = document.getElementById("asset-bundle")?.dataset.base64;
-  return Boolean(bundle) && document.querySelectorAll("[data-emote] .chat__emote").length ===
-    document.querySelectorAll("[data-emote]").length && document.fonts.status === "loaded";
+  const count = [...document.querySelectorAll("[data-emote]")]
+    .reduce((n, { dataset }) => n + dataset.emote.split(" ").filter((e) => e[0] !== "@").length, 0);
+  return Boolean(bundle) && document.querySelectorAll("[data-emote] .chat__emote").length === count &&
+    document.fonts.status === "loaded";
 })()"""
 
-# Each cell's emote box as laid out, before any transform, in the page.
-CELLS = """JSON.stringify([...document.querySelectorAll("[data-emote]")].map((cell) => {
-  const { x, y } = cell.getBoundingClientRect();
-  const at = { emote: cell.dataset.emote, x, y };
-  const emote = cell.querySelector(".chat__emote_container--meme") ?? cell.querySelector(".chat__emote");
-  at.width = emote.offsetWidth;
-  at.height = emote.offsetHeight;
-  for (let e = emote; e && e !== cell && cell.contains(e); e = e.offsetParent) {
-    at.x += e.offsetLeft;
-    at.y += e.offsetTop;
-    if (!cell.contains(e.offsetParent)) {
-      const parent = e.offsetParent.getBoundingClientRect();
-      at.x += parent.x - x;
-      at.y += parent.y - y;
-    }
-  }
-  const root = cell.firstElementChild;
-  at.advance = root.offsetWidth + parseFloat(getComputedStyle(root).marginLeft) +
-    parseFloat(getComputedStyle(root).marginRight);
-  return at;
-}))"""
+# Each cell's emotes' boxes as laid out, with nothing moving them, in the page.
+CELLS = """(() => {
+  const still = document.createElement("style");
+  still.textContent = "[data-emote] * { transform: none !important }";
+  document.head.append(still);
+  for (const a of document.getAnimations()) a.cancel();
+  const cells = [...document.querySelectorAll("[data-emote]")].map((cell) => {
+    const roots = [...cell.children].filter((e) => !e.matches(".chat__message__author"));
+    const parts = roots.map((root) => {
+      const picture = root.querySelector(".chat__emote_container--meme") ?? root.querySelector(".chat__emote") ?? root;
+      const { x, y, width, height } = picture.getBoundingClientRect();
+      const { marginLeft, marginRight } = getComputedStyle(root);
+      const advance = root.getBoundingClientRect().width + parseFloat(marginLeft) + parseFloat(marginRight);
+      return { x, y, width, height, advance };
+    });
+    return { emote: cell.dataset.emote, parts };
+  });
+  still.remove();
+  return JSON.stringify(cells);
+})()"""
 
 SEEK = """(async () => {
   for (const a of document.getAnimations()) { a.pause(); a.currentTime = %d; }
@@ -131,7 +134,7 @@ def cases_page():
       body {{ margin: 0; background: #2b3440 }}
       .chat__emote, .chat__emote_container {{ display: inline-block; position: relative }}
       .cell {{ position: absolute; width: {CASE_SIDE}px; height: {CASE_SIDE}px; overflow: hidden; line-height: 0 }}
-      .cell > * {{ position: absolute; left: {CASE_ROOM}px; top: {CASE_ROOM}px }}
+      .cell > div {{ position: absolute; left: {CASE_ROOM}px; top: {CASE_ROOM}px }}
       .chat__emote {{ --width: 40px; --height: 40px; background-image: url({data("emote.png")}) }}
       .chat__emote_container {{ --width: 40px; --height: 40px }}"""]
     cells = []
@@ -144,8 +147,8 @@ def cases_page():
         sheet = re.sub(r"\.this\b", f".cell .case{i}", sheet).replace(f".cell .case{i}.cell ", f".cell .case{i}")
         css.append(re.sub(r"""(['"]?)a\.png\1""", f'"{data("a.png")}"', sheet))
         x, y = i % 8 * CASE_SIDE, i // 8 * CASE_SIDE
-        cells.append(f'<div class="cell" style="left:{x}px;top:{y}px"><span class="chat__emote_container '
-                     f'chat__emote_container--root case{i}"><span class="chat__emote"></span></span></div>')
+        cells.append(f'<div class="cell" style="left:{x}px;top:{y}px"><div><span class="chat__emote_container '
+                     f'chat__emote_container--root case{i}"><span class="chat__emote"></span></span></div></div>')
     return f"<!doctype html><meta charset=utf8><style>{chr(10).join(css)}</style>{''.join(cells)}", len(cells)
 
 
@@ -180,6 +183,7 @@ def main():
                    help=f"modifiers to compare (default {' '.join(PROTOTYPED)})")
     p.add_argument("--times", nargs="*", type=int, default=[0, 200, 500, 1000, 1700], metavar="MS")
     p.add_argument("--scales", nargs="*", type=int, default=[1, 3])
+    p.add_argument("--styled", action="store_true", help="compare the emotes with CSS of their own")
     p.add_argument("--web-only", action="store_true", help="shoot the web's pictures, draw nothing")
     args = p.parse_args()
 
@@ -191,7 +195,8 @@ def main():
         p.error("--port is needed")
     if args.build:
         check.build()
-    web = OUT / "web"
+    out = OUT / "styled" if args.styled else OUT
+    web = out / "web"
     web.mkdir(parents=True, exist_ok=True)
     for old in web.glob("*x-*ms.png"):
         old.unlink()
@@ -200,7 +205,8 @@ def main():
         try:
             browser = check.Browser(check.find_chromium(None), work, 0, (1200, 1000), check.COMPARE_FLAGS)
             try:
-                shoot(browser.page, base + STORY, args.times, args.scales, web)
+                story = "Styled%20emotes" if args.styled else "Native%20reference"
+                shoot(browser.page, base + STORY + story, args.times, args.scales, web)
                 bundle = browser.page.eval("document.getElementById('asset-bundle').dataset.base64")
                 (web / "bundle.binpb").write_bytes(base64.b64decode(bundle))
                 svgs = {f.name: base64.b64encode(f.read_bytes()).decode()
@@ -216,8 +222,8 @@ def main():
     if args.web_only:
         return 0
     return subprocess.run(
-        ["cargo", "run", "--release", "-q", "-p", "strims-emote", "--example", "compare", "--", str(OUT),
-         *args.only], cwd=ROOT).returncode
+        ["cargo", "run", "--release", "-q", "-p", "strims-emote", "--example", "compare", "--", str(out),
+         *([] if args.styled else args.only)], cwd=ROOT).returncode
 
 
 if __name__ == "__main__":

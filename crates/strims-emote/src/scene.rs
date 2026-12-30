@@ -169,21 +169,21 @@ pub fn layout<'a>(styles: impl DoubleEndedIterator<Item = &'a Style>) -> Vec<Pla
     out.into_iter()
         .map(|(mut p, s)| {
             let (margin_x, margin_y) = (s.margin_left.of(0.0), s.margin_top.of(0.0));
-            if let Some((within, ps)) = parent {
-                (p.rect.x, p.rect.y) = if s.absolute {
-                    inset(s, within, p.rect.width, p.rect.height)
-                } else {
-                    let nudge = |near: Option<Len>, far: Option<Len>, base: f32| {
-                        near.map(|l| l.of(base))
-                            .or(far.map(|l| -l.of(base)))
-                            .unwrap_or(0.0)
-                    };
-                    (
-                        ps.padding_left.of(0.0) + nudge(s.left, s.right, within.width),
-                        ps.padding_top.of(0.0) + nudge(s.top, s.bottom, within.height),
-                    )
-                };
-            }
+            let nudge = |near: Option<Len>, far: Option<Len>, base: f32| {
+                near.map(|l| l.of(base))
+                    .or(far.map(|l| -l.of(base)))
+                    .unwrap_or(0.0)
+            };
+            (p.rect.x, p.rect.y) = match parent {
+                Some((within, _)) if s.absolute => inset(s, within, p.rect.width, p.rect.height),
+                Some((within, ps)) => (
+                    ps.padding_left.of(0.0) + nudge(s.left, s.right, within.width),
+                    ps.padding_top.of(0.0) + nudge(s.top, s.bottom, within.height),
+                ),
+                None if s.absolute => (0.0, 0.0),
+                // The line's size, which percentages are of, isn't known.
+                None => (nudge(s.left, s.right, 0.0), nudge(s.top, s.bottom, 0.0)),
+            };
             p.rect.x += margin_x;
             p.rect.y += margin_y;
             parent = Some((p.rect, s));

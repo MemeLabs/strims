@@ -3,6 +3,7 @@
 
 import "./chat.stories.scss";
 
+import clsx from "clsx";
 import { Base64 } from "js-base64";
 import { isEqual } from "lodash";
 import React, { useEffect, useState } from "react";
@@ -21,6 +22,7 @@ import assetBundle, { emoteNames, modifierNames } from "../../../mocks/chat/asse
 import imgBrick from "../../../mocks/chat/emotes/static/Brick.png";
 import { chatMessage } from "../../../mocks/chat/messages";
 import ChatService from "../../../mocks/chat/service";
+import styledBundle, { styledCells } from "../../../mocks/chat/styledEmotes";
 import { imageBytes } from "../../../mocks/images";
 import { Story, useMockService } from "../../../storybook";
 
@@ -87,33 +89,51 @@ const nativeReference = ["FeelsGoodMan", "PeepoRun"].flatMap((name) =>
     ["angel", "love", "spin"],
     ["slow", "fast"],
     ["fast", "slow"],
-  ].map((modifiers) => ({ name, modifiers }))
+  ].map((modifiers) => [name, ...modifiers].join(":"))
 );
 
+type LoadBundle = typeof assetBundle;
+
 // The room's asset bundle as an app receives it, for compare.py to read.
-const AssetBundleData: React.FC = () => {
+const AssetBundleData: React.FC<{ load: LoadBundle }> = ({ load }) => {
   const [data, setData] = useState("");
   useEffect(() => {
-    void assetBundle().then((b) => setData(Base64.fromUint8Array(AssetBundle.encode(b).finish())));
+    void load().then((b) => setData(Base64.fromUint8Array(AssetBundle.encode(b).finish())));
   }, []);
   return <script type="application/octet-stream" id="asset-bundle" data-base64={data} />;
 };
 
-const NativeReference: React.FC = () => (
-  <MockChat chat={() => new ChatService(replay([]))}>
+// Each cell's emotes beside each other: "emote:modifier emote", an @author too.
+const NativeReference: React.FC<{ cells: string[]; load?: LoadBundle; clip?: boolean }> = ({
+  cells,
+  load = assetBundle,
+  clip = false,
+}) => (
+  <MockChat chat={() => new ChatService(replay([]), { assetBundle: load })}>
     <RoomProvider>
       <RoomStyles className="chat_story_reference">
-        {nativeReference.map(({ name, modifiers }) => {
-          const code = [name, ...modifiers].join(":");
-          return (
-            <div key={code} className="chat_story_reference__cell" data-emote={code}>
-              <Emote name={name} modifiers={modifiers} shouldAnimateForever>
-                {name}
-              </Emote>
-            </div>
-          );
-        })}
-        <AssetBundleData />
+        {cells.map((code) => (
+          <div
+            key={code}
+            className={clsx("chat_story_reference__cell", {
+              "chat_story_reference__cell--clip": clip,
+            })}
+            data-emote={code}
+          >
+            {code.split(" ").map((part, i) => {
+              if (part === "@author") {
+                return <span key={i} className="chat__message__author" />;
+              }
+              const [name, ...modifiers] = part.split(":");
+              return (
+                <Emote key={i} name={name} modifiers={modifiers} shouldAnimateForever>
+                  {name}
+                </Emote>
+              );
+            })}
+          </div>
+        ))}
+        <AssetBundleData load={load} />
       </RoomStyles>
     </RoomProvider>
   </MockChat>
@@ -287,8 +307,12 @@ const stories: Story[] = [
   },
   {
     name: "Native reference",
-    component: NativeReference,
+    component: () => <NativeReference cells={nativeReference} />,
     visual: weatherMask(".chat_story_reference__cell"),
+  },
+  {
+    name: "Styled emotes",
+    component: () => <NativeReference cells={styledCells} load={styledBundle} clip />,
   },
   {
     name: "Modifiers hidden",

@@ -32,8 +32,8 @@ use std::time::Instant;
 use prost::Message;
 use strims_base::time::Duration;
 use strims_emote::{
-    Emote, Glyph, Glyphs, Image, LineMetrics, Modifier, ModifierSource, Neighbors, NoGlyphs,
-    Options, Source, Sprite, Textures, flatten,
+    Beside, Emote, Glyph, Glyphs, Image, LineMetrics, Modifier, ModifierSource, Neighbors,
+    NoGlyphs, Options, SheetError, Source, Sprite, Textures, flatten,
 };
 use strims_proto::chat::v1 as chat;
 use strims_proto::chat::v1::emote_effect::Effect;
@@ -114,9 +114,43 @@ struct Room {
     modifiers: BTreeMap<String, Arc<Modifier>>,
 }
 
+/// One of a cell's emotes: "emote:modifier:modifier".
+struct Part<'a> {
+    name: &'a str,
+    sprite: Option<Sprite>,
+    modifiers: Vec<Arc<Modifier>>,
+}
+
+const OPTIONS: Options = Options {
+    animate_forever: true,
+    hover: false,
+    redraw_interval: Duration::from_nanos(0),
+};
+
+const AUTHOR: Beside<'static> = Beside::Element(&["chat__message__author"]);
+
+/// A style sheet's assets, of which SVGs are drawn by the script.
+fn assets(web: &Path, sheet: &chat::StyleSheet) -> BTreeMap<String, Image> {
+    let read = |a: &chat::style_sheet::Asset| {
+        let data = &a.image.as_ref().unwrap().data;
+        let svg = || decode(&std::fs::read(web.join(format!("{}.png", a.name))).ok()?);
+        (a.name.clone(), decode(data).or_else(svg).expect(&a.name))
+    };
+    sheet.assets.iter().map(read).collect()
+}
+
+/// A modifier read, saying what of it isn't drawn.
+fn checked(name: &str, parsed: Result<Modifier, SheetError>) -> Arc<Modifier> {
+    let parsed = parsed.unwrap_or_else(|e| panic!("{name}: {e}"));
+    if !parsed.unsupported().is_empty() {
+        println!("{name}: skips {}", parsed.unsupported().join(", "));
+    }
+    Arc::new(parsed)
+}
+
 impl Room {
     fn read(web: &Path) -> Room {
-        let bundle =
+        let mut bundle =
             chat::AssetBundle::decode(&*std::fs::read(web.join("bundle.binpb")).unwrap()).unwrap();
         let mut room = Room {
             emotes: BTreeMap::new(),
@@ -125,12 +159,7 @@ impl Room {
         };
         for (m, order) in bundle.modifiers.iter().zip(0..) {
             let sheet = m.style_sheet.clone().unwrap_or_default();
-            let mut assets = BTreeMap::new();
-            for a in &sheet.assets {
-                let data = &a.image.as_ref().unwrap().data;
-                let svg = || decode(&std::fs::read(web.join(format!("{}.png", a.name))).ok()?);
-                assets.insert(a.name.clone(), decode(data).or_else(svg).expect(&a.name));
-            }
+            let assets = assets(web, &sheet);
             let parsed = Modifier::parse(ModifierSource {
                 name: &m.name,
                 css: &sheet.css,
@@ -139,28 +168,31 @@ impl Room {
                 extra_wraps: m.extra_wrap_count,
                 order,
             });
-            let parsed = parsed.unwrap_or_else(|e| panic!("{}: {e}", m.name));
-            if !parsed.unsupported().is_empty() {
-                println!("{}: skips {}", m.name, parsed.unsupported().join(", "));
-            }
-            room.modifiers.insert(m.name.clone(), Arc::new(parsed));
+            room.modifiers
+                .insert(m.name.clone(), checked(&m.name, parsed));
         }
-        for e in bundle.emotes {
+        bundle.emotes.sort_by(|a, b| a.name.cmp(&b.name));
+        for (e, order) in bundle.emotes.into_iter().zip(1000..) {
+            for effect in e.effects.iter().filter_map(|e| e.effect.as_ref()) {
+                let Effect::CustomCss(own) = effect else {
+                    continue;
+                };
+                let sheet = own.style_sheet.clone().unwrap_or_default();
+                let assets = assets(web, &sheet);
+                let parsed =
+                    Modifier::for_emote(e.id, &sheet.css, &assets, own.extra_wrap_count, order);
+                let own = checked(&e.name, parsed);
+                room.modifiers.insert(own.name().to_owned(), own);
+            }
             room.emotes.insert(e.name.clone(), e);
         }
         room
     }
 
-    fn emote(&mut self, code: &str) -> Emote {
+    fn part<'a>(&self, code: &'a str) -> Part<'a> {
         let mut parts = code.split(':');
         let name = parts.next().unwrap();
         let e = &self.emotes[name];
-        let images = self.images.entry(name.to_owned()).or_insert_with(|| {
-            e.images
-                .iter()
-                .map(|i| (decode(&i.data).unwrap(), (1 << i.scale) as f32))
-                .collect()
-        });
         let mut named = Vec::new();
         let mut sprite = None;
         for effect in e.effects.iter().filter_map(|e| e.effect.as_ref()) {
@@ -175,31 +207,60 @@ impl Room {
                         alternate_direction: s.alternate_direction,
                     });
                 }
-                Effect::DefaultModifiers(m) => named.extend(m.modifiers.iter().map(String::as_str)),
-                Effect::CustomCss(_) => {}
+                Effect::DefaultModifiers(m) => named.extend(m.modifiers.iter().cloned()),
+                Effect::CustomCss(_) => named.push(format!("css_{}", e.id)),
             }
         }
-        named.extend(parts);
-        let modifiers: Vec<_> = named
-            .iter()
-            .filter_map(|m| self.modifiers.get(*m))
-            .cloned()
+        named.extend(parts.map(str::to_owned));
+        Part {
+            name,
+            sprite,
+            modifiers: named
+                .iter()
+                .filter_map(|m| self.modifiers.get(m))
+                .cloned()
+                .collect(),
+        }
+    }
+
+    /// The emotes of a cell, each beside the next.
+    fn emotes(&mut self, code: &str) -> Vec<Emote> {
+        let parts: Vec<Option<Part<'_>>> = code
+            .split(' ')
+            .map(|c| (!c.starts_with('@')).then(|| self.part(c)))
             .collect();
-        let options = Options {
-            animate_forever: true,
-            ..Options::default()
-        };
-        Emote::new(
-            Source {
-                name,
-                images: images.clone(),
-                sprite,
+        let beside = |i: Option<usize>| match i.and_then(|i| parts.get(i)) {
+            None => Beside::Nothing,
+            Some(None) => AUTHOR,
+            Some(Some(p)) => Beside::Emote {
+                name: p.name,
+                animated: p.sprite.is_some(),
+                modifiers: &p.modifiers,
+                options: OPTIONS,
             },
-            &modifiers,
-            options,
-            Neighbors::default(),
-        )
-        .unwrap()
+        };
+        let mut out = Vec::new();
+        for (i, part) in parts.iter().enumerate() {
+            let Some(part) = part else { continue };
+            let e = &self.emotes[part.name];
+            let images = self.images.entry(part.name.to_owned()).or_insert_with(|| {
+                e.images
+                    .iter()
+                    .map(|i| (decode(&i.data).unwrap(), (1 << i.scale) as f32))
+                    .collect()
+            });
+            let source = Source {
+                name: part.name,
+                images: images.clone(),
+                sprite: part.sprite,
+            };
+            let neighbors = Neighbors {
+                before: beside(i.checked_sub(1)),
+                after: beside(Some(i + 1)),
+            };
+            out.push(Emote::new(source, &part.modifiers, OPTIONS, neighbors).unwrap());
+        }
+        out
     }
 }
 
@@ -290,17 +351,22 @@ fn compare(dir: &Path, only: &[String], glyphs: &mut Emoji) {
     );
     for (n, cell) in cells.iter().enumerate() {
         let code = cell["emote"].as_str().unwrap();
-        if !only.is_empty() && !code.split(':').skip(1).all(|m| only.iter().any(|o| o == m)) {
+        if !only.is_empty()
+            && !code
+                .split(' ')
+                .flat_map(|c| c.split(':').skip(1))
+                .all(|m| only.iter().any(|o| o == m))
+        {
             continue;
         }
-        let mut emote = room.emote(code);
-        let layout = emote.layout();
-        if (layout.width - number(cell, "advance")).abs() > 0.02 {
-            println!(
-                "{code}: {} px wide, {} on the web",
-                layout.width,
-                number(cell, "advance")
-            );
+        let mut emotes = room.emotes(code);
+        let places = cell["parts"].as_array().unwrap();
+        assert_eq!(emotes.len(), places.len(), "{code}");
+        for (emote, place) in emotes.iter().zip(places) {
+            let (width, web) = (emote.layout().width, number(place, "advance"));
+            if (width - web).abs() > 0.02 {
+                println!("{code}: {width} px wide, {web} on the web");
+            }
         }
         let _ = write!(html, "<tr><th colspan=9 align=left>{code}");
         for (scale, time, shot, stride) in &shots {
@@ -308,18 +374,19 @@ fn compare(dir: &Path, only: &[String], glyphs: &mut Emoji) {
             // Cells are laid in rows of six.
             let (left, top) = ((n as u32 % 6) * w, (n as u32 / 6) * h);
             let s = *scale as f32;
-            let x = layout.picture.x * s - (number(cell, "x") * s - left as f32);
-            let y = layout.picture.y * s - (number(cell, "y") * s - top as f32);
-            let layers = emote.layers(
-                Duration::from_millis((*time).into()),
-                s,
-                &mut textures,
-                glyphs,
-            );
-            let picture = flatten(&layers, x, y, w, h).unwrap();
+            let mut picture = vec![0; (w * h * 4) as usize];
+            for (emote, place) in emotes.iter_mut().zip(places) {
+                let at = emote.layout().picture;
+                let x = at.x * s - (number(place, "x") * s - left as f32);
+                let y = at.y * s - (number(place, "y") * s - top as f32);
+                let time = Duration::from_millis((*time).into());
+                let layers = emote.layers(time, s, &mut textures, glyphs);
+                let own = flatten(&layers, x, y, w, h).unwrap();
+                picture = over(own.data(), &picture);
+            }
             let (mut theirs, mut ours, mut off) = (Vec::new(), Vec::new(), Vec::new());
             let (mut total, mut far, mut painted) = (0.0f64, 0u32, 0u32);
-            for (i, p) in picture.data().as_chunks::<4>().0.iter().enumerate() {
+            for (i, p) in picture.as_chunks::<4>().0.iter().enumerate() {
                 let (px, py) = (left + i as u32 % w, top + i as u32 / w);
                 let at = ((py * stride + px) * 3) as usize;
                 let web: [u8; 3] = shot[at..at + 3].try_into().unwrap();
@@ -356,6 +423,17 @@ fn compare(dir: &Path, only: &[String], glyphs: &mut Emoji) {
     }
     std::fs::write(dir.join("index.html"), html).unwrap();
     println!("{}", dir.join("index.html").display());
+}
+
+/// Premultiplied pixels over others.
+fn over(top: &[u8], under: &[u8]) -> Vec<u8> {
+    let pairs = top.as_chunks::<4>().0.iter().zip(under.as_chunks::<4>().0);
+    pairs
+        .flat_map(|(t, u)| {
+            let left = 255 - u32::from(t[3]);
+            std::array::from_fn::<u8, 4, _>(|c| t[c] + ((u32::from(u[c]) * left + 127) / 255) as u8)
+        })
+        .collect()
 }
 
 /// How two pictures on one background differ, of 255, over the px either
@@ -497,6 +575,10 @@ fn decode_rgb(data: &[u8]) -> (Vec<u8>, u32) {
     (data, info.width)
 }
 
+fn name(code: &str) -> Option<&str> {
+    code.split(':').next()
+}
+
 fn bench(room: &mut Room, glyphs: &mut Emoji) {
     println!(
         "{:28} {:>5} {:>10} {:>10} {:>10} {:>9} {:>7}",
@@ -517,9 +599,19 @@ fn bench(room: &mut Room, glyphs: &mut Emoji) {
         "FeelsGoodMan:noir",
         "FeelsGoodMan:rain",
         "FeelsGoodMan:snow",
+        "Gigachad FeelsGoodMan",
+        "DOIT FeelsGoodMan",
+        "MiyanoHype:mirror FeelsGoodMan",
+        "OHTTER",
     ] {
+        // Some are only in the styled emotes' bundle.
+        let there = |c: &str| name(c).is_some_and(|n| room.emotes.contains_key(n));
+        if !code.split(' ').all(there) {
+            continue;
+        }
         for scale in [1.0, 3.0, 4.0] {
-            let mut emote = room.emote(code);
+            // The last in the cell, which the others style.
+            let mut emote = room.emotes(code).pop().unwrap();
             let mut textures = Textures::new();
             let start = Instant::now();
             emote.layers(Duration::ZERO, scale, &mut textures, glyphs);

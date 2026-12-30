@@ -20,10 +20,10 @@ on it is in `CONVENTIONS.md`.
   dependency in the Linux app, uniffi through `strims-mobile` in the
   Android one. The host decodes images other than PNGs, keeps a GPU
   texture for each `Texture::id`, draws emoji (`Glyphs`) and sleeps until
-  `Emote::next_change`. Then measure gold's redraws on a phone, and set
-  `Options::redraw_interval` from it.
-- `strims-emote` doesn't draw emotes' own CSS (`EmoteEffect.CustomCSS`),
-  which the web applies as a modifier of the emote's.
+  `Emote::next_change`. It passes an emote's own CSS
+  (`Modifier::for_emote`), its default modifiers, and what stands before
+  and after it in the message (`Neighbors`). Then measure gold's redraws
+  on a phone, and set `Options::redraw_interval` from it.
 
 ### Video
 - **Services.**

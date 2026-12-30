@@ -5,7 +5,7 @@ import * as csstree from "css-tree";
 
 const isSelector = (node: csstree.CssNode): node is csstree.Selector => node.type === "Selector";
 
-/** The selectors given to a pseudo-class. */
+// The selectors given to a pseudo-class.
 const selectorArgs = (node: csstree.PseudoClassSelector): csstree.Selector[] =>
   (node.children?.toArray() ?? []).flatMap((child) => {
     const list = child.type === "Nth" ? child.selector : child;
@@ -34,7 +34,8 @@ const isBeforeThis = ({ children }: csstree.Selector) => {
   return first?.type === "Combinator" && first.name === "+" && isThis(second);
 };
 
-/** Whether it only selects where a `.this` is: on, in or right after one, or right before one. */
+// Whether it only selects where a `.this` is: on, in or right after one, or
+// right before one.
 const isTied = ({ children }: csstree.Selector): boolean =>
   isThis(children.first) ||
   children.toArray().some((node) => {
@@ -45,11 +46,9 @@ const isTied = ({ children }: csstree.Selector): boolean =>
     return args.length !== 0 && args.every(isBeforeThis);
   });
 
-/**
- * Makes a modifier's selector find only the elements of modifier `name` in the
- * element with id `scope`, and those beside them. False for one that could find
- * more. The crate strims-emote's css.rs refuses the same.
- */
+// Makes a modifier's selector find only the elements of modifier `name` in the
+// element with id `scope`, and those beside them. False for one that could find
+// more. The crate strims-emote's css.rs refuses the same.
 export const sanitizeSelector = (
   selector: csstree.Selector,
   scope: string,
