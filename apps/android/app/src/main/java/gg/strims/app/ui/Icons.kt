@@ -44,7 +44,8 @@ object Icons {
 
   val drawerOpen = feather("M20 4L20 20 M15 12L4 12 M8 8L4 12L8 16")
   val drawerClose = feather("M4 4L4 20 M9 12L20 12 M16 8L20 12L16 16")
-  val height = feather("M12 20H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12 M18 9L18 21 M15 18L18 21L21 18 M15 12L18 9L21 12")
+  val height = feather("M12 20H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h6 M18 14v7 M18 3v7 M15 18l3 3l3-3 M15 6l3-3l3 3")
+  val heightUp = feather("M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8 M18 20V3 M15 6l3-3l3 3")
   val arrowDownCircle = feather("M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0 M8 12L12 16L16 12 M12 8L12 16")
   val plus = feather("M12 5L12 19 M5 12L19 12")
   val chevronLeft = material("M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z")
