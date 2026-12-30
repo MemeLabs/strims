@@ -376,6 +376,10 @@ mod tests {
             r.wake.notify_one();
             assert_eq!(r.run(SEC / 10, "a").await.len(), 1);
             assert_eq!(r.has, [addr(1)]);
+            // The lookup that hung and the retry that waited are gone: only
+            // the last one's refresh follows.
+            assert_eq!(r.run(REFRESH - SEC, "a").await, [] as [u128; 0]);
+            assert_eq!(r.run(2 * SEC, "a").await.len(), 1);
         });
     }
 

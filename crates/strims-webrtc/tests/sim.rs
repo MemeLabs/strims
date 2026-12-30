@@ -74,6 +74,8 @@ struct Node {
     ep: WebRtcEndpoint,
     /// The node's sockets.
     addrs: Vec<SocketAddr>,
+    /// The one its last DTLS datagram came on.
+    received: Option<SocketAddr>,
     /// Per connection: bytes to send, bytes sent, bytes received.
     links: BTreeMap<ConnId, Link>,
     closed: Vec<(ConnId, CloseReason)>,
@@ -144,6 +146,7 @@ impl Sim {
         self.nodes.push(Node {
             ep,
             addrs,
+            received: None,
             links: BTreeMap::new(),
             closed: Vec::new(),
         });
@@ -303,6 +306,8 @@ impl Sim {
                 Some(n) => {
                     if !n.ep.handle_udp_input(now, from, to, &data) {
                         self.unrouted += 1;
+                    } else if data.first().is_some_and(|b| *b > 3) {
+                        n.received = Some(to);
                     }
                 }
                 None => self.unrouted += 1,
@@ -908,6 +913,26 @@ fn a_retired_socket_carries_its_connections_on() {
     sim.nodes[a].ep.close(now, ca);
     sim.run_until(Duration::from_secs(60), |s| on(s, old).is_empty());
     assert!(sim.is_open(a, da));
+}
+
+/// A connection is on the socket its peer sends to, whichever it sends from:
+/// the two differ while the ends' selected pairs do.
+#[test]
+fn a_connection_is_on_the_socket_its_peer_sends_to() {
+    for seed in 0..40 {
+        let mut sim = Sim::new(seed, LOSSY);
+        let a = sim.add_node(&["10.0.0.1:5000", "10.0.0.1:5001"], no_stun());
+        let b = sim.add_node(&["10.0.0.2:5000"], no_stun());
+        let (cb, ca) = sim.connect(b, a);
+        sim.nodes[b].links.get_mut(&cb).unwrap().out = payload(seed, 50_000);
+        sim.run_until(Duration::from_secs(60), |s| {
+            let n = &s.nodes[a];
+            if let Some(on) = n.received {
+                assert!(n.ep.connections_on(on).any(|c| c == ca), "seed {seed}");
+            }
+            s.link(a, ca).received.len() >= 50_000
+        });
+    }
 }
 
 /// Releasing a socket a connection isn't on leaves it up, sending nothing

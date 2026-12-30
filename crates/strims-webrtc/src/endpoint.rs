@@ -185,14 +185,17 @@ struct Conn {
     remote: Option<SocketAddr>,
     /// The socket of that pair.
     selected: Option<SocketAddr>,
+    /// The socket the peer's DTLS last came on: the peer may still send to
+    /// one this side no longer sends from.
+    received: Option<SocketAddr>,
 }
 
 impl Conn {
-    /// Whether the connection runs on `socket`: on its selected pair, or on
-    /// any of its candidates while it has none.
+    /// Whether the connection runs on `socket`, in either direction, or has
+    /// a candidate on it while it has no selected pair.
     fn is_on(&self, socket: SocketAddr) -> bool {
         match self.selected {
-            Some(s) => s == socket,
+            Some(s) => s == socket || self.received == Some(socket),
             None => self.host.iter().any(|(s, _)| *s == socket),
         }
     }
@@ -332,8 +335,9 @@ impl WebRtcEndpoint {
         self.local_addrs.retain(|a| *a != addr);
     }
 
-    /// The connections on `socket`: those whose selected pair is on it, and
-    /// those with a candidate on it and no pair selected yet.
+    /// The connections on `socket`: those whose selected pair is on it, those
+    /// whose peer last sent to it, and those with a candidate on it and no
+    /// pair selected yet.
     pub fn connections_on(&self, socket: SocketAddr) -> impl Iterator<Item = ConnId> + '_ {
         self.conns
             .iter()
@@ -481,6 +485,7 @@ impl WebRtcEndpoint {
             routes: 0,
             remote: None,
             selected: None,
+            received: None,
         };
         let key = self.conns.insert(conn);
         self.send_stun_requests(key, now);
@@ -663,6 +668,8 @@ impl WebRtcEndpoint {
         }
         if stun {
             self.learn_route(local, src, key);
+        } else {
+            c.received = Some(dst);
         }
         self.drive(key);
         true

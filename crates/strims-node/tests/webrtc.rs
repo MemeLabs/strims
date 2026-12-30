@@ -29,7 +29,7 @@
 
 use std::future::Future;
 use std::io;
-use std::net::{SocketAddr, UdpSocket};
+use std::net::{Ipv6Addr, SocketAddr, SocketAddrV6, UdpSocket};
 use std::sync::{Arc, Mutex};
 use std::time::Duration as StdDuration;
 
@@ -615,6 +615,21 @@ async fn a_draining_address_can_be_taken_back() {
     assert_eq!(a.node.metrics().await.unwrap().driver.webrtc_closed, 0);
 }
 
+/// A scope id, which a bound address doesn't show, makes it no other.
+#[tokio::test]
+async fn a_scoped_address_keeps_its_socket() {
+    let Ok(free) = UdpSocket::bind("[::1]:0") else {
+        return; // no IPv6 here
+    };
+    let port = free.local_addr().unwrap().port();
+    drop(free);
+    let n = TestNode::spawn(1, Role::Browser).await;
+    let scoped = SocketAddrV6::new(Ipv6Addr::LOCALHOST, port, 0, 1).into();
+    let listen = || n.node.set_webrtc_listen(vec![scoped], OldLinks::Close);
+    let first = listen().await.unwrap();
+    assert_eq!(listen().await.unwrap(), first);
+}
+
 #[tokio::test]
 async fn a_change_that_fails_changes_nothing() {
     let n = TestNode::spawn(1, Role::Browser).await;
@@ -811,7 +826,7 @@ async fn a_change_resolves_the_stun_servers_again() {
     listen(taken.local_addr().unwrap()).await.unwrap_err();
     lookups(1).await;
 
-    listen("127.0.0.2:0".parse().unwrap()).await.unwrap();
+    listen(any_port()).await.unwrap();
     lookups(2).await;
     let (a_id, c_id) = (a.node.host_id(), c.node.host_id());
     for (n, gone) in [(&mut a, c_id), (&mut c, a_id)] {
@@ -823,7 +838,7 @@ async fn a_change_resolves_the_stun_servers_again() {
     }
     link(&mut a, &mut c).await;
     let second = listening(&a).await;
-    assert_ne!(second.ip(), first.ip());
+    assert_ne!(second, first);
     assert_eq!(*new_asked.lock().unwrap(), [second]);
     assert_eq!(*old_asked.lock().unwrap(), [first]);
 }

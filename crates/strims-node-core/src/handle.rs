@@ -273,10 +273,13 @@ impl Node {
         listen: Vec<SocketAddr>,
         old_links: OldLinks,
     ) -> Result<Vec<WebRtcSocket>, NodeError> {
+        // A socket's bound address, which these are compared with, has
+        // neither a flow label nor, as no link-local one is taken, a scope.
+        let plain = |a: SocketAddr| SocketAddr::new(a.ip(), a.port());
         let (done, rx) = oneshot::channel();
         self.tx
             .send(Command::ListenWebRtc(ListenChange {
-                listen,
+                listen: listen.into_iter().map(plain).collect(),
                 old: old_links,
                 done,
             }))
