@@ -14,7 +14,10 @@ android {
     versionCode = 1
     versionName = "0.1"
   }
-  buildFeatures { compose = true }
+  buildFeatures {
+    buildConfig = true
+    compose = true
+  }
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17
@@ -35,6 +38,8 @@ dependencies {
   implementation(platform(libs.compose.bom))
   implementation(libs.compose.foundation)
   implementation(libs.activity.compose)
+  implementation(libs.coil)
+  implementation(libs.coil.okhttp)
   implementation(libs.coroutines)
   implementation(libs.okhttp)
   implementation(libs.wire.runtime)

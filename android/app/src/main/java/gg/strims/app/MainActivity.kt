@@ -1,0 +1,151 @@
+// Copyright 2026 Strims contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package gg.strims.app
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import gg.strims.app.session.ListingsMap
+import gg.strims.app.session.Session
+import gg.strims.app.session.fold
+import gg.strims.app.session.shown
+import gg.strims.app.ui.Colors
+import gg.strims.app.ui.DirectoryGrid
+import gg.strims.app.ui.Footer
+import gg.strims.app.ui.LandingPage
+import gg.strims.app.ui.LinkedProfileList
+import gg.strims.app.ui.Loading
+import gg.strims.app.ui.ProfileForm
+import gg.strims.auth.v1.LinkedProfile
+import gg.strims.network.v1.directory.FrontendWatchListingsRequest
+import gg.strims.network.v1.directory.ListingContentType
+import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+class AppModel(app: android.app.Application) : AndroidViewModel(app) {
+  val session = Session(File(app.filesDir, "profiles"))
+  val listings = MutableStateFlow<ListingsMap>(emptyMap())
+
+  init {
+    viewModelScope.launch {
+      session.state.map { it.frontend }.distinctUntilChanged().collectLatest { frontend ->
+        listings.value = emptyMap()
+        val req =
+          FrontendWatchListingsRequest(
+            content_types =
+              listOf(
+                ListingContentType.LISTING_CONTENT_TYPE_MEDIA,
+                ListingContentType.LISTING_CONTENT_TYPE_EMBED,
+              )
+          )
+        try {
+          frontend?.watchListings(req)?.collect { res -> listings.update { it.fold(res.events) } }
+        } catch (_: IOException) {
+          session.signOut()
+        }
+      }
+    }
+  }
+
+  fun launch(f: suspend Session.() -> Unit) = viewModelScope.launch { session.f() }
+
+  override fun onCleared() = session.signOut()
+}
+
+class MainActivity : ComponentActivity() {
+  private val model: AppModel by viewModels()
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+    enableEdgeToEdge(bars, bars)
+    setContent { App(model) }
+  }
+}
+
+private enum class Landing { Profiles, Login, SignUp }
+
+@Composable
+private fun App(model: AppModel) {
+  val session by model.session.state.collectAsState()
+  if (session.loading) return Loading()
+  if (session.profile != null) {
+    val listings by model.listings.collectAsState()
+    Column(Modifier.fillMaxSize().background(Colors.layoutFooter).systemBarsPadding()) {
+      Box(Modifier.weight(1f)) { DirectoryGrid(listings.shown()) {} }
+      Footer()
+    }
+    return
+  }
+
+  val start = if (session.linkedProfiles.isEmpty()) Landing.Login else Landing.Profiles
+  var page by rememberSaveable { mutableStateOf(start) }
+  var selected by rememberSaveable { mutableStateOf<ByteArray?>(null) }
+  BackHandler(page != start) { page = start }
+  LandingPage {
+    when (page) {
+      Landing.Profiles ->
+        LinkedProfileList(
+          session.linkedProfiles,
+          onSelect = {
+            model.launch {
+              if (!signIn(it)) {
+                selected = it.encode()
+                page = Landing.Login
+              }
+            }
+          },
+          onCreate = { page = Landing.SignUp },
+          onNewLogin = {
+            selected = null
+            page = Landing.Login
+          },
+        )
+      Landing.Login -> {
+        val profile = selected?.let(LinkedProfile.ADAPTER::decode)
+        ProfileForm(
+          "Log in",
+          "Create profile",
+          onSecondary = { page = Landing.SignUp },
+          onSubmit = { model.launch { signIn(it) } },
+          error = session.error,
+          initialName = profile?.name.orEmpty(),
+          initialServerAddress = profile?.server_address.orEmpty(),
+        )
+      }
+      Landing.SignUp ->
+        ProfileForm(
+          "Create Profile",
+          "Log in",
+          onSecondary = { page = Landing.Login },
+          onSubmit = { model.launch { signUp(it) } },
+          error = session.error,
+        )
+    }
+  }
+}
