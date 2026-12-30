@@ -16,7 +16,7 @@ use strims_proto::auth::v1::{
     LinkedProfile, PairingToken, SignInRequest, SignUpRequest, linked_profile,
 };
 
-use super::{confirm, icon_button, logo};
+use super::{confirm, icon_button, logo, still};
 use crate::api::ApiError;
 
 /// What the user asked for.
@@ -253,12 +253,7 @@ impl Landing {
 
         let login = Form::new("Log In", "Create Profile", true);
         let sign_up = Form::new("Create Profile", "Log In", false);
-        let loading = adw::Spinner::builder()
-            .width_request(48)
-            .height_request(48)
-            .halign(gtk::Align::Center)
-            .valign(gtk::Align::Center)
-            .build();
+        let loading = still::spinner();
         let stack = gtk::Stack::builder()
             .transition_type(gtk::StackTransitionType::Crossfade)
             .vhomogeneous(false)

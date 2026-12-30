@@ -18,7 +18,7 @@ use strims_proto::network::v1::directory::{
 };
 use strims_proto::video::v1::EgressOpenStreamRequest;
 
-use super::{Ctx, icon_button, images, line};
+use super::{Ctx, icon_button, images, line, still};
 use crate::listings::{Listings, embed_url, format_count};
 use crate::media::{Player, Status};
 
@@ -38,7 +38,7 @@ struct Inner {
     picture: gtk::Picture,
     controls: gtk::Box,
     status: gtk::Label,
-    spinner: adw::Spinner,
+    spinner: gtk::Widget,
     embed: adw::StatusPage,
     play: gtk::Button,
     mute: gtk::Button,
@@ -103,13 +103,8 @@ impl PlayerView {
             .valign(gtk::Align::Center)
             .visible(false)
             .build();
-        let spinner = adw::Spinner::builder()
-            .width_request(48)
-            .height_request(48)
-            .halign(gtk::Align::Center)
-            .valign(gtk::Align::Center)
-            .visible(false)
-            .build();
+        let spinner = still::spinner();
+        spinner.set_visible(false);
         let embed = adw::StatusPage::builder()
             .icon_name("web-browser-symbolic")
             .visible(false)
@@ -569,7 +564,7 @@ impl PlayerView {
             .as_ref()
             .and_then(|i| i.snippet.as_ref())
             .map_or(0, |s| s.start_time);
-        let now = glib::DateTime::now_utc().map_or(0, |t| t.to_unix());
+        let now = still::now();
         let text = if start > 0 {
             runtime(now - start)
         } else {

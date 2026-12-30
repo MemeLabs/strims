@@ -9,12 +9,22 @@
 #   hack/dev.sh cargo test
 #   hack/dev.sh cargo run --bin strims-storybook -- --shoot target/stories
 #
+# `hack/dev.sh --image` prints the image's name.
+#
 # The container has no network once its dependencies are fetched unless
 # NETWORK is set (NETWORK=bridge).
+#
+# GTK repaints whole windows: a scaled image's edges depend on the part of it
+# that is repainted.
 set -euo pipefail
 app=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 root=$(cd "$app/../.." && pwd)
-image=strims-linux-ui:latest
+# Named by what builds it.
+image=strims-linux-ui:$(sha256sum "$app/hack/Dockerfile" | cut -c1-12)
+if [ "${1:-}" = --image ]; then
+  echo "$image"
+  exit
+fi
 if [ -z "$(docker images -q "$image")" ]; then
   docker build -t "$image" "$app/hack"
 fi
@@ -34,6 +44,7 @@ exec docker run --rm --init \
   -e HOME="$app/target/home" \
   -e XDG_RUNTIME_DIR=/tmp/runtime \
   -e GDK_BACKEND=x11 -e GSK_RENDERER=cairo -e LIBGL_ALWAYS_SOFTWARE=1 \
+  -e GSK_DEBUG=full-redraw \
   -e GTK_A11Y=none -e NO_AT_BRIDGE=1 -e GSETTINGS_BACKEND=memory \
   -e RUST_LOG -e CARGO_INCREMENTAL \
   -w "$app" "$image" \

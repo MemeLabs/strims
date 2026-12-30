@@ -31,6 +31,7 @@ use strims_proto::network::v1::{
 };
 use strims_proto::r#type::CertificateBody;
 
+use super::super::still;
 use super::form::{
     Actions, Choice, List, MAX_IMAGE, Nav, Page, Picture, date, delete, entry, invalid, link,
     switch,
@@ -569,7 +570,7 @@ fn reservations(nav: &Nav, network_id: u64) -> Page {
                 .api
                 .call::<ListAliasReservations>(ListAliasReservationsRequest { network_id })
                 .await?;
-            let now = glib::DateTime::now_utc().map_or(0, |t| t.to_unix());
+            let now = still::now();
             let rows = res.alias_reservations.into_iter().map(|r| {
                 let held = r.reserved_until > now;
                 let row = adw::ActionRow::builder()

@@ -34,7 +34,7 @@ use strims_proto::vnic::v1 as vnic;
 use crate::api::{Api, ApiError, Reply};
 
 /// The stories' time: 2026-06-01 20:00 UTC, in ms.
-const EPOCH: i64 = 1_780_344_000_000;
+pub const EPOCH: i64 = 1_780_344_000_000;
 pub const OWN_KEY: [u8; 32] = [200; 32];
 
 const NETWORKS: [(&str, &str); 6] = [

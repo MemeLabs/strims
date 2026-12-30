@@ -121,6 +121,9 @@ one mode (`--theme`, `--device`).
   `--leaks` are for changes to how captures run or documents are reused,
   not for re-proving determinism.
 
+The Linux app's stories (apps/linux/src/stories) have a compare of their own,
+`python3 apps/linux/hack/visual.py --compare main`, with this one's report.
+
 ## CI
 
 - pr-test.yml's Web job runs a frozen install, then typecheck, lint and
@@ -130,7 +133,8 @@ one mode (`--theme`, `--device`).
   previous tip or a pull request's base. Changes go to the step summary
   and the storybook-report artifact and never fail the job: visual
   changes land on purpose. A head-build story failure, an exit 2 or a
-  catalog gap fails the job.
+  catalog gap fails the job. Its `linux` job does the same for the Linux
+  app's stories.
 - The browser suites in crates/strims-wasm/tests (ui_smoke, ui_watch, e2e)
   stay out of CI. They need wasm builds, Firefox and ffmpeg.
   `hack/check.sh --full` runs all of them but ui_watch, whose header gives

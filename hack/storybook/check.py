@@ -2586,6 +2586,8 @@ def rechecks(results):
 
 def capture_note(args):
     """How the run's stories were captured, for the report and the tables."""
+    if note := getattr(args, "note", None):
+        return note
     if args.leaks:
         return "each story switched to in place (in place) and in a fresh document (fresh)"
     if args.navigate:

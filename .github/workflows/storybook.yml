@@ -78,3 +78,64 @@ jobs:
         path: target/storybook/ci-report
         retention-days: 14
         if-no-files-found: ignore
+
+  # The native Linux app's stories, built and shot in its own container by
+  # apps/linux/hack/visual.py: reported and failed as the web's are.
+  linux:
+    name: Linux storybook
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+    # The base commit's tree, which visual.py builds in a worktree.
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.14"
+    # rust-toolchain.toml names the channel, components and wasm target.
+    - name: Install toolchain
+      run: rustup toolchain install
+    # As compare's.
+    - name: Base
+      id: base
+      env:
+        EVENT: ${{ github.event_name }}
+        BEFORE: ${{ github.event.before }}
+      run: |
+        if [ "$EVENT" = pull_request ]; then
+          base=$(git rev-parse HEAD^1)
+        elif git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+          base=$BEFORE
+        else
+          base=$(git rev-parse HEAD^)
+        fi
+        echo "base=$base" >> "$GITHUB_OUTPUT"
+        echo "image=$(apps/linux/hack/dev.sh --image)" >> "$GITHUB_OUTPUT"
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: apps/linux -> target/visual
+        cache-directories: target/storybook/linux/base/target
+    - uses: docker/setup-buildx-action@v3
+    - uses: docker/build-push-action@v6
+      with:
+        context: apps/linux/hack
+        load: true
+        tags: ${{ steps.base.outputs.image }}
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
+    - name: Checker tests
+      run: python3 apps/linux/hack/visual_test.py
+    - name: Compare
+      env:
+        BASE: ${{ steps.base.outputs.base }}
+      run: >-
+        python3 apps/linux/hack/visual.py --compare "$BASE" --fail-on-error
+        --report target/storybook/linux/ci-report --summary "$GITHUB_STEP_SUMMARY"
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: linux-storybook-report
+        path: target/storybook/linux/ci-report
+        retention-days: 14
+        if-no-files-found: ignore

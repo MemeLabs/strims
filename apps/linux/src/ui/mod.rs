@@ -13,6 +13,7 @@ pub mod player;
 pub mod settings;
 pub mod shell;
 pub mod sprite;
+pub mod still;
 pub mod window;
 
 use std::cell::RefCell;

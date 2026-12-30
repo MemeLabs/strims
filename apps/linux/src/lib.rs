@@ -13,6 +13,7 @@
 //!   the state behind the views, free of GTK.
 //! - [`media`] plays a swarm's stream.
 //! - [`ui`] is the views.
+//! - [`picture`] compares the storybook's pictures.
 //! - [`stories`] shows the views on fixed data, for the storybook and the
 //!   tests.
 //!
@@ -28,6 +29,7 @@ pub mod logins;
 pub mod media;
 pub mod networks;
 pub mod node;
+pub mod picture;
 pub mod prefs;
 pub mod rate;
 pub mod store;

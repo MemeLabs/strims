@@ -85,6 +85,9 @@ $ hack/install.sh                  # into ~/.local, with a desktop entry
 
 `hack/dev.sh` runs a command in a container that has all of this and a
 virtual display, such as the tests: `hack/dev.sh cargo test`.
+`hack/visual.py --compare main` shoots the storybook in `main`'s build and
+this checkout's, and reports the pictures that differ under
+`target/storybook/linux/compare/`.
 
 ## headless service
 
