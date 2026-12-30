@@ -74,8 +74,3 @@ fun List<DirectoryItem>.search(query: String): List<DirectoryItem> {
     snippet.title.contains(text, ignoreCase = true) || snippet.channel_name.contains(text, ignoreCase = true)
   }
 }
-
-private val embedUrl = Regex("""\b(twitch\.tv|angelthump\.com|youtube\.com|youtu\.be)/\S""", RegexOption.IGNORE_CASE)
-
-/** Whether [text] is a link to a stream on one of the services the web embeds. */
-fun isEmbedUrl(text: String): Boolean = embedUrl.containsMatchIn(text)

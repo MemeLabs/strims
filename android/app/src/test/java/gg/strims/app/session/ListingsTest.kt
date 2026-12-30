@@ -11,8 +11,6 @@ import gg.strims.network.v1.directory.Network
 import gg.strims.network.v1.directory.NetworkListings as Change
 import gg.strims.network.v1.directory.NetworkListingsItem
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ListingsTest {
@@ -56,19 +54,5 @@ class ListingsTest {
     assertEquals(listOf(0L), ids("(PATTERN)"))
     assertEquals(emptyList<Long>(), ids("."))
     assertEquals(emptyList<Long>(), ids("  "))
-  }
-
-  @Test
-  fun linksTheWebEmbedsAreTold() {
-    val links =
-      listOf(
-        "https://www.twitch.tv/somechannel",
-        "twitch.tv/videos/123",
-        "https://player.angelthump.com/?channel=x",
-        "https://youtu.be/abc?t=5",
-        "https://www.youtube.com/watch?v=abc",
-      )
-    for (link in links) assertTrue(link, isEmbedUrl(link))
-    for (text in listOf("twitch", "twitch.tv", "a youtube.com stream", "https://strims.gg/x")) assertFalse(text, isEmbedUrl(text))
   }
 }

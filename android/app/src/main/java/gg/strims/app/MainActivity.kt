@@ -39,6 +39,7 @@ import gg.strims.app.ui.rememberDrawerState
 import gg.strims.auth.v1.LinkedProfile
 import gg.strims.network.v1.directory.FrontendWatchListingsRequest
 import gg.strims.network.v1.directory.ListingContentType
+import gg.strims.network.v1.directory.Network
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.coroutineScope
@@ -142,6 +143,10 @@ private fun App(model: AppModel) {
       onHome = { model.networks.select(null) },
       chat = { d, modifier -> ChatPane(chat, listings.rooms(), model.chat, d, modifier) },
       drawer = drawer,
+      // As the web's, a stream opened by a link goes in the first network, or the one showing.
+      embedNetwork =
+        (networks.networks[networks.selected] ?: networks.ordered.firstOrNull())
+          ?.let { Network(it.id, it.name, it.key) } ?: Network(),
     )
     if (adding) {
       AddNetworkDialog(session.profile?.name.orEmpty(), networks, model.networks, onClose = { adding = false })

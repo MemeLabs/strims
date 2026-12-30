@@ -7,6 +7,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,6 +43,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -49,15 +51,23 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import gg.strims.app.R
 import gg.strims.app.session.DirectoryItem
-import gg.strims.app.session.isEmbedUrl
+import gg.strims.app.session.label
+import gg.strims.app.session.parseEmbed
 import gg.strims.app.session.search
+import gg.strims.network.v1.directory.Listing
+import gg.strims.network.v1.directory.Listing.Embed
+import gg.strims.network.v1.directory.Listing.Embed.Service
+import gg.strims.network.v1.directory.Network
+import gg.strims.network.v1.directory.NetworkListingsItem
 
-/** Finds streams in every network by title or channel, over the whole screen while [open]. */
+/** Finds streams in every network by title or channel, or by a link to one elsewhere, over the whole screen while [open]. */
 @Composable
 fun Search(
   open: Boolean,
   listings: List<DirectoryItem>,
+  embedNetwork: Network,
   onOpen: (DirectoryItem) -> Unit,
   onClose: () -> Unit,
   initialQuery: String = "",
@@ -69,6 +79,8 @@ fun Search(
   ) {
     var query by rememberSaveable { mutableStateOf(initialQuery) }
     val results = remember(query, listings) { listings.search(query) }
+    val embed = remember(query) { parseEmbed(query) }
+    val link = embed?.let { DirectoryItem(embedNetwork, NetworkListingsItem(listing = Listing(embed = it))) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     // Taps between the results stay off the directory below.
@@ -81,16 +93,12 @@ fun Search(
           query,
           { query = it },
           Modifier.weight(1f).focusRequester(focus),
-          onSearch = { results.firstOrNull()?.let(onOpen) },
+          onSearch = { (link ?: results.firstOrNull())?.let(onOpen) },
         )
         Text("Cancel", Modifier.clickable(role = Role.Button, onClick = onClose).padding(8.dp, 12.dp))
       }
-      if (isEmbedUrl(query)) {
-        Text(
-          "Streams from Twitch, YouTube and AngelThump don't play in the app yet.",
-          Modifier.padding(10.dp),
-          14.4.sp,
-        )
+      if (embed != null) {
+        EmbedResult(embed) { link?.let(onOpen) }
       } else {
         LazyColumn(Modifier.weight(1f)) {
           items(results, key = { "${it.network.id}/${it.item.id}" }) { Result(it) { onOpen(it) } }
@@ -149,5 +157,23 @@ private fun Result(item: DirectoryItem, onOpen: () -> Unit) {
       if (title.isNotEmpty()) Text(title, size = 14.4.sp, maxLines = 1)
       if (snippet.channel_name.isNotEmpty()) Text(snippet.channel_name, size = 14.4.sp, maxLines = 1)
     }
+  }
+}
+
+@Composable
+private fun EmbedResult(embed: Embed, onOpen: () -> Unit) {
+  val logo =
+    when (embed.service) {
+      Service.DIRECTORY_LISTING_EMBED_SERVICE_ANGELTHUMP -> R.drawable.angelthump
+      Service.DIRECTORY_LISTING_EMBED_SERVICE_YOUTUBE -> R.drawable.youtube
+      else -> R.drawable.twitch
+    }
+  Row(
+    Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpen).padding(10.dp),
+    Arrangement.spacedBy(8.dp),
+    Alignment.CenterVertically,
+  ) {
+    Image(painterResource(logo), null, Modifier.size(32.dp))
+    Text("Embed ${embed.label}")
   }
 }

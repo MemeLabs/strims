@@ -11,6 +11,10 @@ import gg.strims.network.v1.directory.FrontendJoinRequest
 import gg.strims.network.v1.directory.FrontendJoinResponse
 import gg.strims.network.v1.directory.FrontendPartRequest
 import gg.strims.network.v1.directory.FrontendPartResponse
+import gg.strims.network.v1.directory.FrontendPublishRequest
+import gg.strims.network.v1.directory.FrontendPublishResponse
+import gg.strims.network.v1.directory.FrontendUnpublishRequest
+import gg.strims.network.v1.directory.FrontendUnpublishResponse
 import gg.strims.network.v1.directory.FrontendWatchListingsRequest
 import gg.strims.network.v1.directory.FrontendWatchListingsResponse
 import gg.strims.video.v1.HLSEgressOpenStreamRequest
@@ -36,6 +40,13 @@ class Frontend(private val rpc: RpcClient) : AutoCloseable by rpc {
 
   suspend fun part(req: FrontendPartRequest): FrontendPartResponse =
     rpc.unary("strims.network.v1.directory.DirectoryFrontend.Part", req, FrontendPartResponse.ADAPTER)
+
+  /** Lists a stream, with the profile among its viewers, until [unpublish]. */
+  suspend fun publish(req: FrontendPublishRequest): FrontendPublishResponse =
+    rpc.unary("strims.network.v1.directory.DirectoryFrontend.Publish", req, FrontendPublishResponse.ADAPTER)
+
+  suspend fun unpublish(req: FrontendUnpublishRequest): FrontendUnpublishResponse =
+    rpc.unary("strims.network.v1.directory.DirectoryFrontend.Unpublish", req, FrontendUnpublishResponse.ADAPTER)
 
   /** Serves a stream over HLS, until nothing has fetched it for a minute. */
   suspend fun openHls(req: HLSEgressOpenStreamRequest): HLSEgressOpenStreamResponse =

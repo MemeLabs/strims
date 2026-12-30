@@ -23,6 +23,8 @@ import gg.strims.app.rpc.RpcClient
 import gg.strims.app.session.DirectoryItem
 import gg.strims.network.v1.directory.FrontendJoinRequest
 import gg.strims.network.v1.directory.FrontendPartRequest
+import gg.strims.network.v1.directory.FrontendPublishRequest
+import gg.strims.network.v1.directory.FrontendUnpublishRequest
 import gg.strims.network.v1.directory.Listing
 import gg.strims.network.v1.directory.ListingQuery
 import gg.strims.video.v1.HLSEgressOpenStreamRequest
@@ -41,6 +43,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
+import okio.ByteString
 
 data class PlayerState(
   /** The listing playing, as it was when opened. */
@@ -54,7 +57,7 @@ data class PlayerState(
   val failure: String? = null,
 )
 
-/** Plays a listing's stream from the node's HLS egress. */
+/** Plays a listing's stream from the node's HLS egress. An embed's plays in its service's player instead. */
 class StreamPlayer(context: Context, private val scope: CoroutineScope) {
   private val prefs = context.getSharedPreferences("player", Context.MODE_PRIVATE)
   private val http = RpcClient.defaultHttp
@@ -139,12 +142,9 @@ class StreamPlayer(context: Context, private val scope: CoroutineScope) {
     close()
     this.frontend = frontend
     mutableState.value = PlayerState(source = source, muted = state.value.muted)
-    val media = source.item.listing?.media
-    if (media == null) {
-      fail("Embedded streams don't play in the app yet.")
-      return
-    }
-    presence = scope.launch { join(frontend, source, media) }
+    val listing = source.item.listing ?: return
+    presence = scope.launch { attend(frontend, source.network.key, listing) }
+    if (listing.media == null) return
     player.playWhenReady = true
     load()
   }
@@ -269,12 +269,13 @@ class StreamPlayer(context: Context, private val scope: CoroutineScope) {
       }
     }
 
-  private suspend fun join(frontend: Frontend, source: DirectoryItem, media: Listing.Media) {
-    val key = source.network.key
-    val query = ListingQuery(listing = Listing(media = media))
+  /** Counts the profile among [listing]'s viewers until cancelled. An embed is listed by who watches it. */
+  private suspend fun attend(frontend: Frontend, key: ByteString, listing: Listing) {
+    val embed = listing.embed != null
     val id =
       try {
-        frontend.join(FrontendJoinRequest(key, query)).id
+        if (embed) frontend.publish(FrontendPublishRequest(key, listing)).id
+        else frontend.join(FrontendJoinRequest(key, ListingQuery(listing = listing))).id
       } catch (_: IOException) {
         return
       } catch (_: TimeoutCancellationException) {
@@ -285,7 +286,8 @@ class StreamPlayer(context: Context, private val scope: CoroutineScope) {
     } finally {
       withContext(NonCancellable) {
         try {
-          frontend.part(FrontendPartRequest(key, id))
+          if (embed) frontend.unpublish(FrontendUnpublishRequest(key, id))
+          else frontend.part(FrontendPartRequest(key, id))
         } catch (_: IOException) {} catch (_: TimeoutCancellationException) {}
       }
     }

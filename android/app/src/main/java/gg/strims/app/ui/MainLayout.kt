@@ -32,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,12 +44,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.Player
 import gg.strims.app.player.PlayerState
 import gg.strims.app.session.DirectoryItem
+import gg.strims.network.v1.directory.Network
 
 private val FOOTER_SIZE = 48.dp
 private val CHAT_WIDTH = 260.dp
@@ -56,7 +59,7 @@ private const val LANDSCAPE_RATIO = 1.2f
 
 /**
  * The networks and the directory, [network]'s or with null every network's, and the drawer over
- * them that holds the player and chat.
+ * them that holds the player and chat. Streams opened by a link are listed in [embedNetwork].
  */
 @Composable
 fun MainLayout(
@@ -72,18 +75,22 @@ fun MainLayout(
   onHome: () -> Unit,
   chat: @Composable (DrawerState, Modifier) -> Unit,
   drawer: DrawerState = rememberDrawerState(),
+  embedNetwork: Network = Network(),
   controlsVisible: Boolean = false,
   initialSearch: String? = null,
 ) {
   val hasVideo = state.source != null
   var fullscreen by rememberSaveable { mutableStateOf(false) }
   LaunchedEffect(hasVideo) { if (!hasVideo) fullscreen = false }
-  if (fullscreen) Fullscreen(landscape = state.aspectRatio > 1)
+  val embed = state.source?.item?.listing?.embed
+  val embedFullscreen = remember { EmbedFullscreen() }
+  if (fullscreen || embedFullscreen.view != null) Fullscreen(landscape = state.aspectRatio > 1)
   var searching by rememberSaveable { mutableStateOf(initialSearch != null) }
   BackHandler(network != null, onHome)
   BackHandler(searching) { searching = false }
   BackHandler(drawer.open && !fullscreen) { drawer.open = false }
   BackHandler(fullscreen) { fullscreen = false }
+  BackHandler(embedFullscreen.view != null, embedFullscreen::exit)
 
   val actions =
     PlayerActions(
@@ -103,7 +110,9 @@ fun MainLayout(
   val video =
     remember(player) {
       movableContentOf<Modifier> { modifier ->
-        VideoPlayer(player, currentState, currentFullscreen, currentActions, modifier, controlsVisible)
+        val playing = currentState.source?.item?.listing?.embed
+        if (playing != null) EmbedPlayer(playing, embedFullscreen, { currentActions.close() }, modifier)
+        else VideoPlayer(player, currentState, currentFullscreen, currentActions, modifier, controlsVisible)
       }
     }
   val placed: @Composable (Modifier) -> Unit = { if (hasVideo && !fullscreen) video(it) }
@@ -119,7 +128,10 @@ fun MainLayout(
   // The listing as the directory has it now, else as it was opened.
   val source = state.source
   val current =
-    listings.find { it.network.id == source?.network?.id && it.item.id == source.item.id } ?: source
+    listings.find {
+      it.network.id == source?.network?.id &&
+        (it.item.id == source.item.id || it.item.listing == source.item.listing)
+    } ?: source
 
   Box(Modifier.fillMaxSize().background(if (drawer.shown) Color.Black else Colors.layoutFooter)) {
     BoxWithConstraints(
@@ -132,12 +144,13 @@ fun MainLayout(
         Footer(vertical = true, onHome, { searching = true }, Modifier.fillMaxHeight().width(FOOTER_SIZE))
         Drawer(drawer) {
           Row(Modifier.fillMaxSize()) {
-            if (hasVideo) Stage(current, Modifier.weight(1f), placed)
+            if (hasVideo) Stage(current?.takeIf { it.item.snippet != null }, Modifier.weight(1f), placed)
             chat(drawer, if (hasVideo) Modifier.width(CHAT_WIDTH) else Modifier.weight(1f))
           }
         }
       } else {
-        val videoHeight = minOf(maxWidth / state.aspectRatio, maxHeight * 0.4f)
+        val videoHeight =
+          minOf(maxWidth / state.aspectRatio, maxHeight * 0.4f) + if (embed != null) EMBED_BAR_HEIGHT else 0.dp
         Box(Modifier.fillMaxSize().padding(bottom = FOOTER_SIZE)) { directory() }
         Drawer(drawer) {
           Column(Modifier.fillMaxSize()) {
@@ -164,6 +177,7 @@ fun MainLayout(
       Search(
         searching,
         listings,
+        embedNetwork,
         onOpen = {
           searching = false
           onOpen(it)
@@ -174,6 +188,9 @@ fun MainLayout(
       )
     }
     if (hasVideo && fullscreen) video(Modifier.fillMaxSize())
+    embedFullscreen.view?.let { view ->
+      key(view) { AndroidView({ view }, Modifier.fillMaxSize().background(Color.Black)) }
+    }
   }
 }
 
@@ -186,12 +203,12 @@ private fun Directory(listings: List<DirectoryItem>, onOpen: (DirectoryItem) -> 
     }
   }
 
-/** The video beside chat, over its details or, at full height, hiding them below. */
+/** The video beside chat, over its details if the directory has them or, at full height, hiding them below. */
 @Composable
 private fun Stage(item: DirectoryItem?, modifier: Modifier, video: @Composable (Modifier) -> Unit) {
   var full by rememberSaveable { mutableStateOf(false) }
   BoxWithConstraints(modifier.fillMaxHeight().background(Color.Black)) {
-    val height = if (full) maxHeight else (maxHeight - VIDEO_META_HEIGHT).coerceAtLeast(0.dp)
+    val height = if (full || item == null) maxHeight else (maxHeight - VIDEO_META_HEIGHT).coerceAtLeast(0.dp)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
       video(Modifier.fillMaxWidth().height(height))
       if (item != null) VideoMeta(item.item) { full = !full }

@@ -149,7 +149,7 @@ private fun Spinner() {
 }
 
 @Composable
-private fun Unplayable(detail: String) =
+internal fun Unplayable(detail: String) =
   Column(
     Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, bottom = 50.dp),
     Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
