@@ -644,19 +644,24 @@ fn a_small_window_holds_its_header(app: &adw::Application) {
 /// Reference cycles would keep a session's streams after it.
 fn a_closed_window_frees_its_views(app: &adw::Application) {
     let mut leaks = Vec::new();
-    for name in [
-        "Chat/Room",
-        "Chat/Emotes",
-        "Layout/Playing",
-        "Settings/Network",
-        "Settings/Networks",
-        "Settings/Network Peers",
-        "Settings/Channel",
-        "Settings/Emote",
-        "Settings/Autoseed",
+    // How many pages of the settings each story opens, one on another.
+    for (name, pages) in [
+        ("Chat/Room", 0),
+        ("Chat/Emotes", 0),
+        ("Layout/Playing", 0),
+        ("Settings/Network", 2),
+        ("Settings/Networks", 1),
+        ("Settings/Network Peers", 3),
+        ("Settings/Channel", 3),
+        ("Settings/Emote", 4),
+        ("Settings/Autoseed", 1),
     ] {
         let window = story(app, name);
-        settle(1000);
+        until("the settings' pages open", || {
+            let view = find::<adw::NavigationView>(&window, &|v| v.is_mapped());
+            (view.map_or(0, |v| v.navigation_stack().n_items()) == pages).then_some(())
+        });
+        settle(500);
         let left = Rc::new(RefCell::new(Vec::new()));
         let watch = |w: Option<gtk::Widget>| {
             if let Some(w) = w {
@@ -678,6 +683,7 @@ fn a_closed_window_frees_its_views(app: &adw::Application) {
         window.destroy();
         drop(window);
         settle(1000);
+        pump();
         if !left.borrow().is_empty() {
             leaks.push(format!("{name}: {:?}", left.borrow()));
         }
