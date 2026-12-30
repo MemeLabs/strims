@@ -1,6 +1,7 @@
 plugins {
   alias(libs.plugins.android)
   alias(libs.plugins.compose)
+  alias(libs.plugins.roborazzi)
   alias(libs.plugins.wire)
 }
 
@@ -20,6 +21,7 @@ android {
   }
   // The stories' emotes, those of the web's.
   sourceSets.getByName("debug").assets.srcDir("../../src/devtools/mocks/chat/emotes")
+  testOptions.unitTests.isIncludeAndroidResources = true
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17
@@ -50,8 +52,16 @@ dependencies {
   implementation(libs.okhttp)
   implementation(libs.wire.runtime)
   implementation(libs.zxing)
+  testImplementation(platform(libs.compose.bom))
+  testImplementation(libs.compose.ui.test)
   testImplementation(libs.junit)
+  testImplementation(libs.robolectric)
+  testImplementation(libs.roborazzi)
 }
+
+// The stories' baselines. recordRoborazziDebug writes them, verifyRoborazziDebug
+// fails where a story has changed, and compareRoborazziDebug only shows it.
+roborazzi { outputDir = file("src/test/screenshots") }
 
 // The strims-svc binary the RPC tests run; without it they are skipped.
 tasks.withType<Test>().configureEach {
