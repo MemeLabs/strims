@@ -13,22 +13,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
 @Composable
-fun Footer(vertical: Boolean, onHome: () -> Unit, modifier: Modifier) {
+fun Footer(vertical: Boolean, onHome: () -> Unit, onSearch: () -> Unit, modifier: Modifier) {
   val icons = @Composable {
-    Icon(
-      Icons.list,
-      Modifier.semantics { contentDescription = "All networks" }
-        .clickable(role = Role.Button, onClick = onHome)
-        .padding(10.dp)
-        .size(28.dp),
-    )
-    for (icon in listOf(Icons.search, Icons.user)) Icon(icon, Modifier.padding(10.dp).size(28.dp))
+    FooterButton(Icons.list, "All networks", onHome)
+    FooterButton(Icons.search, "Search", onSearch)
+    Icon(Icons.user, Modifier.padding(10.dp).size(28.dp))
   }
   if (vertical) {
     Column(
@@ -44,3 +40,13 @@ fun Footer(vertical: Boolean, onHome: () -> Unit, modifier: Modifier) {
     ) { icons() }
   }
 }
+
+@Composable
+private fun FooterButton(icon: ImageVector, label: String, onClick: () -> Unit) =
+  Icon(
+    icon,
+    Modifier.semantics { contentDescription = label }
+      .clickable(role = Role.Button, onClick = onClick)
+      .padding(10.dp)
+      .size(28.dp),
+  )

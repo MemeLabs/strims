@@ -82,6 +82,9 @@ private val stories: Map<String, @Composable () -> Unit> =
     "loading" to { Loading() },
     "directory" to { Main(PlayerState(), DrawerState()) },
     "network" to { Main(PlayerState(), DrawerState(), networks = networks().copy(selected = 2)) },
+    "search" to { Main(PlayerState(), DrawerState(), search = "") },
+    "search_results" to { Main(PlayerState(), DrawerState(), search = "d") },
+    "search_embed" to { Main(PlayerState(), DrawerState(), search = "https://www.twitch.tv/somechannel") },
     "network_create" to { AddNetwork(AddNetworkPage.Create) },
     "network_code" to { AddNetwork(AddNetworkPage.Code) },
     "network_accept" to { AddNetwork(AddNetworkPage.Accept(invite)) },
@@ -117,6 +120,7 @@ private fun Main(
   chat: ChatState = ChatState(),
   panels: ChatPanels = ChatPanels(),
   networks: NetworksState = networks(),
+  search: String? = null,
 ) =
   MainLayout(
     listings,
@@ -132,6 +136,7 @@ private fun Main(
     chat = { d, modifier -> ChatPane(chat, storyRooms, NoChatActions, d, modifier, panels) },
     drawer = remember { drawer },
     controlsVisible = controls,
+    initialSearch = search,
   )
 
 @Composable

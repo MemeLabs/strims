@@ -73,12 +73,15 @@ fun MainLayout(
   chat: @Composable (DrawerState, Modifier) -> Unit,
   drawer: DrawerState = rememberDrawerState(),
   controlsVisible: Boolean = false,
+  initialSearch: String? = null,
 ) {
   val hasVideo = state.source != null
   var fullscreen by rememberSaveable { mutableStateOf(false) }
   LaunchedEffect(hasVideo) { if (!hasVideo) fullscreen = false }
   if (fullscreen) Fullscreen(landscape = state.aspectRatio > 1)
+  var searching by rememberSaveable { mutableStateOf(initialSearch != null) }
   BackHandler(network != null, onHome)
+  BackHandler(searching) { searching = false }
   BackHandler(drawer.open && !fullscreen) { drawer.open = false }
   BackHandler(fullscreen) { fullscreen = false }
 
@@ -126,7 +129,7 @@ fun MainLayout(
     ) {
       if (maxWidth / maxHeight >= LANDSCAPE_RATIO) {
         Box(Modifier.fillMaxSize().padding(start = FOOTER_SIZE)) { directory() }
-        Footer(vertical = true, onHome, Modifier.fillMaxHeight().width(FOOTER_SIZE))
+        Footer(vertical = true, onHome, { searching = true }, Modifier.fillMaxHeight().width(FOOTER_SIZE))
         Drawer(drawer) {
           Row(Modifier.fillMaxSize()) {
             if (hasVideo) Stage(current, Modifier.weight(1f), placed)
@@ -152,11 +155,23 @@ fun MainLayout(
             Footer(
               vertical = false,
               onHome,
+              { searching = true },
               Modifier.align(Alignment.BottomCenter).offset(y = y).fillMaxWidth().height(FOOTER_SIZE),
             )
           }
         }
       }
+      Search(
+        searching,
+        listings,
+        onOpen = {
+          searching = false
+          onOpen(it)
+          drawer.open = true
+        },
+        onClose = { searching = false },
+        initialSearch.orEmpty(),
+      )
     }
     if (hasVideo && fullscreen) video(Modifier.fillMaxSize())
   }
