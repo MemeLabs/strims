@@ -108,7 +108,7 @@ class ChatController(private val scope: CoroutineScope) : ChatActions {
   private val saving = Mutex()
   private val unsaved = AtomicInteger()
 
-  /** Told what went wrong where no open thread can say so. */
+  /** Told what went wrong where no thread says so. */
   var onFailure: (Phrase) -> Unit = {}
 
   private var foreground = true
@@ -296,7 +296,7 @@ class ChatController(private val scope: CoroutineScope) : ChatActions {
   }
 
   override fun deleteWhispers(peer: ByteString) =
-    call(state.value.active, R.string.chat_whispers_deleteError to state.value.whispers[peer]?.alias.orEmpty()) {
+    call(null, R.string.chat_whispers_deleteError to state.value.whispers[peer]?.alias.orEmpty()) {
       it.chat.deleteWhisperThread(DeleteWhisperThreadRequest(peer))
     }
 
@@ -465,7 +465,7 @@ class ChatController(private val scope: CoroutineScope) : ChatActions {
     f: suspend (Frontend, ByteString) -> Unit,
   ) {
     val network = state.value.threads[topic]?.networkKey ?: return
-    call(topic, failed to alias) { f(it, network) }
+    call(null, failed to alias) { f(it, network) }
   }
 
   /** Asks the node for what nobody waits on. */
@@ -475,7 +475,7 @@ class ChatController(private val scope: CoroutineScope) : ChatActions {
   }
 
   /**
-   * Calls the node, and says in [topic]'s thread when that fails, or with that closed to [onFailure]; first, if given,
+   * Calls the node, and says in [topic]'s thread when that fails, or with none open to [onFailure]; first, if given,
    * the message for what [failed] and the name of whom it was about.
    */
   private fun call(topic: Topic?, failed: Pair<Int, String>? = null, f: suspend (Frontend) -> Unit) {

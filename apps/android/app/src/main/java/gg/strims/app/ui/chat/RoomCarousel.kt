@@ -4,6 +4,7 @@
 package gg.strims.app.ui.chat
 
 import android.os.SystemClock
+import android.view.accessibility.AccessibilityManager
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -33,6 +34,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
@@ -43,6 +45,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.Role
@@ -77,6 +80,18 @@ class CarouselPlace {
   internal var last: Pair<LazyListState, List<Topic>>? = null
 }
 
+/** Whether a screen reader reads what is touched, and swipes from each thing to the next. */
+@Composable
+private fun touchExploration(): Boolean {
+  val manager = LocalContext.current.getSystemService(AccessibilityManager::class.java)
+  return produceState(manager.isTouchExplorationEnabled, manager) {
+      val listener = AccessibilityManager.TouchExplorationStateChangeListener { value = it }
+      manager.addTouchExplorationStateChangeListener(listener)
+      awaitDispose { manager.removeTouchExplorationStateChangeListener(listener) }
+    }
+    .value
+}
+
 /** The open threads, by their icons or the first letters of their names, in a loop if they don't all fit. */
 @Composable
 fun RoomCarousel(state: ChatState, actions: ChatActions, place: CarouselPlace, modifier: Modifier) =
@@ -85,7 +100,8 @@ fun RoomCarousel(state: ChatState, actions: ChatActions, place: CarouselPlace, m
     if (topics.isEmpty()) return@BoxWithConstraints
     val shown = (maxWidth / 52.dp).roundToInt().coerceAtLeast(1)
     val slot = (maxWidth - GAP * (shown - 1)) / shown
-    val loops = topics.size > shown
+    // A screen reader would never come to a loop's end.
+    val loops = topics.size > shown && !touchExploration()
     // The first in view stays so as others open and close; without it, the next does.
     val list =
       remember(place, topics, loops) {
@@ -94,7 +110,7 @@ fun RoomCarousel(state: ChatState, actions: ChatActions, place: CarouselPlace, m
             val i = Snapshot.withoutReadObservation { list.firstVisibleItemIndex } % before.size
             (before.drop(i) + before.take(i)).firstOrNull { it in topics }
           }
-        val start = if (loops) topics.size * (LOOPS / 2) + topics.indexOf(first).coerceAtLeast(0) else 0
+        val start = (if (loops) topics.size * (LOOPS / 2) else 0) + topics.indexOf(first).coerceAtLeast(0)
         LazyListState(start).also { place.last = it to topics }
       }
     LazyRow(

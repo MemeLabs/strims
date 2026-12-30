@@ -184,7 +184,7 @@ fun ChatPane(
       val place = placeEmoteMenu(layout, chat)
       // Not the thread, which every message changes: the menu would compose anew with each.
       val topic = thread.topic
-      val left = LocalChatOnLeft.current && place.width > chat.width
+      val left = LocalChatOnLeft.current && layout.width / layout.height >= 2
       EmoteMenu(
         emotes,
         thread.assets,

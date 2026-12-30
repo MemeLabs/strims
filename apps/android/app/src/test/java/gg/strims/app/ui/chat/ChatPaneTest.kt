@@ -3,6 +3,7 @@
 
 package gg.strims.app.ui.chat
 
+import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -19,6 +20,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
@@ -28,6 +32,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.DpSize
@@ -58,14 +64,18 @@ import gg.strims.ppspp.proto.EmoteScale
 import gg.strims.ppspp.proto.Message
 import gg.strims.ppspp.proto.Message.DirectoryRef
 import kotlinx.coroutines.awaitCancellation
+import okio.ByteString
 import okio.ByteString.Companion.encodeUtf8
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -79,6 +89,7 @@ class ChatPaneTest {
   private val room = Topic(Topic.Type.Room, "room".encodeUtf8())
   private val listing = Listing(embed = Listing.Embed(id = "a"))
   private var videoTaps = 0
+  private var whispered = ""
   private var opened: DirectoryItem? = null
   private val state = mutableStateOf(chat())
 
@@ -108,6 +119,10 @@ class ChatPaneTest {
 
   private val actions =
     object : ChatActions {
+      override fun openWhispers(peer: ByteString, networkKey: ByteString, alias: String) {
+        whispered = alias
+      }
+
       override suspend fun getListing(ref: DirectoryRef): FrontendGetListingResponse {
         if (ref.directory_id != 7L) awaitCancellation()
         return FrontendGetListingResponse(ref.directory_id, listing, ListingSnippet(title = "A stream"), user_count = 1)
@@ -185,6 +200,21 @@ class ChatPaneTest {
     described("Close emotes").performTouchInput { click() }
     described("Kappa").assertDoesNotExist()
     assertEquals(0, videoTaps)
+  }
+
+  @Test
+  fun `the emote menu of a chat on the left is at its left where the layout is wide`() {
+    show(844, ChatPanels(emotes = true), left = true)
+    assertTrue(described("Close emotes").getBoundsInRoot().right < 500.dp)
+  }
+
+  @Test
+  @Config(qualifiers = "w844dp-h170dp-land-mdpi")
+  fun `someone's menu scrolls where it doesn't fit`() {
+    show(400)
+    compose.onNodeWithText("hello", substring = true).performTouchInput { longClick(Offset(12f, 12f)) }
+    compose.onNodeWithText("Whisper").performScrollTo().performClick()
+    assertEquals("ann", whispered)
   }
 
   @Test
@@ -281,6 +311,20 @@ class ChatPaneTest {
     state.value = state.value.close(Topic(Topic.Type.Room, leading.drop(1).encodeUtf8()))
     compose.waitForIdle()
     assertEquals(first, left(if (leading == "r10") "r11" else "r0"))
+  }
+
+  @Test
+  fun `icons don't loop for a screen reader`() {
+    val manager = RuntimeEnvironment.getApplication().getSystemService(AccessibilityManager::class.java)
+    shadowOf(manager).setTouchExplorationEnabled(true)
+    repeat(12) { i ->
+      state.value = state.value.open(ChatThread(Topic(Topic.Type.Room, "$i".encodeUtf8()), network, "r$i"))
+    }
+    show(400)
+    val row = compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasContentDescription("lobby")))
+    row.performScrollToIndex(12)
+    described("r11").assertExists()
+    assertThrows(AssertionError::class.java) { row.performScrollToIndex(13) }
   }
 
   @Test
