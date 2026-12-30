@@ -112,7 +112,7 @@ private fun Gem(thread: ChatThread, active: Boolean, actions: ChatActions) {
         thread.label.take(2),
         style = textStyle(12.8.sp, Color.White).copy(shadow = Shadow(Color.Black, Offset.Zero, 8f)),
       )
-      thread.icon?.let { AsyncImage(it.data_.toByteArray(), null, Modifier.fillMaxSize()) }
+      thread.icon?.let { AsyncImage(remember(it.data_) { it.data_.toByteArray() }, null, Modifier.fillMaxSize()) }
     }
     if (thread.unread > 0) {
       Box(

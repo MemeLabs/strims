@@ -150,6 +150,7 @@ dependencies {
   implementation(libs.activity.compose)
   implementation(libs.cast)
   implementation(libs.coil)
+  implementation(libs.coil.gif)
   implementation(libs.coil.okhttp)
   implementation(libs.coroutines)
   implementation(libs.jna) { artifact { type = "aar" } }
@@ -181,4 +182,6 @@ tasks.withType<Test>().configureEach {
   inputs.property("node", node).optional(true)
   val svc = providers.environmentVariable("STRIMS_SVC")
   inputs.property("svc", svc).optional(true)
+  // What they hold too, or a pass of an earlier build would stand.
+  inputs.files(listOf(node, svc).mapNotNull { it.orNull }).withPathSensitivity(PathSensitivity.NONE).withPropertyName("nodeFiles")
 }

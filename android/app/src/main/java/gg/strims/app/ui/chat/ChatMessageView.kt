@@ -367,7 +367,7 @@ private class MessageRenderer(
   private fun body(nodes: List<BodyNode>, hidden: Boolean = false) {
     for (node in nodes) {
       when (node) {
-        is BodyNode.Text -> text.append(node.text)
+        is BodyNode.Text -> text.append(node.text.replace(lineBreak, " "))
         is BodyNode.Entity -> entity(node.kind, node.children, hidden)
       }
     }
@@ -378,6 +378,8 @@ private class MessageRenderer(
     if (hidden && kind != Kind.Spoiler && kind !is Kind.Emote) return content()
     when (kind) {
       is Kind.Link -> {
+        // An address of another scheme could open anything on the device.
+        if (!webLink.containsMatchIn(kind.url)) return content()
         val label = children.plainText()
         text.withLink(LinkAnnotation.Url(kind.url)) {
           withStyle(SpanStyle(color = Colors.link)) {
@@ -388,7 +390,7 @@ private class MessageRenderer(
       is Kind.Emote -> emote(kind, children, hidden)
       is Kind.Nick -> {
         val nick = kind.entity
-        val label = if (config.ui.normalize_alias_case) nick.nick else children.plainText()
+        val label = if (config.ui.normalize_alias_case) nick.nick else children.plainText().removePrefix("@")
         user(ChatUser(nick.peer_key, nick.nick), listOf(nick.peer_key, message.peer_key), "@$label")
       }
       Kind.Emoji -> text.withStyle(SpanStyle(fontSize = 28.sp)) { content() }
@@ -415,7 +417,7 @@ private class MessageRenderer(
 
   private fun emote(kind: Kind.Emote, children: List<BodyNode>, hidden: Boolean) {
     val emote = assets.emotes[kind.entity.name]
-    if (emote == null || emote.images.isEmpty()) return body(children, hidden)
+    if (emote == null || emote.name.isEmpty() || emote.images.isEmpty()) return body(children, hidden)
     if (emote.name in config.ui.hidden_emotes) {
       val color = if (hidden) Color.Transparent else Colors.chatHiddenEmote
       return text.withStyle(SpanStyle(color = color)) { body(children, hidden) }
@@ -427,6 +429,9 @@ private class MessageRenderer(
     }
   }
 }
+
+private val webLink = Regex("^https?://", RegexOption.IGNORE_CASE)
+private val lineBreak = Regex("[\\n\\u000B\\u000C\\r\\u0085\\u2028\\u2029]")
 
 private fun List<BodyNode>.plainText(): String =
   joinToString("") {
@@ -473,7 +478,9 @@ private fun Combo(
   val style = chatTextStyle.copy(lineHeight = 34.sp, shadow = comboShadow)
   Row(
     modifier.then(
-      if (latest) Modifier.clickable(onClickLabel = tr(R.string.chat_joinCombo)) { actions.onRepeat(message.body) }
+      if (latest) Modifier.clickable(onClickLabel = tr(R.string.chat_joinCombo)) {
+          actions.onRepeat((listOf(entity.name) + entity.modifiers).joinToString(":"))
+        }
       else Modifier
     ),
     verticalAlignment = Alignment.CenterVertically,

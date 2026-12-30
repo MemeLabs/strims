@@ -7,6 +7,8 @@ import gg.strims.app.Phrase
 import gg.strims.app.R
 import gg.strims.app.phrase
 import gg.strims.app.rpc.Frontend
+import gg.strims.app.rpc.RpcException
+import gg.strims.chat.v1.errors.ErrorCode
 import gg.strims.network.v1.directory.FrontendJoinRequest
 import gg.strims.network.v1.directory.FrontendPartRequest
 import gg.strims.network.v1.directory.FrontendWatchListingUsersRequest
@@ -145,7 +147,11 @@ class ChatController(private val scope: CoroutineScope) : ChatActions {
     val frontend = frontend ?: return
     val topic = Topic(Topic.Type.Room, room.serverKey)
     mutableState.update { it.open(ChatThread(topic, room.networkKey, room.name)) }
-    if (jobs[topic]?.isActive != true) jobs[topic] = scope.launch { followRoom(frontend, topic, room) }
+    if (jobs[topic]?.isActive != true) {
+      // It sends its recent messages again.
+      edit(topic) { it.copy(messages = emptyList(), users = emptyMap(), notice = null) }
+      jobs[topic] = scope.launch { followRoom(frontend, topic, room) }
+    }
     markActiveRead()
   }
 
@@ -191,11 +197,15 @@ class ChatController(private val scope: CoroutineScope) : ChatActions {
   }
 
   private suspend fun join(frontend: Frontend, networkKey: ByteString, query: ListingQuery) {
-    val id = frontend.directory.join(FrontendJoinRequest(networkKey, query)).id
+    var id: Long? = null
     try {
+      // Cancelled halfway, it could join with no way to leave.
+      withContext(NonCancellable) { id = frontend.directory.join(FrontendJoinRequest(networkKey, query)).id }
       awaitCancellation()
     } finally {
-      withContext(NonCancellable) { quietly { frontend.directory.part(FrontendPartRequest(networkKey, id)) } }
+      withContext(NonCancellable) {
+        id?.let { quietly { frontend.directory.part(FrontendPartRequest(networkKey, it)) } }
+      }
     }
   }
 
@@ -228,6 +238,8 @@ class ChatController(private val scope: CoroutineScope) : ChatActions {
         try {
           frontend.chat.listWhispers(ListWhispersRequest(peer))
         } catch (e: IOException) {
+          // There is no thread until the first whisper.
+          if (e is RpcException && e.code == ErrorCode.NOT_FOUND.value) return@launch
           return@launch edit(topic) { it.copy(notice = e.phrase(R.string.chat_refused)) }
         } catch (_: TimeoutCancellationException) {
           return@launch edit(topic) { it.copy(notice = Phrase(R.string.chat_noAnswer)) }
@@ -397,7 +409,7 @@ class ChatController(private val scope: CoroutineScope) : ChatActions {
   override fun dismissNotice(topic: Topic) = edit(topic) { it.copy(notice = null) }
 
   override fun toggleSelected(topic: Topic, peers: List<ByteString>) =
-    edit(topic) { peers.fold(it, ChatThread::toggleSelected) }
+    edit(topic) { it.toggleSelected(peers) }
 
   override fun clearSelected(topic: Topic) = edit(topic) { it.copy(selected = emptySet()) }
 

@@ -32,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
@@ -91,6 +92,8 @@ fun MainLayout(
   if (fullscreen || embedFullscreen.showing) Fullscreen(landscape = state.aspectRatio > 1)
   var searching by rememberSaveable { mutableStateOf(initialSearch != null) }
   var settingsOpen by rememberSaveable { mutableStateOf(initialSettings) }
+  val covered = fullscreen || embedFullscreen.showing || searching || settingsOpen
+  SideEffect { drawer.covered = covered }
   BackHandler(network != null, onHome)
   BackHandler(searching) { searching = false }
   BackHandler(drawer.open && !fullscreen) { drawer.open = false }
@@ -131,6 +134,9 @@ fun MainLayout(
         }
       }
     }
+  // One chat too, which keeps its drafts and its place as the screen turns.
+  val currentChat by rememberUpdatedState(chat)
+  val movedChat = remember(drawer) { movableContentOf<Modifier> { currentChat(drawer, it) } }
   val placed: @Composable (Modifier) -> Unit = { if (hasVideo && !fullscreen) video(it) }
 
   val directory = @Composable {
@@ -172,7 +178,7 @@ fun MainLayout(
         Drawer(drawer) {
           Row(Modifier.fillMaxSize()) {
             if (hasVideo) Stage(current?.takeIf { it.item.snippet != null }, Modifier.weight(1f), placed)
-            chat(drawer, if (hasVideo) Modifier.width(CHAT_WIDTH) else Modifier.weight(1f))
+            movedChat(if (hasVideo) Modifier.width(CHAT_WIDTH) else Modifier.weight(1f))
           }
         }
       } else {
@@ -186,7 +192,7 @@ fun MainLayout(
                 placed(Modifier.fillMaxWidth().height(videoHeight))
               }
             }
-            chat(drawer, Modifier.weight(1f))
+            movedChat(Modifier.weight(1f))
           }
         }
         val y by animateDpAsState(if (drawer.shown) 60.dp else 0.dp, tween(200, easing = LinearEasing))

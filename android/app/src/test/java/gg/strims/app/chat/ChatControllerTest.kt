@@ -6,6 +6,7 @@ package gg.strims.app.chat
 import gg.strims.app.Phrase
 import gg.strims.app.R
 import gg.strims.app.rpc.Frontend
+import gg.strims.app.rpc.RpcException
 import gg.strims.app.rpc.SIGN_IN_TIMEOUT
 import gg.strims.app.rpc.SvcTest
 import gg.strims.auth.v1.SignUpRequest
@@ -15,6 +16,7 @@ import gg.strims.ppspp.proto.CreateServerRequest
 import gg.strims.ppspp.proto.EmoteFileType
 import gg.strims.ppspp.proto.EmoteImage
 import gg.strims.ppspp.proto.EmoteScale
+import gg.strims.ppspp.proto.ListWhispersRequest
 import gg.strims.ppspp.proto.Room
 import gg.strims.type.CertificateBody
 import java.io.File
@@ -27,9 +29,12 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import okio.ByteString.Companion.encodeUtf8
 import okio.ByteString.Companion.toByteString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -92,6 +97,15 @@ class ChatControllerTest : SvcTest() {
       chat.configure { it.copy(custom_highlight = listOf("x".repeat(5 shl 20))) }
       chat.await { it.activeThread!!.notice != null }
       chat.await { it.config.ui.custom_highlight == kept.custom_highlight }
+
+      // The node has no thread for someone until the first whisper.
+      val stranger = "stranger".encodeUtf8()
+      chat.openWhispers(stranger, room.networkKey, "stranger")
+      assertThrows(RpcException::class.java) {
+        runBlocking { frontend.chat.listWhispers(ListWhispersRequest(stranger)) }
+      }
+      assertNull(chat.state.value.activeThread!!.notice)
+      chat.close(Topic(Topic.Type.Whisper, stranger))
 
       chat.close(topic)
       assertTrue(chat.state.value.topics.isEmpty())

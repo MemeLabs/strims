@@ -152,12 +152,24 @@ class ChatStateTest {
   }
 
   @Test
+  fun aMentionSelectsItsAuthorToo() {
+    val (a, b) = listOf("a".encodeUtf8(), "b".encodeUtf8())
+    val one = thread.toggleSelected(listOf(a))
+    assertEquals(setOf(a), one.selected)
+    assertEquals(setOf(a, b), one.toggleSelected(listOf(b, a)).selected)
+    assertEquals(setOf(a), one.toggleSelected(listOf(a, a)).selected)
+    assertEquals(emptySet<ByteString>(), one.toggleSelected(listOf(a)).selected)
+  }
+
+  @Test
   fun ignoredPeopleAreHiddenAndMentionsHighlighted() {
     val self = "me".encodeUtf8()
     val mention = message("me hi").copy(entities = Entities(nicks = listOf(Entities.Nick(peer_key = self))))
     val config = ChatConfig(ignores = setOf("b".encodeUtf8()))
     assertTrue(config.hides(message("x", "b"), RoomAssets()))
     assertFalse(config.hides(message("x"), RoomAssets()))
+    // Its last hit names the combo's message.
+    assertFalse(config.hides(message("Kappa", "b", 3), RoomAssets()))
     assertTrue(config.highlights(mention, self))
     assertFalse(config.highlights(mention.copy(peer_key = self), self))
   }

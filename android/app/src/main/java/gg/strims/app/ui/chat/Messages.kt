@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -74,6 +75,7 @@ fun Messages(
   }
   val currentOnReading by rememberUpdatedState(onReading)
   LaunchedEffect(following) { currentOnReading(!following) }
+  DisposableEffect(Unit) { onDispose { currentOnReading(false) } }
   // The list keeps the row it shows first in place, so a new last message
   // would arrive out of view.
   val last = shown.lastOrNull()

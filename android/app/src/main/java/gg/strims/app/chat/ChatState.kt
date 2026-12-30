@@ -115,8 +115,11 @@ data class ChatThread(
           .map { ChatMessage(it.id, it.message!!, it.state) }
     )
 
-  fun toggleSelected(peer: ByteString): ChatThread =
-    copy(selected = if (peer in selected) selected - peer else selected + peer)
+  /** Selects the first of [peers], or if it was selected no longer, and the rest. */
+  fun toggleSelected(peers: List<ByteString>): ChatThread {
+    val first = peers.firstOrNull() ?: return this
+    return copy(selected = (if (first in selected) selected - first else selected + first) + peers.drop(1))
+  }
 }
 
 /** The node's chat settings: how messages show, and whose. */
@@ -143,7 +146,9 @@ data class ChatConfig(
   /** Whether the message is kept from view. */
   fun hides(message: Message, assets: RoomAssets): Boolean {
     val entities = message.entities
-    return message.peer_key in ignores ||
+    // A combo is of many people, and names none.
+    val combo = entities?.emotes.orEmpty().any { it.combo > 0 }
+    return (!combo && message.peer_key in ignores) ||
       (ui.ignore_mentions && entities?.nicks.orEmpty().any { it.peer_key in ignores }) ||
       (ui.hide_nsfw && entities?.tags.orEmpty().any { assets.tags[it.name]?.sensitive == true })
   }

@@ -63,6 +63,10 @@ internal fun drawerSettlesOpen(open: Boolean, drag: Float, velocity: Float): Boo
 class DrawerState(open: Boolean = false) {
   var open by mutableStateOf(open)
 
+  /** Whether something lies over it, such as a full screen video. */
+  var covered by mutableStateOf(false)
+    internal set
+
   /** Open, or being pulled open. */
   var shown by mutableStateOf(open)
     internal set

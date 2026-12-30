@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -27,9 +28,11 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import gg.strims.app.chat.frameAt
+import coil3.compose.AsyncImage
 import gg.strims.app.chat.restingFrame
 import gg.strims.app.chat.sprite
 import gg.strims.ppspp.proto.Emote
+import gg.strims.ppspp.proto.EmoteFileType
 import gg.strims.ppspp.proto.EmoteImage
 import gg.strims.ppspp.proto.EmoteScale
 import kotlin.math.roundToInt
@@ -51,11 +54,16 @@ private fun Emote.imageFor(density: Float): EmoteImage? =
     all.firstOrNull { it.pixelsPerDp >= density } ?: all.lastOrNull()
   }
 
+/** What a room's server says of an emote's size and data isn't to be trusted. */
+private const val MAX_SIDE = 1024f
+private const val MAX_PIXELS = 8L shl 20
+
 /** The size an emote, or one frame of a sprite, shows at. */
 fun Emote.displaySize(density: Float): DpSize {
   val image = imageFor(density) ?: return DpSize.Zero
   val width = image.width / (sprite?.frame_count ?: 1)
-  return DpSize((width.toFloat() / image.pixelsPerDp).dp, (image.height.toFloat() / image.pixelsPerDp).dp)
+  val side = { pixels: Int -> (pixels.toFloat() / image.pixelsPerDp).coerceIn(0f, MAX_SIDE).dp }
+  return DpSize(side(width), side(image.height))
 }
 
 /**
@@ -75,7 +83,13 @@ private object EmoteCache {
     get(data, count)
       ?: withContext(Dispatchers.Default) {
         val bytes = data.toByteArray()
-        val sheet = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        val pixels = options.outWidth.toLong() * options.outHeight
+        options.inJustDecodeBounds = false
+        options.inSampleSize = 1
+        while (pixels / options.inSampleSize / options.inSampleSize > MAX_PIXELS) options.inSampleSize *= 2
+        val sheet = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
         val width = (sheet?.width ?: 0) / count
         if (sheet == null || width == 0) return@withContext emptyList()
         List(count) { Bitmap.createBitmap(sheet, it * width, 0, width, sheet.height).asImageBitmap() }
@@ -88,6 +102,11 @@ fun EmoteView(emote: Emote, animateForever: Boolean, modifier: Modifier = Modifi
   val density = LocalDensity.current.density
   val image = remember(emote, density) { emote.imageFor(density) } ?: return
   val sprite = emote.sprite
+  if (image.file_type == EmoteFileType.FILE_TYPE_GIF && sprite == null) {
+    val data = remember(image) { image.data_.toByteArray() }
+    val size = modifier.size(emote.displaySize(density))
+    return AsyncImage(data, emote.name, size, contentScale = ContentScale.FillBounds)
+  }
   val count = sprite?.frame_count ?: 1
   var frames by remember(image) { mutableStateOf(EmoteCache.get(image.data_, count)) }
   var frame by remember(image) { mutableIntStateOf(0) }

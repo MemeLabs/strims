@@ -96,6 +96,7 @@ fun ChatPane(
             state,
             thread,
             actions,
+            drawer,
             drafts[thread.topic] ?: TextFieldValue(),
             onDraft = { drafts[thread.topic] = it },
             emotesOpen = panels.emotes,
@@ -152,6 +153,7 @@ private fun Thread(
   state: ChatState,
   thread: ChatThread,
   actions: ChatActions,
+  drawer: DrawerState,
   draft: TextFieldValue,
   onDraft: (TextFieldValue) -> Unit,
   emotesOpen: Boolean,
@@ -171,7 +173,7 @@ private fun Thread(
         onRepeat = { actions.send(topic, it) },
       )
     }
-  BackHandler(emotesOpen) { onEmotes(false) }
+  BackHandler(emotesOpen && drawer.open) { onEmotes(false) }
   Box(modifier.fillMaxWidth()) {
     Column(Modifier.fillMaxSize()) {
       Messages(
