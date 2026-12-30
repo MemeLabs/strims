@@ -408,7 +408,11 @@ fn player_plays_captions_and_stalls(app: &adw::Application) {
         "{codecs}"
     );
     assert!(v.stat("Buffer").ends_with(" s"));
-    assert!(v.stat("Dropped frames").contains(" of "));
+    let frames = v.stat("Dropped frames");
+    let (dropped, of) = frames.split_once(" of ").unwrap();
+    let count = |s: &str| s.parse::<u32>().unwrap();
+    // It shows half a second in, with 15 frames a second.
+    assert!(count(of) - count(dropped) >= 5, "{frames}");
     assert!(v.stat("Stalls").starts_with("0,"));
 
     until("it stalls", || {

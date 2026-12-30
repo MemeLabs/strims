@@ -27,6 +27,11 @@ use crate::store::Store;
 /// and playback has one speed: a stream that falls further behind starts
 /// over at its next keyframe.
 const LATENCY: gst::ClockTime = gst::ClockTime::from_mseconds(1_500);
+
+/// The part of [`LATENCY`] that is added to the units' times. A track may
+/// start before the first unit that came, and a time below zero makes a sink
+/// drop what follows; the rest is no more than the queues hold.
+const LEAD: gst::ClockTime = gst::ClockTime::from_mseconds(500);
 /// A unit that arrives with less than this left until it plays is late.
 const LATE: gst::ClockTime = gst::ClockTime::from_mseconds(100);
 /// The encoded bytes a pipeline holds unplayed.
@@ -98,7 +103,7 @@ struct Inner {
     picture: gtk::Picture,
     pipeline: RefCell<Option<Pipeline>>,
     /// An init waiting for the media after it, which dates the pipeline.
-    init: RefCell<Option<(Vec<u8>, bool)>>,
+    init: RefCell<Option<Init>>,
     /// The pipeline is gone, and a new remuxer's init starts the next.
     restart: Cell<bool>,
     volume: Cell<f64>,
@@ -119,6 +124,12 @@ struct Inner {
     stalled: Cell<Duration>,
     stalled_since: Cell<Option<Duration>>,
     retries: RefCell<VecDeque<Duration>>,
+}
+
+struct Init {
+    data: Vec<u8>,
+    video: bool,
+    audio: bool,
 }
 
 struct Pipeline {
@@ -420,8 +431,12 @@ impl Inner {
                 Output::Init { data, tracks, .. } => {
                     let codecs = tracks.iter().map(|t| t.codec.clone()).collect();
                     self.codecs.replace(codecs);
-                    let video = tracks.iter().any(|t| t.kind == TrackKind::Video);
-                    self.init.replace(Some((data.to_vec(), video)));
+                    let has = |kind| tracks.iter().any(|t| t.kind == kind);
+                    self.init.replace(Some(Init {
+                        data: data.to_vec(),
+                        video: has(TrackKind::Video),
+                        audio: has(TrackKind::Audio),
+                    }));
                 }
                 Output::Media { data, units } => {
                     let Some(pts) = units.iter().map(|u| u.pts).min() else {
@@ -437,8 +452,8 @@ impl Inner {
                             published: unit.published.unix_millis(),
                         }));
                     }
-                    if let Some((init, video)) = self.init.take() {
-                        match self.start(init, video, pts) {
+                    if let Some(init) = self.init.take() {
+                        match self.start(init, pts) {
                             Ok(p) => drop(self.pipeline.replace(Some(p))),
                             Err(message) => return self.fail(message),
                         }
@@ -479,12 +494,7 @@ impl Inner {
     }
 
     /// A pipeline that plays from `first`, given the stream's init.
-    fn start(
-        self: &Rc<Self>,
-        init: Vec<u8>,
-        video: bool,
-        first: Duration,
-    ) -> Result<Pipeline, String> {
+    fn start(self: &Rc<Self>, init: Init, first: Duration) -> Result<Pipeline, String> {
         let make = |name: &str| {
             gst::ElementFactory::make(name)
                 .build()
@@ -509,7 +519,7 @@ impl Inner {
         self.apply_volume(&volume);
         // The sink makes its paintable on this thread.
         let sink = make("gtk4paintablesink")?;
-        if video {
+        if init.video {
             let paintable = sink.property::<gdk::Paintable>("paintable");
             let inner = Rc::downgrade(self);
             paintable.connect_invalidate_contents(move |_| {
@@ -536,35 +546,55 @@ impl Inner {
             .add_many([src.upcast_ref(), &decode])
             .and_then(|()| src.link(&decode))
             .map_err(|e| e.to_string())?;
-        let offset = -i64::try_from(first.as_nanos()).unwrap_or(0);
+        // In place before the pipeline starts: a sink added later would play
+        // its first units by a clock and a latency it doesn't have yet.
+        let branches: Vec<(&str, Vec<gst::Element>)> = [
+            (init.video, "video/", video.to_vec()),
+            (init.audio, "audio/", audio.to_vec()),
+        ]
+        .into_iter()
+        .filter_map(|(has, kind, branch)| has.then_some((kind, branch)))
+        .collect();
+        for (_, branch) in &branches {
+            pipeline
+                .add_many(branch)
+                .and_then(|()| gst::Element::link_many(branch))
+                .map_err(|e| e.to_string())?;
+        }
+        let head = |branch: &[gst::Element]| branch.first()?.static_pad("sink");
+        let lead = i64::try_from(LEAD.nseconds()).unwrap_or(0);
+        let offset = lead - i64::try_from(first.as_nanos()).unwrap_or(0);
+        decode.connect_pad_added({
+            let branches = branches.clone();
+            move |_, pad| {
+                let caps = pad.current_caps().unwrap_or_else(|| pad.query_caps(None));
+                let kind = caps.structure(0).map(|s| s.name().to_string());
+                let kind = kind.unwrap_or_default();
+                let branch = branches.iter().find(|(k, _)| kind.starts_with(k));
+                // Plays the first of several tracks of a kind.
+                let Some(sink) = branch.and_then(|(_, b)| head(b)).filter(|s| !s.is_linked())
+                else {
+                    return;
+                };
+                pad.set_offset(offset);
+                if pad.link(&sink).is_err() {
+                    tracing::warn!(kind, "a track can't play");
+                }
+            }
+        });
         let weak = pipeline.downgrade();
-        decode.connect_pad_added(move |_, pad| {
+        decode.connect_no_more_pads(move |_| {
+            // A track that can't be decoded would hold the end back.
             let Some(pipeline) = weak.upgrade() else {
                 return;
             };
-            let caps = pad.current_caps().unwrap_or_else(|| pad.query_caps(None));
-            let kind = caps.structure(0).map(|s| s.name().to_string());
-            let branch: &[gst::Element] = match kind.as_deref() {
-                Some(k) if k.starts_with("video/") => &video,
-                Some(k) if k.starts_with("audio/") => &audio,
-                _ => return,
-            };
-            let Some(head) = branch.first() else { return };
-            // Plays the first of several tracks of a kind.
-            if head.parent().is_some() {
-                return;
-            }
-            pad.set_offset(offset);
-            let linked = pipeline
-                .add_many(branch)
-                .and_then(|()| gst::Element::link_many(branch))
-                .is_ok()
-                && branch.iter().all(|e| e.sync_state_with_parent().is_ok())
-                && head
-                    .static_pad("sink")
-                    .is_some_and(|sink| pad.link(&sink).is_ok());
-            if !linked {
-                tracing::warn!(?kind, "a track can't play");
+            for (_, branch) in &branches {
+                if head(branch).is_some_and(|s| !s.is_linked()) {
+                    let _ = pipeline.remove_many(branch);
+                    for element in branch {
+                        let _ = element.set_state(gst::State::Null);
+                    }
+                }
             }
         });
 
@@ -594,11 +624,11 @@ impl Inner {
                 glib::ControlFlow::Continue
             })
             .map_err(|e| e.to_string())?;
-        pipeline.set_latency(LATENCY);
+        pipeline.set_latency(LATENCY.saturating_sub(LEAD));
         pipeline
             .set_state(gst::State::Playing)
             .map_err(|e| e.to_string())?;
-        let _ = src.push_buffer(gst::Buffer::from_slice(init));
+        let _ = src.push_buffer(gst::Buffer::from_slice(init.data));
         Ok(Pipeline {
             pipeline,
             src,
