@@ -3,6 +3,7 @@
 
 package gg.strims.app.ui.settings
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -16,9 +17,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import gg.strims.app.Phrase
+import gg.strims.app.R
 import gg.strims.app.rpc.required
 import gg.strims.app.session.root
 import gg.strims.app.ui.InputError
+import gg.strims.app.ui.tr
 import gg.strims.debug.v1.Config
 import gg.strims.debug.v1.SetConfigRequest
 import gg.strims.debug.v1.StartMockStreamRequest
@@ -33,38 +37,35 @@ import okio.ByteString
 internal fun DebugPage(settings: Settings) {
   val api = settings.frontend.debug
   val config = loaded { api.getConfig().config.required() }
-  PageColumn("Debug", null) {
+  PageColumn(tr(R.string.settings_debug_heading), null) {
     config.error?.let { InputError(it) }
     config.value?.let { saved ->
       val form = remember { Form(settings.scope) }
       val enable = remember { form.field(saved.enable_mock_streams) }
       val network = remember { form.field<ByteString?>(saved.mock_stream_network_key) }
       FormGroup(form) {
-        ToggleRow("Enable mock streams", enable)
-        NetworkRow(settings, "Mock stream network", network, allowNone = true)
+        ToggleRow(tr(R.string.settings_debug_enableMockStreams), enable)
+        NetworkRow(settings, tr(R.string.settings_debug_mockStreamNetwork), network, allowNone = true)
         Buttons {
-          Button("Save Changes", form.dirty && !form.busy) {
+          Button(tr(R.string.settings_form_save), form.dirty && !form.busy) {
             form.save { api.setConfig(SetConfigRequest(Config(enable.value, network.value ?: ByteString.EMPTY))) }
           }
         }
-        ForwardLink("Mock streams") { settings.open(Page.MockStreams) }
+        ForwardLink(tr(R.string.settings_debug_mockStreams)) { settings.open(Page.MockStreams) }
       }
     }
   }
 }
 
-private val durations =
-  listOf(
-    60_000 to "1 minute",
-    300_000 to "5 minutes",
-    600_000 to "10 minutes",
-    1_800_000 to "30 minutes",
-    3_600_000 to "1 hour",
-  )
+@Composable
+private fun durations(): List<Pair<Int, String>> =
+  listOf(1, 5, 10, 30).map { it * 60_000 to tr(R.string.settings_debug_minutes, "count" to it) } +
+    (3_600_000 to tr(R.string.settings_debug_hours, "count" to 1))
 
+@Composable
 private fun formatDuration(ms: Int): String =
   when {
-    ms == 0 -> "none"
+    ms == 0 -> tr(R.string.settings_debug_noTimeout)
     ms % 3_600_000 == 0 -> "${ms / 3_600_000} h"
     ms % 60_000 == 0 -> "${ms / 60_000} min"
     else -> "${ms / 1000.0} s"
@@ -72,14 +73,14 @@ private fun formatDuration(ms: Int): String =
 
 private val mockColumns =
   listOf(
-    TableColumn("Network", 1.4f),
-    TableColumn("ID", 0.7f),
-    TableColumn("Bitrate", 1.2f),
-    TableColumn("Interval"),
-    TableColumn("Started", 1.2f),
-    TableColumn("Timeout"),
-    TableColumn("Segments"),
-    TableColumn("Listed", 0.8f),
+    TableColumn(R.string.settings_form_network, 1.4f),
+    TableColumn(R.string.settings_form_id, 0.7f),
+    TableColumn(R.string.settings_debug_bitrate, 1.2f),
+    TableColumn(R.string.settings_debug_interval),
+    TableColumn(R.string.settings_debug_started, 1.2f),
+    TableColumn(R.string.settings_debug_timeout),
+    TableColumn(R.string.settings_debug_segments),
+    TableColumn(R.string.settings_debug_listed, 0.8f),
   )
 
 @Composable
@@ -100,18 +101,38 @@ internal fun MockStreamsPage(settings: Settings) {
     }
   }
   val form = remember { Form(settings.scope) }
-  val bitrate = remember { form.field("6000", within(0L..50_000L, "Bitrate", "kbps")) }
-  val interval = remember { form.field("1000", within(100L..10_000L, "Segment interval", "ms")) }
-  val timeout = remember { form.field(durations.first().first) }
+  val bitrate = remember {
+    form.field(
+      "6000",
+      within(
+        0L..50_000L,
+        R.string.settings_debug_bitrateRequired,
+        R.string.settings_debug_bitrateMin,
+        R.string.settings_debug_bitrateMax,
+      ),
+    )
+  }
+  val interval = remember {
+    form.field(
+      "1000",
+      within(
+        100L..10_000L,
+        R.string.settings_debug_intervalRequired,
+        R.string.settings_debug_intervalMin,
+        R.string.settings_debug_intervalMax,
+      ),
+    )
+  }
+  val timeout = remember { form.field(60_000) }
   val network = remember { form.field(null, networkRequired) }
-  PageColumn("Mock stream", settings.back(Page.MockStreams)) {
+  PageColumn(tr(R.string.settings_debug_mockStream), settings.back(Page.MockStreams)) {
     FormGroup(form) {
-      NumberRow("Bitrate (kbps)", bitrate, required = true)
-      NumberRow("Segment interval (ms)", interval, required = true)
-      SelectRow("Duration", timeout, durations)
-      NetworkRow(settings, "Network", network)
+      NumberRow(tr(R.string.settings_debug_bitrateInput), bitrate, required = true)
+      NumberRow(tr(R.string.settings_debug_intervalInput), interval, required = true)
+      SelectRow(tr(R.string.settings_debug_duration), timeout, durations())
+      NetworkRow(settings, tr(R.string.settings_form_network), network)
       Buttons {
-        Button("Start mock stream", !form.busy) {
+        Button(tr(R.string.settings_debug_startMockStream), !form.busy) {
           form.submit {
             api.startMockStream(
               StartMockStreamRequest(bitrate.number, interval.number, timeout.value, network.value.required())
@@ -125,7 +146,7 @@ internal fun MockStreamsPage(settings: Settings) {
     val rows = streams.value.orEmpty()
     if (rows.isEmpty()) return@PageColumn
     Column(Modifier.horizontalScroll(rememberScrollState()).width(900.dp).padding(top = 10.dp)) {
-      TableRow(mockColumns.map { it.title.uppercase() }, mockColumns, header = true, last = false)
+      TableRow(mockColumns.map { tr(it.title).uppercase() }, mockColumns, header = true, last = false)
       rows.forEachIndexed { i, stream ->
         TableRow(
           listOf(
@@ -136,15 +157,15 @@ internal fun MockStreamsPage(settings: Settings) {
             DateFormat.getTimeInstance().format(Date(stream.started_at / 1_000_000)),
             formatDuration(stream.timeout_ms),
             "${stream.segments}",
-            if (stream.listing_id != null) "yes" else "no",
+            if (stream.listing_id != null) tr(R.string.common_yes) else tr(R.string.common_no),
           ),
           mockColumns,
           header = false,
           last = i == rows.lastIndex,
           menu =
             listOf(
-              MenuItem("Stop") {
-                task.run("Error stopping the stream") {
+              MenuItem(R.string.settings_debug_stop) {
+                task.run(Phrase(R.string.settings_debug_stopError)) {
                   api.stopMockStream(StopMockStreamRequest(stream.id))
                   streams.reload()
                 }
@@ -156,12 +177,17 @@ internal fun MockStreamsPage(settings: Settings) {
   }
 }
 
-private fun within(range: LongRange, what: String, unit: String): (String) -> String? = {
+private fun within(
+  range: LongRange,
+  @StringRes required: Int,
+  @StringRes tooLow: Int,
+  @StringRes tooHigh: Int,
+): (String) -> Phrase? = {
   val n = it.trim().toLongOrNull()
   when {
-    it.isBlank() -> "$what is required"
-    n == null || n < range.first -> "$what must be at least ${range.first} $unit"
-    n > range.last -> "$what must be at most ${range.last} $unit"
+    it.isBlank() -> Phrase(required)
+    n == null || n < range.first -> Phrase(tooLow, "min" to "${range.first}")
+    n > range.last -> Phrase(tooHigh, "max" to "${range.last}")
     else -> null
   }
 }

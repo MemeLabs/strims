@@ -32,6 +32,7 @@ import com.google.zxing.EncodeHintType
 import com.google.zxing.WriterException
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import gg.strims.app.Phrase
 import gg.strims.app.R
 import gg.strims.app.rpc.required
 import gg.strims.app.ui.InputError
@@ -43,10 +44,10 @@ import gg.strims.profile.v1.Device
 
 @Composable
 internal fun ProfilePage(settings: Settings) =
-  PageColumn("Profile", null) {
+  PageColumn(tr(R.string.settings_profile_heading), null) {
     Group {
-      ForwardLink("Generate pairing token") { settings.open(Page.PairingToken) }
-      ForwardLink("Devices") { settings.open(Page.Devices) }
+      ForwardLink(tr(R.string.settings_profile_pairingToken)) { settings.open(Page.PairingToken) }
+      ForwardLink(tr(R.string.settings_profile_devices)) { settings.open(Page.Devices) }
     }
   }
 
@@ -61,19 +62,24 @@ internal fun DevicesPage(settings: Settings) {
   }
   val wide = LocalWide.current
   TablePage(
-    "Profile",
+    tr(R.string.settings_profile_heading),
     settings.back(Page.Devices),
     devices,
     task,
-    if (wide) listOf(TableColumn("OS"), TableColumn("Device"), TableColumn("Last login"))
-    else listOf(TableColumn("OS", 0.6f), TableColumn("Last login")),
+    if (wide)
+      listOf(
+        TableColumn(R.string.settings_profile_os),
+        TableColumn(R.string.settings_profile_device),
+        TableColumn(R.string.settings_profile_lastLogin),
+      )
+    else listOf(TableColumn(R.string.settings_profile_os, 0.6f), TableColumn(R.string.settings_profile_lastLogin)),
     id = { it.id },
     menu = { device ->
       if (device == current) emptyList()
       else
         listOf(
-          MenuItem("Delete") {
-            task.run("Error deleting the device") {
+          MenuItem(R.string.common_delete) {
+            task.run(Phrase(R.string.settings_profile_deleteDeviceError)) {
               settings.frontend.profile.deleteDevice(DeleteDeviceRequest(device.id))
               devices.reload()
             }
@@ -89,26 +95,26 @@ internal fun DevicesPage(settings: Settings) {
 internal fun PairingTokenPage(settings: Settings) {
   val context = LocalContext.current
   val token = loaded { settings.frontend.replication.createPairingToken().token.required().encodeByteString().base64() }
-  PageColumn("Profile", settings.back(Page.PairingToken)) {
+  PageColumn(tr(R.string.settings_profile_heading), settings.back(Page.PairingToken)) {
     Group {
       token.error?.let { InputError(it) }
       token.value?.let { code ->
-        LabelRow("Token") {
+        LabelRow(tr(R.string.settings_profile_token)) {
           val image = remember(code) { qrCode(code)?.asImageBitmap() }
           if (image == null) {
-            Text("This token is too long for a QR code. Copy it instead.", Modifier.padding(vertical = 8.dp))
+            Text(tr(R.string.settings_profile_tokenTooLong), Modifier.padding(vertical = 8.dp))
           } else {
             Image(
               image,
-              "The token's QR code",
+              tr(R.string.settings_profile_tokenQRCode),
               Modifier.widthIn(max = 500.dp).fillMaxWidth().aspectRatio(1f),
               filterQuality = FilterQuality.None,
             )
           }
           BasicText(
             code,
-            Modifier.clickable(role = Role.Button, onClickLabel = "Copy the token") {
-                copySecret(context, code, "Token copied to clipboard")
+            Modifier.clickable(role = Role.Button, onClickLabel = tr(R.string.settings_profile_copyToken)) {
+                copySecret(context, code, R.string.settings_profile_tokenCopied)
               }
               .padding(10.dp),
             textStyle(13.sp).copy(fontFamily = FontFamily.Monospace, lineBreak = LineBreak.Simple),
@@ -134,7 +140,7 @@ private fun qrCode(text: String): Bitmap? {
 
 @Composable
 internal fun AppearancePage(chatOnLeft: ChatOnLeft) =
-  PageColumn("Appearance", null) {
+  PageColumn(tr(R.string.settings_appearance_heading), null) {
     Group {
       ToggleRow(
         tr(R.string.settings_appearance_chatOnLeft),

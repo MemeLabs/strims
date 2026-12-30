@@ -42,6 +42,7 @@ import gg.strims.app.ui.chat.ChatPane
 import gg.strims.app.ui.rememberDrawerState
 import gg.strims.app.ui.settings.ChatOnLeft
 import gg.strims.app.ui.settings.SettingsOverlay
+import gg.strims.app.ui.tr
 import gg.strims.auth.v1.LinkedProfile
 import gg.strims.network.v1.directory.FrontendWatchListingsRequest
 import gg.strims.network.v1.directory.ListingContentType
@@ -201,8 +202,8 @@ private fun App(model: AppModel) {
       Landing.Login -> {
         val profile = selected?.let(LinkedProfile.ADAPTER::decode)
         ProfileForm(
-          "Log in",
-          "Create profile",
+          tr(R.string.landing_logIn),
+          tr(R.string.landing_createProfile),
           onSecondary = { page = Landing.SignUp },
           onSubmit = { model.launch { signIn(it) } },
           error = session.error,
@@ -212,8 +213,8 @@ private fun App(model: AppModel) {
       }
       Landing.SignUp ->
         ProfileForm(
-          "Create Profile",
-          "Log in",
+          tr(R.string.landing_createProfile),
+          tr(R.string.landing_logIn),
           onSecondary = { page = Landing.Login },
           onSubmit = { model.launch { signUp(it) } },
           error = session.error,

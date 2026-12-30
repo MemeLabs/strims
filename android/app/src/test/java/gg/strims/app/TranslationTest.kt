@@ -53,7 +53,20 @@ class TranslationTest {
   fun `every translation takes the arguments the English does`() {
     // The libraries' strings are in R.string too.
     val namespaces =
-      setOf("player", "layout", "chat", "settings", "landing", "directory", "inviteAuth", "watch", "outdated")
+      setOf(
+        "common",
+        "player",
+        "layout",
+        "chat",
+        "settings",
+        "landing",
+        "directory",
+        "inviteAuth",
+        "watch",
+        "outdated",
+        "addNetwork",
+        "broadcast",
+      )
     val ids =
       R.string::class.java.fields
         .filter { it.name.substringBefore('_') in namespaces }
@@ -77,6 +90,24 @@ class TranslationTest {
     assertEquals(
       "Bootstrap server, Bootstrap servers",
       read { listOf(1, 2).map { tr(R.string.inviteAuth_bootstrapServers, "count" to it) }.joinToString() },
+    )
+
+  @Test
+  fun `a phrase reads the phrases in it`() =
+    assertEquals(
+      "Error deleting lobby: The server couldn't do this.",
+      read {
+        val what = Phrase(R.string.settings_network_deleteError, "name" to Phrase.Quote("lobby"))
+        tr(Phrase(R.string.common_errorDetail, "what" to what, "why" to Phrase(R.string.common_refused)))
+      },
+    )
+
+  @Test
+  @Config(qualifiers = "de")
+  fun `an embed is named in the language's own order`() =
+    assertEquals(
+      "Twitch-Stream einbetten",
+      read { tr(R.string.directory_embed, "stream" to tr(R.string.directory_embedType_twitch)) },
     )
 
   @Test

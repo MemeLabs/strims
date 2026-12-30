@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import gg.strims.app.Phrase
 
 private val inputShape = RoundedCornerShape(4.dp)
 private val inset = Color.Black.copy(alpha = 0.25f)
@@ -70,7 +71,7 @@ fun TextInput(
   value: String,
   onValueChange: (String) -> Unit,
   placeholder: String,
-  error: String? = null,
+  error: Phrase? = null,
   required: Boolean = false,
   keyboard: KeyboardType = KeyboardType.Text,
   modifier: Modifier = Modifier,
@@ -147,7 +148,7 @@ fun TextBox(
 }
 
 @Composable
-fun InputError(message: String) {
+fun InputError(message: Phrase) {
   Row(
     Modifier.fillMaxWidth()
       .clip(inputShape)
@@ -158,7 +159,7 @@ fun InputError(message: String) {
     verticalAlignment = Alignment.CenterVertically,
   ) {
     Image(Icons.alert, null, Modifier.size(20.8.dp))
-    Text(message.replaceFirstChar(Char::uppercase), color = Color.White)
+    Text(tr(message).replaceFirstChar(Char::uppercase), color = Color.White)
   }
 }
 

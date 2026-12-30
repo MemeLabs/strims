@@ -5,6 +5,7 @@ package gg.strims.app.ui.chat
 
 import android.icu.text.SimpleDateFormat
 import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -68,10 +69,10 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import okio.ByteString
 
-enum class MenuTab(internal val icon: ImageVector) {
-  Rooms(Icons.chat),
-  Whispers(Icons.users),
-  Settings(Icons.settings),
+enum class MenuTab(internal val icon: ImageVector, @param:StringRes internal val label: Int) {
+  Rooms(Icons.chat, R.string.chat_rooms_title),
+  Whispers(Icons.users, R.string.chat_drawers_whispers),
+  Settings(Icons.settings, R.string.chat_drawers_settings),
 }
 
 /** The rooms and whispers to open, and settings, slid over the chat from the right; [locked], it stays. */
@@ -123,10 +124,17 @@ fun RoomMenu(
       Row(Modifier.fillMaxWidth().height(51.dp), verticalAlignment = Alignment.CenterVertically) {
         val close = @Composable {
           if (locked) DrawerToggle(drawer)
-          else IconButton(if (mirrored) Icons.drawerOpen else Icons.drawerClose, "Close rooms", onClick = onClose)
+          else
+            IconButton(
+              if (mirrored) Icons.drawerOpen else Icons.drawerClose,
+              tr(R.string.chat_rooms_closeMenu),
+              onClick = onClose,
+            )
         }
         if (mirrored) Box(Modifier.weight(1f)) else close()
-        for (t in MenuTab.entries.let { if (mirrored) it.reversed() else it }) Tab(t.icon, t.name, t == tab) { tab = t }
+        for (t in MenuTab.entries.let { if (mirrored) it.reversed() else it }) {
+          Tab(t.icon, tr(t.label), t == tab) { tab = t }
+        }
         if (mirrored) close()
       }
       Box(Modifier.fillMaxWidth().height(1.dp).background(Colors.chatTabBorder))
@@ -138,7 +146,7 @@ fun RoomMenu(
       ) {
         when (tab) {
           MenuTab.Rooms -> {
-            Heading("ROOMS")
+            Heading(tr(R.string.chat_rooms_title).uppercase())
             Rooms(rooms) {
               actions.openRoom(it)
               onClose()
@@ -177,7 +185,7 @@ private fun Heading(text: String) = Text(text, size = 17.6.sp, color = Colors.ch
 @Composable
 private fun Rooms(rooms: List<RoomListing>, onOpen: (RoomListing) -> Unit) {
   if (rooms.isEmpty()) {
-    Text("None of your networks has a room yet.", Modifier.padding(top = 9.6.dp), 14.4.sp, Colors.chatMenuMuted)
+    Text(tr(R.string.chat_rooms_empty), Modifier.padding(top = 9.6.dp), 14.4.sp, Colors.chatMenuMuted)
   }
   for (listed in rooms.groupBy { it.networkId }.values) {
     Row(Modifier.fillMaxWidth()) {
@@ -214,7 +222,7 @@ private fun Whispers(state: ChatState, actions: ChatActions, onClose: () -> Unit
       Modifier.fillMaxWidth()
         .combinedClickable(
           role = Role.Button,
-          onLongClickLabel = "Delete",
+          onLongClickLabel = tr(R.string.common_delete),
           onLongClick = { deleting = peer },
         ) {
           actions.openWhispers(peer, network ?: ByteString.EMPTY, thread.alias)
@@ -239,7 +247,7 @@ private fun Whispers(state: ChatState, actions: ChatActions, onClose: () -> Unit
     if (deleting == peer) {
       Dialog({ deleting = null }) {
         Column(Modifier.background(Colors.chatMenu, RoundedCornerShape(3.2.dp))) {
-          MenuItem("Delete whispers with ${thread.alias}") {
+          MenuItem(tr(R.string.chat_whispers_delete, "name" to thread.alias)) {
             deleting = null
             actions.deleteWhispers(peer)
           }
@@ -249,7 +257,7 @@ private fun Whispers(state: ChatState, actions: ChatActions, onClose: () -> Unit
     }
   }
   Box(Modifier.height(16.dp))
-  Heading("CHATTERS")
+  Heading(tr(R.string.chat_whispers_chatters).uppercase())
   for (chatter in state.chatters.filter { it.peerKey !in state.whispers }) {
     Text(
       chatter.alias,

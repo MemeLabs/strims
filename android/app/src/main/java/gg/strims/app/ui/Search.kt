@@ -45,8 +45,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
@@ -112,7 +110,7 @@ private fun SearchBox(value: String, onChange: (String) -> Unit, modifier: Modif
   BasicTextField(
     value,
     onChange,
-    modifier.semantics { contentDescription = "Search" },
+    modifier.describedAs(R.string.common_search),
     textStyle = textStyle(color = Colors.inputText),
     cursorBrush = SolidColor(Colors.inputText),
     singleLine = true,
@@ -174,6 +172,6 @@ private fun EmbedResult(embed: Embed, onOpen: () -> Unit) {
     Alignment.CenterVertically,
   ) {
     Image(painterResource(logo), null, Modifier.size(32.dp))
-    Text(listOfNotNull(R.string.directory_embed, embed.label).map { tr(it) }.joinToString(" "))
+    Text(tr(R.string.directory_embed, "stream" to tr(embed.label)))
   }
 }

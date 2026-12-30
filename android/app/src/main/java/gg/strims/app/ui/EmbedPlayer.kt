@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleStartEffect
 import gg.strims.app.BuildConfig
+import gg.strims.app.Phrase
 import gg.strims.app.R
 import gg.strims.app.session.label
 import gg.strims.app.session.playerUrl
@@ -116,7 +117,7 @@ fun EmbedPlayer(
         Modifier.fillMaxWidth().height(EMBED_BAR_HEIGHT).background(Colors.layoutPlayer).padding(start = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Text(embed.label?.let { tr(it) } ?: "stream", Modifier.weight(1f), 14.4.sp, maxLines = 1)
+        Text(tr(embed.label), Modifier.weight(1f), 14.4.sp, maxLines = 1)
         if (embed.expands) BarButton(Icons.fullscreen, tr(R.string.player_fullScreen), onExpand)
         BarButton(Icons.close, tr(R.string.player_close), onClose)
       }
@@ -135,17 +136,18 @@ private fun BarButton(icon: ImageVector, label: String, onClick: () -> Unit) =
 
 @Composable
 private fun ServicePlayer(embed: Embed, fullscreen: EmbedFullscreen, modifier: Modifier) {
-  var failure by remember { mutableStateOf<String?>(null) }
+  var failure by remember { mutableStateOf<Phrase?>(null) }
   var webView by remember { mutableStateOf<WebView?>(null) }
   LifecycleStartEffect(webView) {
     webView?.onResume()
     onStopOrDispose { webView?.onPause() }
   }
   val url = remember(embed) { embed.playerUrl(EmbedPage.HOST) }
+  val why = failure
   Box(modifier) {
     when {
-      url == null -> Unplayable("The app doesn't know this service.")
-      failure != null -> Unplayable(failure.orEmpty(), onRetry = { failure = null })
+      url == null -> Unplayable(Phrase(R.string.player_unknownService))
+      why != null -> Unplayable(why, onRetry = { failure = null })
       else ->
         AndroidView(
           { context -> createWebView(context, embed, url, fullscreen) { failure = it }.also { webView = it } },
@@ -165,7 +167,7 @@ private fun createWebView(
   embed: Embed,
   url: HttpUrl,
   fullscreen: EmbedFullscreen,
-  onFail: (String) -> Unit,
+  onFail: (Phrase) -> Unit,
 ): WebView =
   WebView(context).apply {
     layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -206,25 +208,26 @@ private fun createWebView(
         }
 
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, res: WebResourceResponse) {
-          if (isPlayer(request.url)) onFail("${url.host} answered with an error (${res.statusCode}).")
+          if (isPlayer(request.url))
+            onFail(Phrase(R.string.player_hostError, "host" to url.host, "status" to "${res.statusCode}"))
         }
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-          onFail("The player stopped.")
+          onFail(Phrase(R.string.player_stopped))
           return true
         }
       }
     loadUrl(EmbedPage.URL)
   }
 
-private fun describe(error: Int, host: String): String =
+private fun describe(error: Int, host: String): Phrase =
   when (error) {
     WebViewClient.ERROR_HOST_LOOKUP,
     WebViewClient.ERROR_CONNECT,
-    WebViewClient.ERROR_IO -> "Can't reach $host. Check your connection."
-    WebViewClient.ERROR_TIMEOUT -> "$host took too long to answer."
-    WebViewClient.ERROR_FAILED_SSL_HANDSHAKE -> "Can't connect to $host securely."
-    else -> "$host didn't load."
+    WebViewClient.ERROR_IO -> Phrase(R.string.player_hostUnreachable, "host" to host)
+    WebViewClient.ERROR_TIMEOUT -> Phrase(R.string.player_hostTimeout, "host" to host)
+    WebViewClient.ERROR_FAILED_SSL_HANDSHAKE -> Phrase(R.string.player_hostInsecure, "host" to host)
+    else -> Phrase(R.string.player_hostFailed, "host" to host)
   }
 
 /** The page the players are framed in: a stub the app serves itself, until one is hosted. */

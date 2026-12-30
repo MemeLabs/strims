@@ -41,6 +41,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.sp
 import gg.strims.app.BuildConfig
+import gg.strims.app.Phrase
+import gg.strims.app.R
 import gg.strims.auth.v1.LinkedProfile
 import java.net.URI
 
@@ -63,7 +65,7 @@ fun LandingPage(content: @Composable ColumnScope.() -> Unit) {
       Alignment.CenterHorizontally,
     ) {
       Text("strims@home", Modifier.padding(vertical = 1.6.dp), 35.2.sp, Colors.landingTitle)
-      Text("Watch strims with frens.", Modifier.padding(vertical = 1.6.dp), color = Colors.landingTagline)
+      Text(tr(R.string.landing_tagline), Modifier.padding(vertical = 1.6.dp), color = Colors.landingTagline)
       Text("v${BuildConfig.VERSION_NAME}", Modifier.padding(top = 8.dp), 12.8.sp, Colors.landingRevision)
     }
     Column(Modifier.fillMaxWidth().padding(32.dp), content = content)
@@ -79,14 +81,14 @@ data class ProfileFormValues(
 
 private val validName = Regex("[A-Za-z0-9_]{3,20}")
 
-private fun nameError(v: String) =
-  if (v.isEmpty()) "Name is required"
-  else if (!validName.matches(v)) "Name contains invalid characters" else null
+private fun nameError(v: String): Phrase? =
+  if (v.isEmpty()) Phrase(R.string.common_nameRequired)
+  else if (!validName.matches(v)) Phrase(R.string.common_nameInvalid) else null
 
-private fun addressError(v: String): String? {
-  if (v.isEmpty()) return "Server address is required"
+private fun addressError(v: String): Phrase? {
+  if (v.isEmpty()) return Phrase(R.string.landing_serverAddressRequired)
   val uri = runCatching { URI(v) }.getOrNull()
-  return if (uri?.host != null && uri.scheme in setOf("ws", "wss")) null else "Invalid url"
+  return if (uri?.host != null && uri.scheme in setOf("ws", "wss")) null else Phrase(R.string.landing_urlInvalid)
 }
 
 @Composable
@@ -95,7 +97,7 @@ fun ProfileForm(
   secondaryLabel: String,
   onSecondary: () -> Unit,
   onSubmit: (ProfileFormValues) -> Unit,
-  error: String? = null,
+  error: Phrase? = null,
   initialName: String = "",
   initialServerAddress: String = "",
   initiallySubmitted: Boolean = false,
@@ -122,13 +124,19 @@ fun ProfileForm(
   Column(Modifier.padding(top = 10.dp), Arrangement.spacedBy(10.dp)) {
     if (error != null) InputError(error)
     TextInput(
-      "Profile Name", name, { name = it }, "Enter a profile name",
+      tr(R.string.landing_profileName),
+      name,
+      { name = it },
+      tr(R.string.landing_profileNamePlaceholder),
       if (submitted) nameError(name) else null,
       required = true,
     )
     TextInput(
-      "Password", password, { password = it }, "Enter a password",
-      if (submitted && password.isEmpty()) "Password is required" else null,
+      tr(R.string.landing_password),
+      password,
+      { password = it },
+      tr(R.string.landing_passwordPlaceholder),
+      if (submitted && password.isEmpty()) Phrase(R.string.landing_passwordRequired) else null,
       required = true,
       keyboard = KeyboardType.Password,
       // The toggle between the two takes focus too, and would close the keyboard.
@@ -146,16 +154,19 @@ fun ProfileForm(
         Modifier
       }
     Column(accordion, Arrangement.spacedBy(10.dp)) {
-      ToggleInput("Advanced", advanced) { advanced = it }
+      ToggleInput(tr(R.string.landing_advanced), advanced) { advanced = it }
       if (advanced) {
         TextInput(
-          "Server address", address, { address = it }, "wss://next.strims.gg",
+          tr(R.string.landing_serverAddress),
+          address,
+          { address = it },
+          "wss://next.strims.gg",
           if (submitted) addressError(address) else null,
           keyboard = KeyboardType.Uri,
           modifier = Modifier.focusRequester(addressFocus),
           onDone = submit,
         )
-        ToggleInput("Stay logged in", persist) { persist = it }
+        ToggleInput(tr(R.string.landing_stayLoggedIn), persist) { persist = it }
       }
     }
     ButtonSet {
@@ -201,12 +212,12 @@ fun LinkedProfileList(
       }
     }
     ButtonSet {
-      Link("Create Profile", onCreate)
-      Link("New Login", onNewLogin)
+      Link(tr(R.string.landing_createProfile), onCreate)
+      Link(tr(R.string.landing_newLogin), onNewLogin)
     }
   }
 }
 
 @Composable
 fun Loading() =
-  Box(Modifier.fillMaxSize().background(Colors.layoutBody), Alignment.Center) { Text("loading") }
+  Box(Modifier.fillMaxSize().background(Colors.layoutBody), Alignment.Center) { Text(tr(R.string.common_loading)) }

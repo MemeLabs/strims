@@ -3,6 +3,7 @@
 
 package gg.strims.app.chat
 
+import gg.strims.app.Phrase
 import gg.strims.ppspp.proto.AssetBundle
 import gg.strims.ppspp.proto.Emote
 import gg.strims.ppspp.proto.EmoteEffect
@@ -82,7 +83,7 @@ data class ChatThread(
   /** The reader is back in the messages, which are kept until they return. */
   val reading: Boolean = false,
   /** What went wrong last, until dismissed. */
-  val notice: String? = null,
+  val notice: Phrase? = null,
   private val nextId: Long = 0,
 ) {
   /** Adds a room's message: a combo's next takes the place of its last. */

@@ -16,10 +16,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import gg.strims.app.Phrase
+import gg.strims.app.R
 import gg.strims.app.rpc.required
 import gg.strims.app.ui.Colors
 import gg.strims.app.ui.InputError
 import gg.strims.app.ui.Text
+import gg.strims.app.ui.tr
 import gg.strims.ppspp.proto.CreateModifierRequest
 import gg.strims.ppspp.proto.CreateServerRequest
 import gg.strims.ppspp.proto.CreateTagRequest
@@ -43,7 +46,7 @@ import gg.strims.ppspp.proto.UpdateServerRequest
 import gg.strims.ppspp.proto.UpdateTagRequest
 import okio.ByteString
 
-private val nameColumn = listOf(TableColumn("Title"))
+private val nameColumn = listOf(TableColumn(R.string.settings_form_title))
 
 @Composable
 internal fun ChatServersPage(settings: Settings) {
@@ -51,7 +54,7 @@ internal fun ChatServersPage(settings: Settings) {
   val task = remember { Task(settings.scope) }
   val servers = loaded { api.listServers().servers }
   TablePage(
-    "Chat Servers",
+    tr(R.string.settings_chat_heading),
     null,
     servers,
     task,
@@ -59,25 +62,30 @@ internal fun ChatServersPage(settings: Settings) {
     id = { it.id },
     menu = { server ->
       listOf(
-        MenuItem("Delete") {
-          task.run("Error deleting the chat server") {
+        MenuItem(R.string.common_delete) {
+          task.run(Phrase(R.string.settings_chat_deleteError)) {
             api.deleteServer(DeleteServerRequest(server.id))
             servers.reload()
           }
         }
       )
     },
-    controls = { TitleMenu("Create", MenuItem("Create Server") { settings.open(Page.NewChatServer) }) },
+    controls = {
+      TitleMenu(
+        tr(R.string.common_create),
+        MenuItem(R.string.settings_chat_create) { settings.open(Page.NewChatServer) },
+      )
+    },
     onOpen = { settings.open(Page.EditChatServer(it.id)) },
   ) {
-    listOf(it.room?.name?.takeIf(String::isNotEmpty) ?: "no title")
+    listOf(it.room?.name?.takeIf(String::isNotEmpty) ?: tr(R.string.settings_form_untitled))
   }
 }
 
 @Composable
 internal fun NewChatServerPage(settings: Settings) =
-  PageColumn("Create Server", settings.back(Page.NewChatServer)) {
-    ChatServerForm(settings, Server(), "Create Server") { key, room ->
+  PageColumn(tr(R.string.settings_chat_create), settings.back(Page.NewChatServer)) {
+    ChatServerForm(settings, Server(), tr(R.string.settings_chat_create)) { key, room ->
       val res = settings.frontend.chatServers.createServer(CreateServerRequest(key, room))
       settings.leave(Page.NewChatServer, Page.EditChatServer(res.server.required().id))
     }
@@ -87,10 +95,10 @@ internal fun NewChatServerPage(settings: Settings) =
 internal fun EditChatServerPage(settings: Settings, page: Page.EditChatServer) {
   val api = settings.frontend.chatServers
   val server = loaded { api.getServer(GetServerRequest(page.id)).server.required() }
-  PageColumn("Edit Server", settings.back(page)) {
+  PageColumn(tr(R.string.settings_chat_edit), settings.back(page)) {
     server.error?.let { InputError(it) }
     server.value?.let { saved ->
-      ChatServerForm(settings, saved, "Update Server") { key, room ->
+      ChatServerForm(settings, saved, tr(R.string.settings_chat_update)) { key, room ->
         api.updateServer(UpdateServerRequest(page.id, key, room))
         settings.leave(page, Page.ChatServers)
       }
@@ -101,21 +109,21 @@ internal fun EditChatServerPage(settings: Settings, page: Page.EditChatServer) {
 @Composable
 private fun ChatServerForm(settings: Settings, saved: Server, action: String, save: suspend (ByteString, Room) -> Unit) {
   val form = remember { Form(settings.scope) }
-  val name = remember { form.field(saved.room?.name.orEmpty(), required("Name is required")) }
+  val name = remember { form.field(saved.room?.name.orEmpty(), required(R.string.common_nameRequired)) }
   val network = remember { form.field(saved.network_key.takeIf { it.size > 0 }, networkRequired) }
   FormGroup(form) {
-    TextRow("Name", name, "Enter a chat room name", required = true)
-    NetworkRow(settings, "Network", network)
+    TextRow(tr(R.string.settings_form_name), name, tr(R.string.settings_chat_namePlaceholder), required = true)
+    NetworkRow(settings, tr(R.string.settings_form_network), network)
     Buttons {
       Button(action, form.dirty && !form.busy) {
         form.submit { save(network.value.required(), (saved.room ?: Room()).copy(name = name.value)) }
       }
     }
     if (saved.id != 0L) {
-      ForwardLink("Server Icon") { settings.open(Page.ChatServerIcon(saved.id)) }
-      ForwardLink("Emotes") { settings.open(Page.Emotes(saved.id)) }
-      ForwardLink("Emote modifiers") { settings.open(Page.Modifiers(saved.id)) }
-      ForwardLink("Tags") { settings.open(Page.Tags(saved.id)) }
+      ForwardLink(tr(R.string.settings_chat_icon)) { settings.open(Page.ChatServerIcon(saved.id)) }
+      ForwardLink(tr(R.string.settings_emotes_heading)) { settings.open(Page.Emotes(saved.id)) }
+      ForwardLink(tr(R.string.settings_modifiers_heading)) { settings.open(Page.Modifiers(saved.id)) }
+      ForwardLink(tr(R.string.settings_tags_tags)) { settings.open(Page.Tags(saved.id)) }
     }
   }
 }
@@ -125,15 +133,15 @@ internal fun ChatServerIconPage(settings: Settings, page: Page.ChatServerIcon) {
   val api = settings.frontend.chatServers
   // The icon is null until the server has one.
   val saved = loaded { api.getServerIcon(GetServerIconRequest(page.server), IMAGE_TIMEOUT) }
-  PageColumn("Edit Server Icon", settings.back(page)) {
+  PageColumn(tr(R.string.settings_chat_editIcon), settings.back(page)) {
     saved.error?.let { InputError(it) }
     saved.value?.let { res ->
       val form = remember { Form(settings.scope) }
       val icon = remember { form.field(res.server_icon?.image?.takeIf { it.data_.size > 0 }, picture()) }
       FormGroup(form) {
-        ImageRow("Image", icon)
+        ImageRow(tr(R.string.settings_form_image), icon)
         Buttons {
-          Button("Update Server Icon", !form.busy) {
+          Button(tr(R.string.settings_chat_updateIcon), !form.busy) {
             form.submit {
               api.updateServerIcon(UpdateServerIconRequest(page.server, icon.value), IMAGE_TIMEOUT)
               settings.leave(page, Page.EditChatServer(page.server))
@@ -151,7 +159,7 @@ internal fun ModifiersPage(settings: Settings, page: Page.Modifiers) {
   val task = remember { Task(settings.scope) }
   val modifiers = loaded { api.listModifiers(ListModifiersRequest(page.server)).modifiers }
   TablePage(
-    "Emote Modifiers",
+    tr(R.string.settings_modifiers_heading),
     settings.back(page),
     modifiers,
     task,
@@ -159,8 +167,8 @@ internal fun ModifiersPage(settings: Settings, page: Page.Modifiers) {
     id = { it.id },
     menu = { modifier ->
       listOf(
-        MenuItem("Delete") {
-          task.run("Error deleting the modifier") {
+        MenuItem(R.string.common_delete) {
+          task.run(Phrase(R.string.settings_modifiers_deleteError)) {
             api.deleteModifier(DeleteModifierRequest(page.server, modifier.id))
             modifiers.reload()
           }
@@ -168,7 +176,10 @@ internal fun ModifiersPage(settings: Settings, page: Page.Modifiers) {
       )
     },
     controls = {
-      TitleMenu("Create", MenuItem("Create Modifier") { settings.open(Page.NewModifier(page.server, empty = false)) })
+      TitleMenu(
+        tr(R.string.common_create),
+        MenuItem(R.string.settings_modifiers_create) { settings.open(Page.NewModifier(page.server, empty = false)) },
+      )
     },
     onEmpty = { settings.leave(page, Page.NewModifier(page.server, empty = true)) },
     onOpen = { settings.open(Page.EditModifier(page.server, it.id)) },
@@ -179,8 +190,8 @@ internal fun ModifiersPage(settings: Settings, page: Page.Modifiers) {
 
 @Composable
 internal fun NewModifierPage(settings: Settings, page: Page.NewModifier) =
-  PageColumn("Create Modifier", settings.back(page)) {
-    ModifierForm(settings, page, page.server, EmoteModifier(), "Create Modifier") {
+  PageColumn(tr(R.string.settings_modifiers_create), settings.back(page)) {
+    ModifierForm(settings, page, page.server, EmoteModifier(), tr(R.string.settings_modifiers_create)) {
       settings.frontend.chatServers.createModifier(
         CreateModifierRequest(
           page.server,
@@ -199,10 +210,10 @@ internal fun NewModifierPage(settings: Settings, page: Page.NewModifier) =
 internal fun EditModifierPage(settings: Settings, page: Page.EditModifier) {
   val api = settings.frontend.chatServers
   val modifier = loaded { api.getModifier(GetModifierRequest(page.id), IMAGE_TIMEOUT).modifier.required() }
-  PageColumn("Edit Modifier", settings.back(page)) {
+  PageColumn(tr(R.string.settings_modifiers_edit), settings.back(page)) {
     modifier.error?.let { InputError(it) }
     modifier.value?.let { saved ->
-      ModifierForm(settings, page, page.server, saved, "Update Modifier") {
+      ModifierForm(settings, page, page.server, saved, tr(R.string.settings_modifiers_update)) {
         api.updateModifier(
           UpdateModifierRequest(
             page.server,
@@ -231,23 +242,29 @@ private fun ModifierForm(
   save: suspend (EmoteModifier) -> Unit,
 ) {
   val form = remember { Form(settings.scope) }
-  val name = remember { form.field(saved.name, required("Name is required")) }
-  val priority = remember { form.field("${saved.priority}", wholeNumber(0L..UInt.MAX_VALUE.toLong(), WHOLE_NUMBER)) }
+  val name = remember { form.field(saved.name, required(R.string.common_nameRequired)) }
+  val priority = remember { form.field("${saved.priority}", wholeNumber(0L..UInt.MAX_VALUE.toLong())) }
   val wrappers = remember { form.field("${saved.extra_wrap_count}", wrapperCount) }
   val internal = remember { form.field(saved.internal_) }
   val chance = remember {
-    form.field("${saved.proc_chance}") { if (it.isBlank() || it.toDoubleOrNull() != null) null else "Enter a number" }
+    form.field("${saved.proc_chance}") {
+      if (it.isBlank() || it.toDoubleOrNull() != null) null else Phrase(R.string.settings_form_number)
+    }
   }
   FormGroup(form) {
-    TextRow("Name", name, "Enter a modifier name", required = true)
-    NumberRow("Priority", priority, "Enter a modifier priority")
-    NumberRow("Extra Wrappers", wrappers, "Enter a number of extra wrapper elements to render")
+    TextRow(tr(R.string.settings_form_name), name, tr(R.string.settings_modifiers_namePlaceholder), required = true)
+    NumberRow(tr(R.string.settings_modifiers_priority), priority, tr(R.string.settings_modifiers_priorityPlaceholder))
+    NumberRow(
+      tr(R.string.settings_chatStyle_extraWrappers),
+      wrappers,
+      tr(R.string.settings_chatStyle_extraWrappersPlaceholder),
+    )
     StyleSheetRow(saved.style_sheet)
-    ToggleRow("Internal", internal)
+    ToggleRow(tr(R.string.settings_modifiers_internal), internal)
     TextRow(
-      "Proc chance",
+      tr(R.string.settings_modifiers_procChance),
       chance,
-      "Chance of randomly occurring in a message",
+      tr(R.string.settings_modifiers_procChancePlaceholder),
       keyboard = KeyboardType.Decimal,
       enabled = internal.value,
     )
@@ -270,14 +287,12 @@ private fun ModifierForm(
   }
 }
 
-internal const val WHOLE_NUMBER = "Enter a whole number, 0 or more"
-
-internal val wrapperCount: (String) -> String? = {
+internal val wrapperCount: (String) -> Phrase? = {
   when (it.trim().ifEmpty { "0" }.toLongOrNull()) {
     null,
-    in Long.MIN_VALUE..-1 -> WHOLE_NUMBER
+    in Long.MIN_VALUE..-1 -> Phrase(R.string.settings_form_wholeNumber)
     in 0..10 -> null
-    else -> "Rendering too many elements will degrade performance"
+    else -> Phrase(R.string.settings_chatStyle_tooManyWrappers)
   }
 }
 
@@ -285,7 +300,7 @@ internal val wrapperCount: (String) -> String? = {
 @Composable
 internal fun StyleSheetRow(sheet: StyleSheet?) {
   if (sheet == null || sheet.scss.isEmpty() && sheet.assets.isEmpty()) return
-  LabelRow("SCSS", description = "Styles are edited in the web UI. They're kept as they are here.") {
+  LabelRow(tr(R.string.settings_chatStyle_scss), description = tr(R.string.settings_chatStyle_readOnly)) {
     Text(
       sheet.scss,
       Modifier.fillMaxWidth()
@@ -296,7 +311,11 @@ internal fun StyleSheetRow(sheet: StyleSheet?) {
       color = Colors.inputTextDisabled,
     )
     if (sheet.assets.isNotEmpty()) {
-      Text("Assets: ${sheet.assets.joinToString { it.name }}", Modifier.padding(top = 8.dp), 12.8.sp)
+      Text(
+        tr(R.string.settings_chatStyle_assets, "names" to sheet.assets.joinToString { it.name }),
+        Modifier.padding(top = 8.dp),
+        12.8.sp,
+      )
     }
   }
 }
@@ -307,7 +326,7 @@ internal fun TagsPage(settings: Settings, page: Page.Tags) {
   val task = remember { Task(settings.scope) }
   val tags = loaded { api.listTags(ListTagsRequest(page.server)).tags }
   TablePage(
-    "Emote Tags",
+    tr(R.string.settings_tags_heading),
     settings.back(page),
     tags,
     task,
@@ -315,8 +334,8 @@ internal fun TagsPage(settings: Settings, page: Page.Tags) {
     id = { it.id },
     menu = { tag ->
       listOf(
-        MenuItem("Delete") {
-          task.run("Error deleting the tag") {
+        MenuItem(R.string.common_delete) {
+          task.run(Phrase(R.string.settings_tags_deleteError)) {
             api.deleteTag(DeleteTagRequest(page.server, tag.id))
             tags.reload()
           }
@@ -324,7 +343,10 @@ internal fun TagsPage(settings: Settings, page: Page.Tags) {
       )
     },
     controls = {
-      TitleMenu("Create", MenuItem("Create Tag") { settings.open(Page.NewTag(page.server, empty = false)) })
+      TitleMenu(
+        tr(R.string.common_create),
+        MenuItem(R.string.settings_tags_create) { settings.open(Page.NewTag(page.server, empty = false)) },
+      )
     },
     onEmpty = { settings.leave(page, Page.NewTag(page.server, empty = true)) },
     onOpen = { settings.open(Page.EditTag(page.server, it.id)) },
@@ -335,8 +357,8 @@ internal fun TagsPage(settings: Settings, page: Page.Tags) {
 
 @Composable
 internal fun NewTagPage(settings: Settings, page: Page.NewTag) =
-  PageColumn("Create Tag", settings.back(page)) {
-    TagForm(settings, page, page.server, Tag(), "Create Tag") {
+  PageColumn(tr(R.string.settings_tags_create), settings.back(page)) {
+    TagForm(settings, page, page.server, Tag(), tr(R.string.settings_tags_create)) {
       settings.frontend.chatServers.createTag(CreateTagRequest(page.server, it.name, it.color, it.sensitive))
     }
   }
@@ -345,10 +367,10 @@ internal fun NewTagPage(settings: Settings, page: Page.NewTag) =
 internal fun EditTagPage(settings: Settings, page: Page.EditTag) {
   val api = settings.frontend.chatServers
   val tag = loaded { api.getTag(GetTagRequest(page.id)).tag.required() }
-  PageColumn("Edit Tag", settings.back(page)) {
+  PageColumn(tr(R.string.settings_tags_edit), settings.back(page)) {
     tag.error?.let { InputError(it) }
     tag.value?.let { saved ->
-      TagForm(settings, page, page.server, saved, "Update Tag") {
+      TagForm(settings, page, page.server, saved, tr(R.string.settings_tags_update)) {
         api.updateTag(UpdateTagRequest(page.server, page.id, it.name, it.color, it.sensitive))
       }
     }
@@ -365,13 +387,13 @@ private fun TagForm(
   save: suspend (Tag) -> Unit,
 ) {
   val form = remember { Form(settings.scope) }
-  val name = remember { form.field(saved.name, required("Name is required")) }
-  val color = remember { form.field(saved.color, required("Color is required")) }
+  val name = remember { form.field(saved.name, required(R.string.common_nameRequired)) }
+  val color = remember { form.field(saved.color, required(R.string.settings_tags_colorRequired)) }
   val sensitive = remember { form.field(saved.sensitive) }
   FormGroup(form) {
-    TextRow("Name", name, "Enter a tag name", required = true)
-    TextRow("Color", color, "Enter a color code", required = true)
-    ToggleRow("Sensitive", sensitive)
+    TextRow(tr(R.string.settings_form_name), name, tr(R.string.settings_tags_namePlaceholder), required = true)
+    TextRow(tr(R.string.settings_tags_color), color, tr(R.string.settings_tags_colorPlaceholder), required = true)
+    ToggleRow(tr(R.string.settings_tags_sensitive), sensitive)
     Buttons {
       Button(action, !form.busy) {
         form.submit {

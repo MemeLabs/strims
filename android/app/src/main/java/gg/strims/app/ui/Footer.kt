@@ -22,11 +22,12 @@ import gg.strims.app.R
 
 @Composable
 fun Footer(vertical: Boolean, onHome: () -> Unit, onSearch: () -> Unit, onSettings: () -> Unit, modifier: Modifier) {
-  val icons = @Composable {
-    FooterButton(Icons.list, "All networks", onHome)
-    FooterButton(Icons.search, "Search", onSearch)
-    FooterButton(Icons.user, tr(R.string.layout_header_settings), onSettings)
-  }
+  val icons =
+    @Composable {
+      FooterButton(Icons.list, tr(R.string.layout_footer_allNetworks), onHome)
+      FooterButton(Icons.search, tr(R.string.common_search), onSearch)
+      FooterButton(Icons.user, tr(R.string.layout_header_settings), onSettings)
+    }
   if (vertical) {
     Column(
       modifier.background(Colors.layoutFooter),

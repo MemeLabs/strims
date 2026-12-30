@@ -113,11 +113,9 @@ checks it.
   - The stream someone is watching, in their menu.
   - Flair, whispers inside rooms and banned messages, each with its
     setting.
-- **Translations.** Move the text that is English in the source (settings,
-  login, the add-network dialogs and errors) to keys in `assets/locales`,
-  for the web UI, whose own is the same, and the app at once. Have German,
-  Hungarian and Chinese speakers translate them, and the keys Hungarian and
-  Chinese lack (`src/lib/i18n.test.ts` counts them).
+- **Translations.** Have German, Hungarian and Chinese speakers translate
+  the keys their languages lack in `assets/locales`, for the web UI and the
+  app at once (`src/lib/i18n.test.ts` counts them).
 - **Tests.**
   - Settings stories over a fake node with canned answers, its errors and
     empty lists among them.

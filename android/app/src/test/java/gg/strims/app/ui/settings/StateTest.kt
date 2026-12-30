@@ -3,9 +3,11 @@
 
 package gg.strims.app.ui.settings
 
+import gg.strims.app.Phrase
+import gg.strims.app.R
 import java.io.IOException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -19,11 +21,11 @@ class StateTest {
   @Test
   fun aFormSendsOnlyWhatIsRight() {
     val form = Form(scope)
-    val name = form.field("", required("Name is required"))
+    val name = form.field("", required(R.string.common_nameRequired))
     var sent = 0
     assertNull(name.error)
     form.submit { sent++ }
-    assertEquals("Name is required", name.error)
+    assertEquals(Phrase(R.string.common_nameRequired), name.error)
     assertEquals(0, sent)
     name.value = "lobby"
     assertNull(name.error)
@@ -39,7 +41,7 @@ class StateTest {
     val name = form.field("a")
     name.value = "b"
     form.save { throw IOException("name taken") }
-    assertEquals("name taken", form.error)
+    assertEquals(Phrase.Quote("name taken"), form.error)
     assertTrue(form.dirty)
     assertFalse(form.busy)
     form.save {}
@@ -51,8 +53,9 @@ class StateTest {
     val task = Task(scope)
     val answer = CompletableDeferred<Unit>()
     var runs = 0
+    val what = Phrase(R.string.settings_autoseed_deleteError)
     repeat(2) {
-      task.run("Error deleting the rule") {
+      task.run(what) {
         runs++
         answer.await()
         throw IOException("")
@@ -61,7 +64,10 @@ class StateTest {
     assertEquals(1, runs)
     assertTrue(task.busy)
     answer.complete(Unit)
-    assertEquals("Error deleting the rule: The server couldn't do this.", task.error)
+    assertEquals(
+      Phrase(R.string.common_errorDetail, "what" to what, "why" to Phrase(R.string.common_refused)),
+      task.error,
+    )
   }
 
   @Test

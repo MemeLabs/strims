@@ -79,7 +79,7 @@ val stories: Map<String, @Composable () -> Unit> =
     "player_failed" to
       {
         Main(
-          PlayerState(source = listings[0], failure = "This device can't decode the stream's video."),
+          PlayerState(source = listings[0], failure = Phrase(R.string.player_noDecoder)),
           DrawerState(open = true),
           true,
         )

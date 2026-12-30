@@ -8,6 +8,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +44,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import gg.strims.app.Phrase
+import gg.strims.app.R
+import gg.strims.app.phrase
 import gg.strims.app.session.root
 import gg.strims.app.ui.Colors
 import gg.strims.app.ui.Icon
@@ -52,7 +56,9 @@ import gg.strims.app.ui.SelectBox
 import gg.strims.app.ui.Switch
 import gg.strims.app.ui.Text
 import gg.strims.app.ui.TextBox
+import gg.strims.app.ui.describedAs
 import gg.strims.app.ui.readIcon
+import gg.strims.app.ui.tr
 import gg.strims.type.Image
 import java.io.IOException
 import kotlin.time.Duration.Companion.seconds
@@ -71,7 +77,7 @@ internal fun LabelRow(
   label: String,
   required: Boolean = false,
   description: String? = null,
-  error: String? = null,
+  error: Phrase? = null,
   content: @Composable () -> Unit,
 ) {
   val caption: @Composable (Modifier) -> Unit = { modifier ->
@@ -183,8 +189,14 @@ internal fun <T> SelectRow(
 @Composable
 internal fun NetworkRow(settings: Settings, label: String, field: Field<ByteString?>, allowNone: Boolean = false) {
   val networks = loaded { settings.frontend.networks.list().networks.mapNotNull { it.root()?.run { key to subject } } }
-  val none = if (allowNone) listOf(ByteString.EMPTY to "None") else emptyList()
-  SelectRow(label, field, none + networks.value.orEmpty(), "Select network", required = !allowNone)
+  val none = if (allowNone) listOf(ByteString.EMPTY to tr(R.string.common_none)) else emptyList()
+  SelectRow(
+    label,
+    field,
+    none + networks.value.orEmpty(),
+    tr(R.string.settings_form_networkPlaceholder),
+    required = !allowNone,
+  )
 }
 
 /** Words of one's own or of [options]. */
@@ -207,7 +219,7 @@ internal fun TagsRow(label: String, field: Field<List<String>>, options: List<St
           Row(
             Modifier.background(Colors.selectItem, RoundedCornerShape(2.dp))
               .clickable(role = Role.Button) { field.value -= tag }
-              .semantics { contentDescription = "Remove $tag" }
+              .describedAs(R.string.common_remove, "name" to tag)
               .padding(8.dp),
             Arrangement.spacedBy(6.4.dp),
             Alignment.CenterVertically,
@@ -222,7 +234,7 @@ internal fun TagsRow(label: String, field: Field<List<String>>, options: List<St
       label,
       text,
       { if (it.endsWith(",")) add(it.dropLast(1)) else text = it },
-      "Add…",
+      tr(R.string.common_add),
       Modifier.onFocusChanged {
         if (focused && !it.isFocused) add(text)
         focused = it.isFocused
@@ -253,7 +265,7 @@ internal fun ImageRow(
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
-  var refused by remember { mutableStateOf<String?>(null) }
+  var refused by remember { mutableStateOf<Phrase?>(null) }
   val picker =
     rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
       if (uri != null) {
@@ -263,7 +275,7 @@ internal fun ImageRow(
               field.value = read(context, uri)
               null
             } catch (e: IOException) {
-              e.message ?: "This picture can't be read."
+              e.phrase(R.string.common_imageUnreadable)
             }
         }
       }
@@ -279,7 +291,7 @@ internal fun ImageRow(
       val image = field.value
       if (image == null) {
         Icon(Icons.addPhoto, Modifier.size(30.dp))
-        Text("UPLOAD", size = 12.8.sp, color = Colors.inputText)
+        Text(tr(R.string.common_upload).uppercase(), size = 12.8.sp, color = Colors.inputText)
       } else {
         val data = remember(image) { image.data_.toByteArray() }
         AsyncImage(data, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
@@ -288,16 +300,20 @@ internal fun ImageRow(
   }
 }
 
-internal fun picture(message: String = "Image is required"): (Image?) -> String? = { if (it == null) message else null }
+internal fun picture(@StringRes message: Int = R.string.settings_form_imageRequired): (Image?) -> Phrase? = {
+  if (it == null) Phrase(message) else null
+}
 
-internal val networkRequired: (ByteString?) -> String? = { if (it == null) "Network is required" else null }
+internal val networkRequired: (ByteString?) -> Phrase? = {
+  if (it == null) Phrase(R.string.settings_form_networkRequired) else null
+}
 
 /** The whole number a field says; blank is 0. */
 internal val Field<String>.number: Int
   get() = value.trim().toIntOrNull() ?: 0
 
-internal fun wholeNumber(range: LongRange, message: String): (String) -> String? = {
-  if (it.isBlank() || it.trim().toLongOrNull() in range) null else message
+internal fun wholeNumber(range: LongRange): (String) -> Phrase? = {
+  if (it.isBlank() || it.trim().toLongOrNull() in range) null else Phrase(R.string.settings_form_wholeNumber)
 }
 
 /** Pictures take longer to send than most calls. */

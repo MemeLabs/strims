@@ -188,6 +188,8 @@ private fun NetworkItem(
   val haptics = LocalHapticFeedback.current
   val slop = with(LocalDensity.current) { 6.dp.toPx() }
   val currentOnDrop by rememberUpdatedState(onDrop)
+  val moveUp = tr(R.string.layout_networkNav_moveUp)
+  val moveDown = tr(R.string.layout_networkNav_moveDown)
   Box(
     Modifier.fillMaxWidth()
       .height(ITEM_HEIGHT)
@@ -196,8 +198,20 @@ private fun NetworkItem(
         contentDescription = network.name
         selected = active
         customActions = buildList {
-          if (index > 0) add(CustomAccessibilityAction("Move up") { onMove(index, index - 1); true })
-          if (index < count - 1) add(CustomAccessibilityAction("Move down") { onMove(index, index + 1); true })
+          if (index > 0)
+            add(
+              CustomAccessibilityAction(moveUp) {
+                onMove(index, index - 1)
+                true
+              }
+            )
+          if (index < count - 1)
+            add(
+              CustomAccessibilityAction(moveDown) {
+                onMove(index, index + 1)
+                true
+              }
+            )
         }
       }
       .clickable(null, null, role = Role.Tab, onClick = onSelect)

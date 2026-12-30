@@ -3,6 +3,9 @@
 
 package gg.strims.app.session
 
+import gg.strims.app.Phrase
+import gg.strims.app.R
+import gg.strims.app.phrase
 import gg.strims.app.rpc.Frontend
 import gg.strims.app.rpc.RpcClient
 import gg.strims.app.rpc.SIGN_IN_TIMEOUT
@@ -24,7 +27,7 @@ data class SessionState(
   val loading: Boolean = false,
   val profile: Profile? = null,
   val frontend: Frontend? = null,
-  val error: String? = null,
+  val error: Phrase? = null,
 )
 
 /** The signed-in profile, and those [dir] keeps to sign in with again. */
@@ -86,7 +89,7 @@ class Session(private val dir: File) {
       frontend?.close()
       if (e is CancellationException && e !is TimeoutCancellationException) throw e
       if (e !is IOException && e !is IllegalArgumentException && e !is TimeoutCancellationException) throw e
-      mutableState.update { it.copy(loading = false, error = e.message ?: "connection failed") }
+      mutableState.update { it.copy(loading = false, error = e.phrase(R.string.common_connectionFailed)) }
     }
   }
 

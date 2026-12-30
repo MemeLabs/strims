@@ -5,10 +5,13 @@ package gg.strims.app.ui.settings
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import gg.strims.app.Phrase
+import gg.strims.app.R
 import gg.strims.app.rpc.required
 import gg.strims.app.settings.base32
 import gg.strims.app.settings.decodeBase32
 import gg.strims.app.ui.InputError
+import gg.strims.app.ui.tr
 import gg.strims.autoseed.v1.Config
 import gg.strims.autoseed.v1.CreateRuleRequest
 import gg.strims.autoseed.v1.DeleteRuleRequest
@@ -22,19 +25,19 @@ import okio.ByteString.Companion.encodeUtf8
 internal fun AutoseedPage(settings: Settings) {
   val api = settings.frontend.autoseed
   val config = loaded { api.getConfig().config.required() }
-  PageColumn("Autoseed", null) {
+  PageColumn(tr(R.string.settings_autoseed_heading), null) {
     config.error?.let { InputError(it) }
     config.value?.let { saved ->
       val form = remember { Form(settings.scope) }
       val enable = remember { form.field(saved.enable) }
       FormGroup(form) {
-        ToggleRow("Enable", enable)
+        ToggleRow(tr(R.string.settings_form_enable), enable)
         Buttons {
-          Button("Save Changes", form.dirty && !form.busy) {
+          Button(tr(R.string.settings_form_save), form.dirty && !form.busy) {
             form.save { api.setConfig(SetConfigRequest(Config(enable.value))) }
           }
         }
-        ForwardLink("Autoseed rules") { settings.open(Page.AutoseedRules) }
+        ForwardLink(tr(R.string.settings_autoseed_rules)) { settings.open(Page.AutoseedRules) }
       }
     }
   }
@@ -46,16 +49,16 @@ internal fun AutoseedRulesPage(settings: Settings) {
   val task = remember { Task(settings.scope) }
   val rules = loaded { api.listRules().rules }
   TablePage(
-    "Autoseed Rules",
+    tr(R.string.settings_autoseed_rules),
     settings.back(Page.AutoseedRules),
     rules,
     task,
-    listOf(TableColumn("Label"), TableColumn("ID")),
+    listOf(TableColumn(R.string.settings_form_label), TableColumn(R.string.settings_form_id)),
     id = { it.id },
     menu = { rule ->
       listOf(
-        MenuItem("Delete") {
-          task.run("Error deleting the rule") {
+        MenuItem(R.string.common_delete) {
+          task.run(Phrase(R.string.settings_autoseed_deleteError)) {
             api.deleteRule(DeleteRuleRequest(rule.id))
             rules.reload()
           }
@@ -63,7 +66,10 @@ internal fun AutoseedRulesPage(settings: Settings) {
       )
     },
     controls = {
-      TitleMenu("Create", MenuItem("Create Rule") { settings.open(Page.NewAutoseedRule(empty = false)) })
+      TitleMenu(
+        tr(R.string.common_create),
+        MenuItem(R.string.settings_autoseed_createRule) { settings.open(Page.NewAutoseedRule(empty = false)) },
+      )
     },
     onEmpty = { settings.leave(Page.AutoseedRules, Page.NewAutoseedRule(empty = true)) },
     onOpen = { settings.open(Page.EditAutoseedRule(it.id)) },
@@ -74,8 +80,8 @@ internal fun AutoseedRulesPage(settings: Settings) {
 
 @Composable
 internal fun NewAutoseedRulePage(settings: Settings, page: Page.NewAutoseedRule) =
-  PageColumn("Create Rule", settings.back(page)) {
-    AutoseedRuleForm(settings, page, Rule(), "Create Rule") {
+  PageColumn(tr(R.string.settings_autoseed_createRule), settings.back(page)) {
+    AutoseedRuleForm(settings, page, Rule(), tr(R.string.settings_autoseed_createRule)) {
       settings.frontend.autoseed.createRule(CreateRuleRequest(it))
     }
   }
@@ -84,10 +90,12 @@ internal fun NewAutoseedRulePage(settings: Settings, page: Page.NewAutoseedRule)
 internal fun EditAutoseedRulePage(settings: Settings, page: Page.EditAutoseedRule) {
   val api = settings.frontend.autoseed
   val rule = loaded { api.getRule(GetRuleRequest(page.id)).rule.required() }
-  PageColumn("Edit Rule", settings.back(page)) {
+  PageColumn(tr(R.string.settings_autoseed_editRule), settings.back(page)) {
     rule.error?.let { InputError(it) }
     rule.value?.let { saved ->
-      AutoseedRuleForm(settings, page, saved, "Update Rule") { api.updateRule(UpdateRuleRequest(page.id, it)) }
+      AutoseedRuleForm(settings, page, saved, tr(R.string.settings_autoseed_updateRule)) {
+        api.updateRule(UpdateRuleRequest(page.id, it))
+      }
     }
   }
 }
@@ -101,21 +109,20 @@ private fun AutoseedRuleForm(
   save: suspend (Rule) -> Unit,
 ) {
   val form = remember { Form(settings.scope) }
-  val label = remember { form.field(saved.label, required("Label is required")) }
+  val label = remember { form.field(saved.label, required(R.string.settings_form_labelRequired)) }
   val network = remember { form.field(saved.network_key.takeIf { it.size > 0 }, networkRequired) }
   val swarm = remember {
     form.field(saved.swarm_id.base32()) {
-      if (it.isBlank()) "Swarm ID is required"
-      else if (it.decodeBase32() == null) "Swarm ID must be base32 (A-Z and 2-7)"
-      else null
+      if (it.isBlank()) Phrase(R.string.settings_autoseed_swarmIdRequired)
+      else if (it.decodeBase32() == null) Phrase(R.string.settings_autoseed_swarmIdInvalid) else null
     }
   }
   val salt = remember { form.field(saved.salt.utf8()) }
   FormGroup(form) {
-    TextRow("Label", label, "Label", required = true)
-    NetworkRow(settings, "Network", network)
-    TextRow("Swarm ID", swarm, "Swarm ID", required = true)
-    TextRow("Salt", salt, "Salt")
+    TextRow(tr(R.string.settings_form_label), label, tr(R.string.settings_form_label), required = true)
+    NetworkRow(settings, tr(R.string.settings_form_network), network)
+    TextRow(tr(R.string.settings_autoseed_swarmId), swarm, tr(R.string.settings_autoseed_swarmId), required = true)
+    TextRow(tr(R.string.settings_autoseed_salt), salt, tr(R.string.settings_autoseed_salt))
     Buttons {
       Button(action, form.dirty && !form.busy) {
         form.submit {

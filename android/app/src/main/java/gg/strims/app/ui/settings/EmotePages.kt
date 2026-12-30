@@ -38,6 +38,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import gg.strims.app.Phrase
+import gg.strims.app.R
+import gg.strims.app.phrase
 import gg.strims.app.rpc.required
 import gg.strims.app.ui.Colors
 import gg.strims.app.ui.Icon
@@ -45,7 +48,9 @@ import gg.strims.app.ui.Icons
 import gg.strims.app.ui.InputError
 import gg.strims.app.ui.Text
 import gg.strims.app.ui.TextBox
+import gg.strims.app.ui.describedAs
 import gg.strims.app.ui.readEmote
+import gg.strims.app.ui.tr
 import gg.strims.ppspp.proto.CreateEmoteRequest
 import gg.strims.ppspp.proto.DeleteEmoteRequest
 import gg.strims.ppspp.proto.Emote
@@ -79,23 +84,24 @@ internal fun EmotesPage(settings: Settings, page: Page.Emotes) {
     all.filter { e -> (e.labels + e.name).any { it.contains(query.trim(), ignoreCase = true) } }
   }
   val enable = { value: Boolean ->
-    task.run(if (value) "Error enabling the emotes" else "Error disabling the emotes") {
+    task.run(Phrase(if (value) R.string.settings_emotes_enableError else R.string.settings_emotes_disableError)) {
       api.updateEmotes(UpdateEmotesRequest(page.server, picked.toList(), enable = value))
       emotes.reload()
     }
   }
   val wide = LocalWide.current
   TablePage(
-    "Emotes",
+    tr(R.string.settings_emotes_heading),
     settings.back(page),
     emotes,
     task,
-    if (wide) listOf(TableColumn("Title"), TableColumn("Labels")) else listOf(TableColumn("Title")),
+    if (wide) listOf(TableColumn(R.string.settings_form_title), TableColumn(R.string.settings_form_labels))
+    else listOf(TableColumn(R.string.settings_form_title)),
     id = { it.id },
     menu = { emote ->
       listOf(
-        MenuItem("Delete") {
-          task.run("Error deleting the emote") {
+        MenuItem(R.string.common_delete) {
+          task.run(Phrase(R.string.settings_emotes_deleteError)) {
             api.deleteEmote(DeleteEmoteRequest(page.server, emote.id))
             picked -= emote.id
             emotes.reload()
@@ -104,13 +110,17 @@ internal fun EmotesPage(settings: Settings, page: Page.Emotes) {
       )
     },
     controls = {
-      Box(Modifier.weight(1f)) { TextBox("Search emotes", query, { query = it }, "Search", onDone = {}) }
+      Box(Modifier.weight(1f)) {
+        TextBox(tr(R.string.settings_emotes_search), query, { query = it }, tr(R.string.common_search), onDone = {})
+      }
       TitleMenu(
         null,
-        MenuItem("Enable selected") { if (picked.isNotEmpty()) enable(true) },
-        MenuItem("Disable selected") { if (picked.isNotEmpty()) enable(false) },
-        MenuItem("Create emote", divided = true) { settings.open(Page.NewEmote(page.server, empty = false)) },
-        MenuItem("Create several emotes") { settings.open(Page.NewEmotes(page.server)) },
+        MenuItem(R.string.settings_emotes_enableSelected) { if (picked.isNotEmpty()) enable(true) },
+        MenuItem(R.string.settings_emotes_disableSelected) { if (picked.isNotEmpty()) enable(false) },
+        MenuItem(R.string.settings_emotes_create, divided = true) {
+          settings.open(Page.NewEmote(page.server, empty = false))
+        },
+        MenuItem(R.string.settings_emotes_createSeveral) { settings.open(Page.NewEmotes(page.server)) },
       )
     },
     onEmpty = { settings.leave(page, Page.NewEmote(page.server, empty = true)) },
@@ -119,14 +129,17 @@ internal fun EmotesPage(settings: Settings, page: Page.Emotes) {
       if (emote == null) {
         val ids = find(emotes.value.orEmpty()).map { it.id }.toSet()
         val all = ids.isNotEmpty() && picked.containsAll(ids)
-        Checkbox("Select all", all) { picked = if (it) picked + ids else picked - ids }
+        Checkbox(tr(R.string.common_selectAll), all) { picked = if (it) picked + ids else picked - ids }
         Box(Modifier.width(14.dp))
       } else {
-        Checkbox("Select ${emote.name}", emote.id in picked) {
+        Checkbox(tr(R.string.common_select, "name" to emote.name), emote.id in picked) {
           picked = if (it) picked + emote.id else picked - emote.id
         }
-        Box(Modifier.width(14.dp).semantics { if (emote.enable) contentDescription = "Enabled" }) {
-          if (emote.enable) Box(Modifier.size(6.dp).background(Colors.toggleOn, CircleShape))
+        Box(Modifier.width(14.dp)) {
+          if (emote.enable)
+            Box(
+              Modifier.describedAs(R.string.settings_emotes_enabled).size(6.dp).background(Colors.toggleOn, CircleShape)
+            )
         }
       }
     },
@@ -157,8 +170,8 @@ private fun Checkbox(label: String, checked: Boolean, onChange: (Boolean) -> Uni
 
 @Composable
 internal fun NewEmotePage(settings: Settings, page: Page.NewEmote) =
-  PageColumn("Create Emote", settings.back(page)) {
-    EmoteForm(settings, page, page.server, Emote(), "Create Emote") {
+  PageColumn(tr(R.string.settings_emotes_create), settings.back(page)) {
+    EmoteForm(settings, page, page.server, Emote(), tr(R.string.settings_emotes_create)) {
       settings.frontend.chatServers.createEmote(
         CreateEmoteRequest(
           server_id = page.server,
@@ -178,10 +191,10 @@ internal fun NewEmotePage(settings: Settings, page: Page.NewEmote) =
 internal fun EditEmotePage(settings: Settings, page: Page.EditEmote) {
   val api = settings.frontend.chatServers
   val emote = loaded { api.getEmote(GetEmoteRequest(page.id), IMAGE_TIMEOUT).emote.required() }
-  PageColumn("Edit Emote", settings.back(page)) {
+  PageColumn(tr(R.string.settings_emotes_edit), settings.back(page)) {
     emote.error?.let { InputError(it) }
     emote.value?.let { saved ->
-      EmoteForm(settings, page, page.server, saved, "Update Emote") {
+      EmoteForm(settings, page, page.server, saved, tr(R.string.settings_emotes_update)) {
         api.updateEmote(
           UpdateEmoteRequest(
             server_id = page.server,
@@ -225,8 +238,8 @@ private fun EmoteForm(
   val sprite = saved.effects.firstNotNullOfOrNull { it.sprite_animation }
 
   val form = remember { Form(settings.scope) }
-  val count = { n: Int? -> form.field("${n ?: 0}", wholeNumber(0L..UInt.MAX_VALUE.toLong(), WHOLE_NUMBER)) }
-  val name = remember { form.field(saved.name, required("Name is required")) }
+  val count = { n: Int? -> form.field("${n ?: 0}", wholeNumber(0L..UInt.MAX_VALUE.toLong())) }
+  val name = remember { form.field(saved.name, required(R.string.common_nameRequired)) }
   val image = remember { form.field(savedImage?.toImage(), picture()) }
   val scale = remember { form.field(savedImage?.scale ?: EmoteScale.EMOTE_SCALE_1X) }
   val contributor = remember { form.field(saved.contributor?.name.orEmpty()) }
@@ -269,24 +282,28 @@ private fun EmoteForm(
   }
 
   FormGroup(form) {
-    TextRow("Name", name, "Enter an emote name", required = true)
-    ImageRow("Image", image, ::readEmote)
-    SelectRow("Scale", scale, scales)
-    TextRow("Contributor", contributor)
-    TextRow("Contributor link", contributorLink, keyboard = KeyboardType.Uri)
-    NumberRow("Extra Wrappers", wrappers, "Enter a number of extra wrapper elements to render")
-    ToggleRow("Wrap adjacent emotes", wrapAdjacent)
+    TextRow(tr(R.string.settings_form_name), name, tr(R.string.settings_emotes_namePlaceholder), required = true)
+    ImageRow(tr(R.string.settings_form_image), image, ::readEmote)
+    SelectRow(tr(R.string.settings_emotes_scale), scale, scales)
+    TextRow(tr(R.string.settings_emotes_contributor), contributor)
+    TextRow(tr(R.string.settings_emotes_contributorLink), contributorLink, keyboard = KeyboardType.Uri)
+    NumberRow(
+      tr(R.string.settings_chatStyle_extraWrappers),
+      wrappers,
+      tr(R.string.settings_chatStyle_extraWrappersPlaceholder),
+    )
+    ToggleRow(tr(R.string.settings_emotes_wrapAdjacent), wrapAdjacent)
     StyleSheetRow(css?.style_sheet)
-    ToggleRow("Animated", animated)
-    NumberRow("Frame count", frames, enabled = animated.value)
-    NumberRow("Duration (ms)", duration, enabled = animated.value)
-    NumberRow("Loops", loops, enabled = animated.value)
-    NumberRow("End on frame", endFrame, enabled = animated.value)
-    ToggleRow("Loop forever", forever, enabled = animated.value)
-    ToggleRow("Alternate directions", alternate, enabled = animated.value)
-    TagsRow("Default modifiers", defaults, modifiers.value.orEmpty())
-    TagsRow("Labels", labels, labelOptions.value.orEmpty())
-    ToggleRow("Enable", enable)
+    ToggleRow(tr(R.string.settings_emotes_animated), animated)
+    NumberRow(tr(R.string.settings_emotes_frameCount), frames, enabled = animated.value)
+    NumberRow(tr(R.string.settings_emotes_duration), duration, enabled = animated.value)
+    NumberRow(tr(R.string.settings_emotes_loops), loops, enabled = animated.value)
+    NumberRow(tr(R.string.settings_emotes_endOnFrame), endFrame, enabled = animated.value)
+    ToggleRow(tr(R.string.settings_emotes_loopForever), forever, enabled = animated.value)
+    ToggleRow(tr(R.string.settings_emotes_alternate), alternate, enabled = animated.value)
+    TagsRow(tr(R.string.settings_emotes_defaultModifiers), defaults, modifiers.value.orEmpty())
+    TagsRow(tr(R.string.settings_form_labels), labels, labelOptions.value.orEmpty())
+    ToggleRow(tr(R.string.settings_form_enable), enable)
     Buttons {
       Button(action, !form.busy) {
         form.submit {
@@ -332,7 +349,7 @@ private fun Image.toEmoteImage(scale: EmoteScale): EmoteImage {
 }
 
 private class StagedEmote(form: Form, name: String, image: Image) {
-  val name = form.field(name, required("Emote name required"))
+  val name = form.field(name, required(R.string.settings_emotes_nameRequired))
   val image = form.field<Image?>(image, picture())
 }
 
@@ -346,7 +363,7 @@ internal fun NewEmotesPage(settings: Settings, page: Page.NewEmotes) {
   val labels = remember { form.field(emptyList<String>()) }
   val labelOptions = loaded { api.listEmoteLabels(ListEmoteLabelsRequest(page.server)).Labels }
   val staged = remember { mutableStateListOf<StagedEmote>() }
-  var refused by remember { mutableStateOf<String?>(null) }
+  var refused by remember { mutableStateOf<Phrase?>(null) }
   val drop = { emote: StagedEmote ->
     staged.remove(emote)
     form.remove(emote.name)
@@ -360,35 +377,40 @@ internal fun NewEmotesPage(settings: Settings, page: Page.NewEmotes) {
           try {
             staged += StagedEmote(form, fileName(context, uri), readEmote(context, uri))
           } catch (e: IOException) {
-            refused = e.message ?: "A picture can't be read."
+            refused = e.phrase(R.string.common_imageUnreadable)
           }
         }
       }
     }
-  PageColumn("Create Emotes", settings.back(page)) {
+  PageColumn(tr(R.string.settings_emotes_createAll), settings.back(page)) {
     FormGroup(form) {
-      TagsRow("Labels", labels, labelOptions.value.orEmpty())
-      LabelRow("Images", error = refused) {
+      TagsRow(tr(R.string.settings_form_labels), labels, labelOptions.value.orEmpty())
+      LabelRow(tr(R.string.settings_emotes_images), error = refused) {
         Column(
-          Modifier.size(128.dp)
-            .semantics { contentDescription = "Add images" }
-            .clickable(role = Role.Button) { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
+          Modifier.size(128.dp).describedAs(R.string.settings_emotes_addImages).clickable(role = Role.Button) {
+            picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
+          },
           Arrangement.Center,
           Alignment.CenterHorizontally,
         ) {
           Icon(Icons.addPhoto, Modifier.size(30.dp))
-          Text("UPLOAD", size = 12.8.sp, color = Colors.inputText)
+          Text(tr(R.string.common_upload).uppercase(), size = 12.8.sp, color = Colors.inputText)
         }
       }
       for (emote in staged) {
         key(emote) {
-          TextRow("Name", emote.name, "Enter an emote name", required = true)
-          ImageRow("Image", emote.image, ::readEmote)
-          Buttons { Button("Remove Emote", !form.busy) { drop(emote) } }
+          TextRow(
+            tr(R.string.settings_form_name),
+            emote.name,
+            tr(R.string.settings_emotes_namePlaceholder),
+            required = true,
+          )
+          ImageRow(tr(R.string.settings_form_image), emote.image, ::readEmote)
+          Buttons { Button(tr(R.string.settings_emotes_removeEmote), !form.busy) { drop(emote) } }
         }
       }
       Buttons {
-        Button("Create Emotes", staged.isNotEmpty() && !form.busy) {
+        Button(tr(R.string.settings_emotes_createAll), staged.isNotEmpty() && !form.busy) {
           form.submit {
             for (emote in staged.toList()) {
               val image = emote.image.value.required()

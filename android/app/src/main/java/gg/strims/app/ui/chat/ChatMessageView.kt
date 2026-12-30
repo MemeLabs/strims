@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import gg.strims.app.R
 import gg.strims.app.chat.BodyNode
 import gg.strims.app.chat.BodyNode.Kind
 import gg.strims.app.chat.ChatConfig
@@ -67,6 +68,7 @@ import gg.strims.app.chat.isCombo
 import gg.strims.app.chat.shortenLink
 import gg.strims.app.chat.trimMarks
 import gg.strims.app.ui.Colors
+import gg.strims.app.ui.tr
 import gg.strims.ppspp.proto.Message
 import gg.strims.ppspp.proto.MessageState
 import gg.strims.ppspp.proto.UIConfig.UserPresenceIndicator
@@ -471,7 +473,7 @@ private fun Combo(
   val style = chatTextStyle.copy(lineHeight = 34.sp, shadow = comboShadow)
   Row(
     modifier.then(
-      if (latest) Modifier.clickable(onClickLabel = "Join the combo") { actions.onRepeat(message.body) }
+      if (latest) Modifier.clickable(onClickLabel = tr(R.string.chat_joinCombo)) { actions.onRepeat(message.body) }
       else Modifier
     ),
     verticalAlignment = Alignment.CenterVertically,
@@ -484,10 +486,10 @@ private fun Combo(
     BasicText("${entity.combo}", style = style.copy(fontSize = size, lineHeight = size, fontWeight = FontWeight.Bold))
     BasicText("x", Modifier.padding(horizontal = 3.dp), style)
     if (latest) {
-      BasicText("HITS", style = style.copy(fontStyle = FontStyle.Italic))
+      BasicText(tr(R.string.chat_hits).uppercase(), style = style.copy(fontStyle = FontStyle.Italic))
     } else {
       val weight = if (entity.combo >= 10) FontWeight.Bold else FontWeight.Normal
-      BasicText("C-C-C-COMBO", style = style.copy(fontWeight = weight))
+      BasicText(tr(R.string.chat_combo).uppercase(), style = style.copy(fontWeight = weight))
     }
   }
 }

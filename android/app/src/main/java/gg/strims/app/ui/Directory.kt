@@ -67,7 +67,11 @@ private fun DirectoryTile(item: NetworkListingsItem, onOpen: () -> Unit) {
       SnippetImage(snippet.thumbnail, Modifier.fillMaxWidth().aspectRatio(16f / 9).background(Color.Black))
       if (snippet.user_count > 0) {
         Text(
-          "${formatNumber(snippet.user_count)} ${if (snippet.user_count == 1L) "viewer" else "viewers"}",
+          tr(
+            R.string.directory_viewerCount,
+            "count" to snippet.user_count,
+            "shown" to formatNumber(snippet.user_count),
+          ),
           Modifier.align(Alignment.BottomStart)
             .padding(3.2.dp)
             .clip(RoundedCornerShape(4.dp))

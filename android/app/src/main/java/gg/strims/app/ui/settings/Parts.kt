@@ -9,6 +9,7 @@ import android.content.Context
 import android.os.Build
 import android.os.PersistableBundle
 import android.widget.Toast
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -55,11 +56,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import gg.strims.app.R
 import gg.strims.app.ui.Colors
 import gg.strims.app.ui.Icon
 import gg.strims.app.ui.Icons
 import gg.strims.app.ui.InputError
 import gg.strims.app.ui.Text
+import gg.strims.app.ui.describedAs
+import gg.strims.app.ui.tr
 import java.text.DateFormat
 import java.util.Date
 
@@ -93,7 +97,7 @@ private fun TitleBar(title: String, onBack: (() -> Unit)?, controls: @Composable
     if (onBack != null) {
       Icon(
         Icons.chevronLeft,
-        Modifier.semantics { contentDescription = "Back" }
+        Modifier.describedAs(R.string.common_back)
           .clip(small)
           .clickable(role = Role.Button, onClick = onBack)
           .padding(8.dp)
@@ -157,7 +161,7 @@ internal fun Button(label: String, enabled: Boolean = true, onClick: () -> Unit)
     color = if (enabled) Colors.inputText else Colors.inputTextDisabled,
   )
 
-internal class MenuItem(val label: String, val divided: Boolean = false, val onClick: () -> Unit)
+internal class MenuItem(@param:StringRes val label: Int, val divided: Boolean = false, val onClick: () -> Unit)
 
 /** Buttons that drop from [anchor]. */
 @Composable
@@ -182,7 +186,7 @@ internal fun Menu(items: List<MenuItem>, anchor: @Composable (open: () -> Unit) 
           for (item in items) {
             if (item.divided) Box(Modifier.fillMaxWidth().height(1.dp).background(Colors.tableMenuDivider))
             Text(
-              item.label,
+              tr(item.label),
               Modifier.fillMaxWidth()
                 .clickable(role = Role.Button) {
                   open = false
@@ -206,7 +210,7 @@ internal fun TitleMenu(label: String?, vararg items: MenuItem) =
         .clip(small)
         .background(Colors.input)
         .border(1.dp, Colors.controlBorder, small)
-        .semantics { if (label == null) contentDescription = "Actions" }
+        .then(if (label == null) Modifier.describedAs(R.string.common_actions) else Modifier)
         .clickable(role = Role.Button, onClick = open)
         .padding(horizontal = 10.dp),
       Alignment.Center,
@@ -216,7 +220,7 @@ internal fun TitleMenu(label: String?, vararg items: MenuItem) =
   }
 
 /** A table's column, and its share of the width. */
-internal class TableColumn(val title: String, val weight: Float = 1f)
+internal class TableColumn(@param:StringRes val title: Int, val weight: Float = 1f)
 
 /** A page that is one table, or [onEmpty] when it has no rows. */
 @Composable
@@ -233,7 +237,7 @@ internal fun <T : Any> TablePage(
   shown: (List<T>) -> List<T> = { it },
   lead: (@Composable (T?) -> Unit)? = null,
   onOpen: ((T) -> Unit)? = null,
-  cells: (T) -> List<String>,
+  cells: @Composable (T) -> List<String>,
 ) {
   val all = rows.value
   LaunchedEffect(all) { if (all?.isEmpty() == true) onEmpty?.invoke() }
@@ -243,7 +247,13 @@ internal fun <T : Any> TablePage(
     if (all == null || (all.isEmpty() && onEmpty != null)) return@LazyColumn
     val list = shown(all)
     item {
-      TableRow(columns.map { it.title.uppercase() }, columns, true, list.isEmpty(), lead = lead?.let { { it(null) } })
+      TableRow(
+        columns.map { tr(it.title).uppercase() },
+        columns,
+        true,
+        list.isEmpty(),
+        lead = lead?.let { { it(null) } },
+      )
     }
     itemsIndexed(list, key = { _, row -> id(row) }) { i, row ->
       TableRow(
@@ -298,7 +308,7 @@ internal fun TableRow(
       Menu(menu) { open ->
         Box(
           Modifier.size(MENU_WIDTH)
-            .semantics { contentDescription = "Actions for ${cells.first()}" }
+            .describedAs(R.string.common_actionsFor, "name" to cells.first())
             .clickable(role = Role.Button, onClick = open),
           Alignment.Center,
         ) {
@@ -313,7 +323,7 @@ internal fun formatTime(seconds: Long): String =
   DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(seconds * 1000))
 
 /** Copies [text], a secret, and says so where the system doesn't. */
-internal fun copySecret(context: Context, text: String, message: String) {
+internal fun copySecret(context: Context, text: String, @StringRes message: Int) {
   val clip = ClipData.newPlainText("strims", text)
   // ClipDescription.EXTRA_IS_SENSITIVE, by the name older systems know.
   clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }

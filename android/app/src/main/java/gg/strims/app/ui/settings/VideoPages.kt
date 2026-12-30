@@ -3,6 +3,7 @@
 
 package gg.strims.app.ui.settings
 
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -11,6 +12,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
+import gg.strims.app.Phrase
+import gg.strims.app.R
 import gg.strims.app.rpc.required
 import gg.strims.app.settings.isAddressLength
 import gg.strims.app.settings.isHostOptionalPort
@@ -18,6 +21,7 @@ import gg.strims.app.settings.isHostPort
 import gg.strims.app.settings.isHttpUrl
 import gg.strims.app.ui.InputError
 import gg.strims.app.ui.readIcon
+import gg.strims.app.ui.tr
 import gg.strims.network.v1.directory.ListingSnippet
 import gg.strims.network.v1.directory.ListingSnippetImage
 import gg.strims.video.v1.HLSEgressSetConfigRequest
@@ -37,7 +41,7 @@ import okio.ByteString
 internal fun VideoIngressPage(settings: Settings) {
   val api = settings.frontend.videoIngress
   val config = loaded { api.getConfig().config.required() }
-  PageColumn("Video Ingress", null) {
+  PageColumn(tr(R.string.settings_videoIngress_heading), null) {
     config.error?.let { InputError(it) }
     config.value?.let { saved ->
       val form = remember { Form(settings.scope) }
@@ -45,9 +49,9 @@ internal fun VideoIngressPage(settings: Settings) {
       val server = remember {
         form.field(saved.server_addr) {
           when {
-            it.isBlank() -> "Server address is required"
-            !isAddressLength(it) -> "Server address is too long"
-            !isHostPort(it) -> "Server address must be host:port, e.g. 127.0.0.1:1935"
+            it.isBlank() -> Phrase(R.string.settings_videoIngress_serverRequired)
+            !isAddressLength(it) -> Phrase(R.string.settings_videoIngress_serverTooLong)
+            !isHostPort(it) -> Phrase(R.string.settings_videoIngress_serverInvalid)
             else -> null
           }
         }
@@ -55,32 +59,31 @@ internal fun VideoIngressPage(settings: Settings) {
       val public = remember {
         form.field(saved.public_server_addr) {
           when {
-            !isAddressLength(it) -> "Public address is too long"
-            it.isNotEmpty() && !isHostOptionalPort(it) ->
-              "Public address must be a host, optionally with a port, e.g. ingress.strims.gg"
+            !isAddressLength(it) -> Phrase(R.string.settings_videoIngress_publicTooLong)
+            it.isNotEmpty() && !isHostOptionalPort(it) -> Phrase(R.string.settings_videoIngress_publicInvalid)
             else -> null
           }
         }
       }
       FormGroup(form) {
-        ToggleRow("Enable", enabled)
+        ToggleRow(tr(R.string.settings_form_enable), enabled)
         TextRow(
-          "Server address",
+          tr(R.string.settings_videoIngress_server),
           server,
-          "eg. 127.0.0.1:1935",
+          tr(R.string.settings_videoIngress_serverPlaceholder),
           required = true,
-          "RTMP server address",
+          tr(R.string.settings_videoIngress_serverDescription),
           KeyboardType.Uri,
         )
         TextRow(
-          "Public address",
+          tr(R.string.settings_videoIngress_public),
           public,
-          "ex: ingress.strims.gg",
-          description = "Public address where broadcasters can reach the RTMP server.",
+          tr(R.string.settings_videoIngress_publicPlaceholder),
+          description = tr(R.string.settings_videoIngress_publicDescription),
           keyboard = KeyboardType.Uri,
         )
         Buttons {
-          Button("Save Changes", form.dirty && !form.busy) {
+          Button(tr(R.string.settings_form_save), form.dirty && !form.busy) {
             form.save {
               val next =
                 saved.copy(enabled = enabled.value, server_addr = server.value, public_server_addr = public.value)
@@ -88,7 +91,7 @@ internal fun VideoIngressPage(settings: Settings) {
             }
           }
         }
-        ForwardLink("Channels") { settings.open(Page.VideoChannels) }
+        ForwardLink(tr(R.string.settings_videoChannel_heading)) { settings.open(Page.VideoChannels) }
       }
     }
   }
@@ -98,7 +101,7 @@ internal fun VideoIngressPage(settings: Settings) {
 internal fun VideoEgressPage(settings: Settings) {
   val api = settings.frontend.hlsEgress
   val config = loaded { api.getConfig().config.required() }
-  PageColumn("Video Egress", null) {
+  PageColumn(tr(R.string.settings_videoEgress_heading), null) {
     config.error?.let { InputError(it) }
     config.value?.let { saved ->
       val form = remember { Form(settings.scope) }
@@ -106,24 +109,23 @@ internal fun VideoEgressPage(settings: Settings) {
       val public = remember {
         form.field(saved.public_server_addr) {
           when {
-            !isAddressLength(it) -> "Public address is too long"
-            it.isNotEmpty() && !isHttpUrl(it) ->
-              "Public address must be an http:// or https:// URL, e.g. https://cdn.strims.gg"
+            !isAddressLength(it) -> Phrase(R.string.settings_videoEgress_publicTooLong)
+            it.isNotEmpty() && !isHttpUrl(it) -> Phrase(R.string.settings_videoEgress_publicInvalid)
             else -> null
           }
         }
       }
       FormGroup(form) {
-        ToggleRow("Enable", enabled)
+        ToggleRow(tr(R.string.settings_form_enable), enabled)
         TextRow(
-          "Public address",
+          tr(R.string.settings_videoEgress_public),
           public,
-          "ex: https://cdn.strims.gg",
-          description = "Public address where clients can reach the HLS server.",
+          tr(R.string.settings_videoEgress_publicPlaceholder),
+          description = tr(R.string.settings_videoEgress_publicDescription),
           keyboard = KeyboardType.Uri,
         )
         Buttons {
-          Button("Save Changes", form.dirty && !form.busy) {
+          Button(tr(R.string.settings_form_save), form.dirty && !form.busy) {
             form.save {
               api.setConfig(HLSEgressSetConfigRequest(saved.copy(enabled = enabled.value, public_server_addr = public.value)))
             }
@@ -152,21 +154,21 @@ internal fun VideoChannelsPage(settings: Settings) {
     }
   }
   TablePage(
-    "Channels",
+    tr(R.string.settings_videoChannel_heading),
     settings.back(Page.VideoChannels),
     channels,
     task,
-    listOf(TableColumn("Title"), TableColumn("URL")),
+    listOf(TableColumn(R.string.settings_form_title), TableColumn(R.string.settings_form_url)),
     id = { it.id },
     menu = { channel ->
       listOf(
-        MenuItem("Copy Stream Key") {
-          task.run("Error getting the stream key") {
-            copySecret(context, getUrl(channel.id).stream_key, "Stream key copied to clipboard")
+        MenuItem(R.string.settings_videoChannel_copyKey) {
+          task.run(Phrase(R.string.settings_videoChannel_keyError)) {
+            copySecret(context, getUrl(channel.id).stream_key, R.string.settings_videoChannel_keyCopied)
           }
         },
-        MenuItem("Delete") {
-          task.run("Error deleting the channel") {
+        MenuItem(R.string.common_delete) {
+          task.run(Phrase(R.string.settings_videoChannel_deleteError)) {
             api.delete(VideoChannelDeleteRequest(channel.id))
             channels.reload()
           }
@@ -174,7 +176,10 @@ internal fun VideoChannelsPage(settings: Settings) {
       )
     },
     controls = {
-      TitleMenu("Create", MenuItem("Create channel") { settings.open(Page.NewVideoChannel(empty = false)) })
+      TitleMenu(
+        tr(R.string.common_create),
+        MenuItem(R.string.settings_videoChannel_create) { settings.open(Page.NewVideoChannel(empty = false)) },
+      )
     },
     onEmpty = { settings.leave(Page.VideoChannels, Page.NewVideoChannel(empty = true)) },
     onOpen = { settings.open(Page.EditVideoChannel(it.id)) },
@@ -185,8 +190,8 @@ internal fun VideoChannelsPage(settings: Settings) {
 
 @Composable
 internal fun NewVideoChannelPage(settings: Settings, page: Page.NewVideoChannel) =
-  PageColumn("Create Channel", settings.back(page)) {
-    VideoChannelForm(settings, page, VideoChannel(), "Create Channel") { snippet, key ->
+  PageColumn(tr(R.string.settings_videoChannel_create), settings.back(page)) {
+    VideoChannelForm(settings, page, VideoChannel(), tr(R.string.settings_videoChannel_create)) { snippet, key ->
       settings.frontend.videoChannels.create(VideoChannelCreateRequest(snippet, key), IMAGE_TIMEOUT)
     }
   }
@@ -195,22 +200,31 @@ internal fun NewVideoChannelPage(settings: Settings, page: Page.NewVideoChannel)
 internal fun EditVideoChannelPage(settings: Settings, page: Page.EditVideoChannel) {
   val api = settings.frontend.videoChannels
   val channel = loaded { api.get(VideoChannelGetRequest(page.id)).channel.required() }
-  PageColumn("Edit Channel", settings.back(page)) {
+  PageColumn(tr(R.string.settings_videoChannel_edit), settings.back(page)) {
     channel.error?.let { InputError(it) }
     channel.value?.let { saved ->
-      VideoChannelForm(settings, page, saved, "Update Channel") { snippet, key ->
+      VideoChannelForm(settings, page, saved, tr(R.string.settings_videoChannel_update)) { snippet, key ->
         api.update(VideoChannelUpdateRequest(page.id, snippet, key), IMAGE_TIMEOUT)
       }
     }
   }
 }
 
-private val themeColors = listOf(0x000000 to "black", 0xff0000 to "red", 0x00ff00 to "green", 0x0000ff to "blue")
+@Composable
+private fun themeColors(): List<Pair<Int, String>> =
+  listOf(
+    0x000000 to tr(R.string.common_color_black),
+    0xff0000 to tr(R.string.common_color_red),
+    0x00ff00 to tr(R.string.common_color_green),
+    0x0000ff to tr(R.string.common_color_blue),
+  )
 
 /** A snippet's picture encodes to at most 32 KiB, its fields included. */
 private const val MAX_LOGO_BYTES = 32 * 1024L - 64
 
-private fun atMost(length: Int, message: String): (String) -> String? = { if (it.length > length) message else null }
+private fun atMost(length: Int, @StringRes message: Int): (String) -> Phrase? = {
+  if (it.length > length) Phrase(message) else null
+}
 
 @Composable
 private fun VideoChannelForm(
@@ -224,25 +238,40 @@ private fun VideoChannelForm(
   val form = remember { Form(settings.scope) }
   val name = remember {
     form.field(snippet.channel_name) {
-      required("Channel name is required")(it) ?: atMost(100, "Channel name too long")(it)
+      required(R.string.settings_videoChannel_nameRequired)(it)
+        ?: atMost(100, R.string.settings_videoChannel_nameTooLong)(it)
     }
   }
-  val logo = remember { form.field(snippet.channel_logo?.image, picture("Channel logo is required")) }
+  val logo = remember { form.field(snippet.channel_logo?.image, picture(R.string.settings_videoChannel_logoRequired)) }
   val title = remember {
-    form.field(snippet.title) { required("Title is required")(it) ?: atMost(100, "Title too long")(it) }
+    form.field(snippet.title) {
+      required(R.string.settings_form_titleRequired)(it) ?: atMost(100, R.string.settings_form_titleTooLong)(it)
+    }
   }
-  val description = remember { form.field(snippet.description, atMost(500, "Description too long")) }
+  val description = remember {
+    form.field(snippet.description, atMost(500, R.string.settings_videoChannel_descriptionTooLong))
+  }
   val color = remember { form.field(snippet.theme_color) }
   val tags = remember { form.field(snippet.tags) }
   val network = remember { form.field(saved.local?.network_key?.takeIf { it.size > 0 }, networkRequired) }
   FormGroup(form) {
-    TextRow("Channel name", name, "Channel name", required = true)
-    ImageRow("Channel logo", logo) { context, uri -> readIcon(context, uri, MAX_LOGO_BYTES) }
-    TextRow("Title", title, "Title", required = true)
-    TextRow("Description", description, "Description", minLines = 2)
-    SelectRow("Theme Color", color, themeColors, "Custom")
-    TagsRow("Tags", tags)
-    NetworkRow(settings, "Network", network)
+    TextRow(tr(R.string.settings_videoChannel_name), name, tr(R.string.settings_videoChannel_name), required = true)
+    ImageRow(tr(R.string.settings_videoChannel_logo), logo) { context, uri -> readIcon(context, uri, MAX_LOGO_BYTES) }
+    TextRow(tr(R.string.settings_form_title), title, tr(R.string.settings_form_title), required = true)
+    TextRow(
+      tr(R.string.settings_videoChannel_description),
+      description,
+      tr(R.string.settings_videoChannel_description),
+      minLines = 2,
+    )
+    SelectRow(
+      tr(R.string.settings_videoChannel_themeColor),
+      color,
+      themeColors(),
+      tr(R.string.settings_videoChannel_customColor),
+    )
+    TagsRow(tr(R.string.settings_videoChannel_tags), tags)
+    NetworkRow(settings, tr(R.string.settings_form_network), network)
     Buttons {
       Button(action, form.dirty && !form.busy) {
         form.submit {

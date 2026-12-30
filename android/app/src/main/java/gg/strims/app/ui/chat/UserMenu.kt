@@ -27,11 +27,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import gg.strims.app.R
 import gg.strims.app.chat.ChatActions
 import gg.strims.app.chat.ChatConfig
 import gg.strims.app.chat.ChatThread
 import gg.strims.app.ui.Colors
 import gg.strims.app.ui.Text
+import gg.strims.app.ui.tr
 
 /** What can be done about someone in the chat. */
 @Composable
@@ -56,9 +58,11 @@ fun UserMenu(
       Row(Modifier.padding(horizontal = 10.dp), Arrangement.spacedBy(0.dp)) {
         for ((name, color) in tagColors) {
           val chosen = config.tags[peer]?.color == name
+          val label =
+            if (chosen) tr(R.string.chat_user_untag) else tr(R.string.chat_user_tagColor, "color" to colorName(name))
           Box(
             Modifier.size(34.dp)
-              .semantics { contentDescription = if (chosen) "Untag" else "Tag $name" }
+              .semantics { contentDescription = label }
               .clickable(role = Role.Button) {
                 then { actions.setTag(topic, user.nick, peer, name.takeUnless { chosen }) }
               },
@@ -69,16 +73,28 @@ fun UserMenu(
           }
         }
       }
-      MenuItem(if (highlighted) "Unhighlight" else "Highlight") {
+      MenuItem(if (highlighted) tr(R.string.chat_user_unhighlight) else tr(R.string.chat_user_highlight)) {
         then { actions.setHighlighted(topic, user.nick, peer, !highlighted) }
       }
-      MenuItem(if (ignored) "Unignore" else "Ignore") {
+      MenuItem(if (ignored) tr(R.string.chat_user_unignore) else tr(R.string.chat_user_ignore)) {
         then { actions.setIgnored(topic, user.nick, peer, !ignored) }
       }
-      MenuItem("Whisper") { then { actions.openWhispers(peer, thread.networkKey, user.nick) } }
+      MenuItem(tr(R.string.chat_user_whisper)) { then { actions.openWhispers(peer, thread.networkKey, user.nick) } }
     }
   }
 }
+
+@Composable
+private fun colorName(color: String): String =
+  when (color) {
+    "red" -> tr(R.string.common_color_red)
+    "orange" -> tr(R.string.common_color_orange)
+    "green" -> tr(R.string.common_color_green)
+    "purple" -> tr(R.string.common_color_purple)
+    "blue" -> tr(R.string.common_color_blue)
+    "yellow" -> tr(R.string.common_color_yellow)
+    else -> color
+  }
 
 @Composable
 internal fun MenuItem(label: String, onClick: () -> Unit) =

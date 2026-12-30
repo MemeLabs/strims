@@ -3,6 +3,9 @@
 
 package gg.strims.app.chat
 
+import gg.strims.app.Phrase
+import gg.strims.app.R
+import gg.strims.app.phrase
 import gg.strims.app.rpc.Frontend
 import gg.strims.network.v1.directory.FrontendJoinRequest
 import gg.strims.network.v1.directory.FrontendPartRequest
@@ -160,10 +163,10 @@ class ChatController(private val scope: CoroutineScope) : ChatActions {
         }
         null
       } catch (e: IOException) {
-        e.message
+        e.phrase(R.string.chat_roomClosed)
       }
     others.forEach { it.cancel() }
-    edit(topic) { it.copy(open = false, notice = error ?: "The room closed.") }
+    edit(topic) { it.copy(open = false, notice = error ?: Phrase(R.string.chat_roomClosed)) }
   }
 
   private fun onRoom(topic: Topic, res: OpenClientResponse) {
@@ -225,9 +228,9 @@ class ChatController(private val scope: CoroutineScope) : ChatActions {
         try {
           frontend.chat.listWhispers(ListWhispersRequest(peer))
         } catch (e: IOException) {
-          return@launch edit(topic) { it.copy(notice = e.message) }
+          return@launch edit(topic) { it.copy(notice = e.phrase(R.string.chat_refused)) }
         } catch (_: TimeoutCancellationException) {
-          return@launch edit(topic) { it.copy(notice = "The node didn't answer.") }
+          return@launch edit(topic) { it.copy(notice = Phrase(R.string.chat_noAnswer)) }
         }
       // The watch may have brought newer records meanwhile.
       val all = res.whispers.associateBy { it.id } + records[topic].orEmpty()
@@ -340,7 +343,7 @@ class ChatController(private val scope: CoroutineScope) : ChatActions {
       "unmute" -> call(topic) { it.chat.clientUnmute(ClientUnmuteRequest(network, topic.key, alias)) }
       "maxlines" -> {
         val lines = alias.toIntOrNull()?.takeIf { it > 0 }
-        if (lines == null) notify(topic, "maxlines takes a number of lines.")
+        if (lines == null) notify(topic, Phrase(R.string.chat_maxLinesUsage))
         else configure(topic) { it.copy(max_lines = lines) }
       }
       "timestampformat" ->
@@ -349,7 +352,7 @@ class ChatController(private val scope: CoroutineScope) : ChatActions {
       "unhideemote" -> configure(topic) { it.copy(hidden_emotes = it.hidden_emotes - alias) }
       "resetconfig" -> configure(topic) { ChatConfig.DEFAULT_UI_CONFIG }
       "exit" -> close(topic)
-      else -> notify(topic, "The app has no /${command.name} command.")
+      else -> notify(topic, Phrase(R.string.chat_unknownCommand, "command" to command.name))
     }
   }
 
@@ -430,9 +433,9 @@ class ChatController(private val scope: CoroutineScope) : ChatActions {
       try {
         f(frontend)
       } catch (e: IOException) {
-        if (topic != null) notify(topic, e.message ?: "The node refused.")
+        if (topic != null) notify(topic, e.phrase(R.string.chat_refused))
       } catch (_: TimeoutCancellationException) {
-        if (topic != null) notify(topic, "The node didn't answer.")
+        if (topic != null) notify(topic, Phrase(R.string.chat_noAnswer))
       }
     }
   }
@@ -443,7 +446,7 @@ class ChatController(private val scope: CoroutineScope) : ChatActions {
     } catch (_: IOException) {} catch (_: TimeoutCancellationException) {}
   }
 
-  private fun notify(topic: Topic, message: String) = edit(topic) { it.copy(notice = message) }
+  private fun notify(topic: Topic, notice: Phrase) = edit(topic) { it.copy(notice = notice) }
 
   private fun edit(topic: Topic, f: (ChatThread) -> ChatThread) = mutableState.update { it.edit(topic, f) }
 }

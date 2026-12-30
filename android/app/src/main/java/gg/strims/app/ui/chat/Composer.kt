@@ -53,6 +53,7 @@ import gg.strims.app.chat.complete
 import gg.strims.app.ui.Colors
 import gg.strims.app.ui.Icon
 import gg.strims.app.ui.Icons
+import gg.strims.app.ui.describedAs
 import gg.strims.app.ui.textStyle
 import gg.strims.app.ui.tr
 import kotlinx.coroutines.delay
@@ -122,7 +123,7 @@ fun Composer(
         Modifier.weight(1f)
           .padding(vertical = 11.dp)
           .onFocusChanged { focused = it.isFocused }
-          .semantics { contentDescription = "Message" },
+          .describedAs(R.string.chat_message),
         textStyle = style,
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None),
         maxLines = 5,

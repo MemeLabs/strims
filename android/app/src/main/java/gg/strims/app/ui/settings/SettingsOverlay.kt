@@ -63,6 +63,7 @@ import gg.strims.app.ui.Colors
 import gg.strims.app.ui.Icon
 import gg.strims.app.ui.Icons
 import gg.strims.app.ui.Text
+import gg.strims.app.ui.describedAs
 import gg.strims.app.ui.tr
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -146,9 +147,9 @@ private fun Header(onMenu: () -> Unit, onClose: () -> Unit) {
       ),
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    HeaderButton(Icons.bars, "Settings menu", 22.dp, onMenu)
+    HeaderButton(Icons.bars, tr(R.string.settings_menu), 22.dp, onMenu)
     Text(tr(R.string.layout_header_settings), Modifier.weight(1f).semantics { heading() })
-    HeaderButton(Icons.closeDown, "Close settings", 25.6.dp, onClose)
+    HeaderButton(Icons.closeDown, tr(R.string.settings_close), 25.6.dp, onClose)
   }
 }
 
@@ -185,9 +186,9 @@ private fun Body(settings: Settings, chatOnLeft: ChatOnLeft) {
     Box(Modifier.fillMaxSize().padding(start = NAV_PEEK)) { key(settings.page) { PageContent(settings, chatOnLeft) } }
     if (settings.navOpen) {
       Box(
-        Modifier.fillMaxSize()
-          .semantics { contentDescription = "Close menu" }
-          .clickable(null, null) { settings.navOpen = false }
+        Modifier.fillMaxSize().describedAs(R.string.settings_closeMenu).clickable(null, null) {
+          settings.navOpen = false
+        }
       )
     }
     val shown by remember { derivedStateOf { offset.value > closed } }
@@ -215,7 +216,7 @@ private fun Nav(settings: Settings, shown: Boolean, modifier: Modifier) {
       if (section == Section.VideoEgress && egress.value != true) continue
       val active = settings.page.section == section
       Text(
-        section.title,
+        tr(section.title),
         Modifier.fillMaxWidth()
           .padding(4.dp)
           .background(if (active) Colors.settingsNavActive else Colors.settingsNav, RoundedCornerShape(4.dp))

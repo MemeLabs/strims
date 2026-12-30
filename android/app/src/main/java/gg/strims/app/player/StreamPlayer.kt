@@ -18,6 +18,9 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsManifest
 import androidx.media3.exoplayer.hls.HlsMediaSource
+import gg.strims.app.Phrase
+import gg.strims.app.R
+import gg.strims.app.phrase
 import gg.strims.app.rpc.Frontend
 import gg.strims.app.rpc.RpcClient
 import gg.strims.app.session.DirectoryItem
@@ -54,7 +57,7 @@ data class PlayerState(
   val muted: Boolean = false,
   val aspectRatio: Float = 16f / 9,
   /** Why the stream can't play; null while it can. */
-  val failure: String? = null,
+  val failure: Phrase? = null,
 )
 
 /** Plays a listing's stream from the node's HLS egress. An embed's plays in its service's player instead. */
@@ -119,7 +122,7 @@ class StreamPlayer(context: Context, private val scope: CoroutineScope) {
 
         override fun onTracksChanged(tracks: Tracks) {
           if (tracks.containsType(C.TRACK_TYPE_VIDEO) && !tracks.isTypeSupported(C.TRACK_TYPE_VIDEO)) {
-            fail("This device can't decode the stream's video.")
+            fail(Phrase(R.string.player_noDecoder))
           }
         }
 
@@ -128,7 +131,7 @@ class StreamPlayer(context: Context, private val scope: CoroutineScope) {
             player.seekToDefaultPosition()
             player.prepare()
           } else if (++failures > MAX_FAILURES) {
-            fail(error.cause?.message ?: error.errorCodeName)
+            fail(Phrase.Quote(error.cause?.message ?: error.errorCodeName))
           } else {
             load((1 shl (failures - 1)).seconds.inWholeMilliseconds)
           }
@@ -205,9 +208,9 @@ class StreamPlayer(context: Context, private val scope: CoroutineScope) {
         try {
           frontend.hlsEgress.openStream(req, 15.seconds).playlist_url
         } catch (e: IOException) {
-          return@launch fail(e.message)
+          return@launch fail(e.phrase(R.string.chat_refused))
         } catch (_: TimeoutCancellationException) {
-          return@launch fail("The node didn't answer.")
+          return@launch fail(Phrase(R.string.chat_noAnswer))
         }
       player.setMediaItem(liveItem(url))
       player.prepare()
@@ -293,10 +296,10 @@ class StreamPlayer(context: Context, private val scope: CoroutineScope) {
     }
   }
 
-  private fun fail(message: String?) {
+  private fun fail(why: Phrase) {
     loading?.cancel()
     player.stop()
-    mutableState.update { it.copy(failure = message.orEmpty(), playing = false) }
+    mutableState.update { it.copy(failure = why, playing = false) }
   }
 
   private companion object {

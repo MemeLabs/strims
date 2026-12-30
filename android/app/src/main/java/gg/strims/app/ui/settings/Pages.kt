@@ -3,19 +3,21 @@
 
 package gg.strims.app.ui.settings
 
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
+import gg.strims.app.R
 
-enum class Section(val title: String, val page: Page) {
-  Profile("Profile", Page.Profile),
-  Appearance("Appearance", Page.Appearance),
-  Networks("Networks", Page.Networks),
-  Bootstraps("Bootstraps", Page.Bootstrap),
-  ChatServers("Chat Servers", Page.ChatServers),
-  VideoIngress("Video Ingress", Page.VideoIngress),
-  VideoEgress("Video Egress", Page.VideoEgress),
-  Autoseed("Autoseed", Page.Autoseed),
-  Vnic("VNIC", Page.Vnic),
-  Debug("Debug", Page.Debug),
+enum class Section(@param:StringRes val title: Int, val page: Page) {
+  Profile(R.string.settings_profile_heading, Page.Profile),
+  Appearance(R.string.settings_appearance_heading, Page.Appearance),
+  Networks(R.string.settings_network_heading, Page.Networks),
+  Bootstraps(R.string.settings_bootstrap_heading, Page.Bootstrap),
+  ChatServers(R.string.settings_chat_heading, Page.ChatServers),
+  VideoIngress(R.string.settings_videoIngress_heading, Page.VideoIngress),
+  VideoEgress(R.string.settings_videoEgress_heading, Page.VideoEgress),
+  Autoseed(R.string.settings_autoseed_heading, Page.Autoseed),
+  Vnic(R.string.settings_vnic_heading, Page.Vnic),
+  Debug(R.string.settings_debug_heading, Page.Debug),
 }
 
 /** A page and the one above it, if it isn't its section's first. An `empty` list's page goes on to a new item's. */

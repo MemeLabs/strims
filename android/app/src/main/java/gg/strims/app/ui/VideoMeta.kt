@@ -24,10 +24,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import gg.strims.app.R
 import gg.strims.network.v1.directory.NetworkListingsItem
 import java.util.Locale
 import kotlinx.coroutines.delay
@@ -66,7 +65,7 @@ fun VideoMeta(item: NetworkListingsItem, onToggleHeight: () -> Unit) {
       }
       Box(
         Modifier.size(32.dp)
-          .semantics { contentDescription = "Toggle player height" }
+          .describedAs(R.string.player_toggleHeight)
           .clickable(role = Role.Button, onClick = onToggleHeight),
         Alignment.Center,
       ) {

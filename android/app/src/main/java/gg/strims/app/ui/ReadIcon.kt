@@ -11,14 +11,17 @@ import coil3.imageLoader
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.toBitmap
+import gg.strims.app.Phrase
+import gg.strims.app.PhraseException
+import gg.strims.app.R
 import gg.strims.type.Image
 import gg.strims.type.ImageType
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okio.buffer
 import okio.ByteString.Companion.toByteString
+import okio.buffer
 import okio.source
 
 private const val MAX_BYTES = 512 * 1024L
@@ -62,16 +65,20 @@ private fun readSmall(context: Context, uri: Uri, maxBytes: Long, allowed: Colle
 }
 
 private suspend fun scaleDown(context: Context, uri: Uri, maxBytes: Long): Image =
-  generateSequence(MAX_SIZE) { it / 2 }.takeWhile { it >= 32 }.toList().firstNotNullOfOrNull { size ->
-    @Suppress("DEPRECATION")
-    load(context, uri, size)
-      .encode(Bitmap.CompressFormat.WEBP, ImageType.IMAGE_TYPE_WEBP)
-      .takeIf { it.data_.size <= maxBytes }
-  } ?: throw IOException("This picture is too large.")
+  generateSequence(MAX_SIZE) { it / 2 }
+    .takeWhile { it >= 32 }
+    .toList()
+    .firstNotNullOfOrNull { size ->
+      @Suppress("DEPRECATION")
+      load(context, uri, size).encode(Bitmap.CompressFormat.WEBP, ImageType.IMAGE_TYPE_WEBP).takeIf {
+        it.data_.size <= maxBytes
+      }
+    } ?: throw PhraseException(Phrase(R.string.common_imageUnshrinkable))
 
 private suspend fun load(context: Context, uri: Uri, size: Int): Bitmap {
   val request = ImageRequest.Builder(context).data(uri).size(size).allowHardware(false).build()
-  return context.imageLoader.execute(request).image?.toBitmap() ?: throw IOException("This picture can't be read.")
+  return context.imageLoader.execute(request).image?.toBitmap()
+    ?: throw PhraseException(Phrase(R.string.common_imageUnreadable))
 }
 
 private fun Bitmap.encode(format: Bitmap.CompressFormat, type: ImageType): Image {

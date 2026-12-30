@@ -34,16 +34,16 @@ fun parseEmbed(url: String): Embed? =
     }
   }
 
-/** What the embed is, by its service; null for a service the app doesn't know. */
+/** What the embed is, by its service. */
 @get:StringRes
-val Embed.label: Int?
+val Embed.label: Int
   get() =
     when (service) {
       Service.DIRECTORY_LISTING_EMBED_SERVICE_ANGELTHUMP -> R.string.directory_embedType_angelThump
       Service.DIRECTORY_LISTING_EMBED_SERVICE_TWITCH_STREAM -> R.string.directory_embedType_twitch
       Service.DIRECTORY_LISTING_EMBED_SERVICE_TWITCH_VOD -> R.string.directory_embedType_twitchVod
       Service.DIRECTORY_LISTING_EMBED_SERVICE_YOUTUBE -> R.string.directory_embedType_youTube
-      Service.DIRECTORY_LISTING_EMBED_SERVICE_UNDEFINED -> null
+      Service.DIRECTORY_LISTING_EMBED_SERVICE_UNDEFINED -> R.string.directory_embedType_other
     }
 
 /** The service's player, for a page on [host]; null for a service the app doesn't know. */

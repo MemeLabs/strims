@@ -3,6 +3,7 @@
 
 package gg.strims.app.ui.settings
 
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -12,6 +13,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import gg.strims.app.Phrase
+import gg.strims.app.R
+import gg.strims.app.phrase
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.TimeoutCancellationException
@@ -23,7 +27,7 @@ internal class Loaded<T : Any>(private val scope: CoroutineScope, private val lo
   var value by mutableStateOf<T?>(null)
     private set
 
-  var error by mutableStateOf<String?>(null)
+  var error by mutableStateOf<Phrase?>(null)
     private set
 
   suspend fun refresh() {
@@ -46,14 +50,14 @@ internal fun <T : Any> loaded(load: suspend () -> T): Loaded<T> {
 }
 
 /** Why [f] failed, or null once it's done. */
-private suspend fun failure(f: suspend () -> Unit): String? =
+private suspend fun failure(f: suspend () -> Unit): Phrase? =
   try {
     f()
     null
   } catch (_: TimeoutCancellationException) {
-    "The server didn't answer."
+    Phrase(R.string.common_noAnswer)
   } catch (e: IOException) {
-    e.message?.takeIf(String::isNotBlank) ?: "The server couldn't do this."
+    e.phrase(R.string.common_refused)
   }
 
 /** One change to the node at a time, and why the last failed. */
@@ -62,17 +66,18 @@ internal open class Task(private val scope: CoroutineScope) {
   var busy by mutableStateOf(false)
     private set
 
-  var error by mutableStateOf<String?>(null)
+  var error by mutableStateOf<Phrase?>(null)
     private set
 
-  /** Runs [f]; a failure shows after [what], such as "Error deleting the rule". */
-  fun run(what: String? = null, f: suspend () -> Unit) {
+  /** Runs [f]; a failure shows after [what], such as settings.autoseed.deleteError. */
+  fun run(what: Phrase? = null, f: suspend () -> Unit) {
     if (busy) return
     busy = true
     error = null
     scope.launch {
       try {
-        error = failure(f)?.let { if (what == null) it else "$what: $it" }
+        error =
+          failure(f)?.let { if (what == null) it else Phrase(R.string.common_errorDetail, "what" to what, "why" to it) }
       } finally {
         busy = false
       }
@@ -82,15 +87,15 @@ internal open class Task(private val scope: CoroutineScope) {
 
 /** An input's value, checked once the input is left or its form sent. */
 @Stable
-internal class Field<T>(initial: T, private val check: (T) -> String?) {
+internal class Field<T>(initial: T, private val check: (T) -> Phrase?) {
   private var saved by mutableStateOf(initial)
   private var left by mutableStateOf(false)
   var value by mutableStateOf(initial)
 
-  val problem: String?
+  val problem: Phrase?
     get() = check(value)
 
-  val error: String?
+  val error: Phrase?
     get() = if (left) problem else null
 
   val dirty: Boolean
@@ -115,7 +120,7 @@ internal class Form(scope: CoroutineScope) : Task(scope) {
   val dirty: Boolean
     get() = fields.any { it.dirty }
 
-  fun <T> field(initial: T, check: (T) -> String? = { null }): Field<T> = Field(initial, check).also(fields::add)
+  fun <T> field(initial: T, check: (T) -> Phrase? = { null }): Field<T> = Field(initial, check).also(fields::add)
 
   fun remove(field: Field<*>) {
     fields.remove(field)
@@ -134,4 +139,4 @@ internal class Form(scope: CoroutineScope) : Task(scope) {
   }
 }
 
-internal fun required(message: String): (String) -> String? = { if (it.isBlank()) message else null }
+internal fun required(@StringRes message: Int): (String) -> Phrase? = { if (it.isBlank()) Phrase(message) else null }

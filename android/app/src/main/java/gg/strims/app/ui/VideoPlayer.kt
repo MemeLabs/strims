@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import androidx.media3.ui.compose.PlayerSurface
+import gg.strims.app.Phrase
 import gg.strims.app.R
 import gg.strims.app.player.PlayerState
 import kotlinx.coroutines.delay
@@ -95,13 +96,9 @@ fun VideoPlayer(
 
   val toggleFullscreen by rememberUpdatedState(actions.toggleFullscreen)
   Box(
-    modifier
-      .background(Color.Black)
-      .clipToBounds()
-      .semantics { contentDescription = "Video" }
-      .pointerInput(Unit) {
-        detectTapGestures(onDoubleTap = { toggleFullscreen() }, onPress = { touches++ })
-      },
+    modifier.background(Color.Black).clipToBounds().describedAs(R.string.player_video).pointerInput(Unit) {
+      detectTapGestures(onDoubleTap = { toggleFullscreen() }, onPress = { touches++ })
+    },
     Alignment.Center,
   ) {
     if (player != null) PlayerSurface(player, Modifier.aspectRatio(state.aspectRatio))
@@ -150,7 +147,7 @@ private fun Spinner() {
 }
 
 @Composable
-internal fun Unplayable(detail: String, modifier: Modifier = Modifier, onRetry: (() -> Unit)? = null) =
+internal fun Unplayable(detail: Phrase, modifier: Modifier = Modifier, onRetry: (() -> Unit)? = null) =
   Column(
     modifier.fillMaxSize().padding(horizontal = 16.dp),
     Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
@@ -179,8 +176,6 @@ internal fun Unplayable(detail: String, modifier: Modifier = Modifier, onRetry: 
       drawPath(hole, Color.Black)
     }
     Text(tr(R.string.player_unplayable), color = Color.White)
-    if (detail.isNotEmpty()) {
-      Text(detail, Modifier.widthIn(max = 480.dp), 12.8.sp, Color.White.copy(alpha = 0.7f), maxLines = 3)
-    }
-    if (onRetry != null) PrimaryButton("Try again", onRetry)
+    Text(tr(detail), Modifier.widthIn(max = 480.dp), 12.8.sp, Color.White.copy(alpha = 0.7f), maxLines = 3)
+    if (onRetry != null) PrimaryButton(tr(R.string.common_tryAgain), onRetry)
   }

@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import gg.strims.app.Phrase
 import gg.strims.app.R
 import gg.strims.app.ui.Colors
 import gg.strims.app.ui.SelectInput
@@ -62,12 +63,14 @@ fun ChatSettings(ui: UIConfig, configure: ((UIConfig) -> UIConfig) -> Unit) {
     toggle(tr(R.string.chat_settings_loopAnimatedEmotes), ui.animate_forever) { copy(animate_forever = it) }
     toggle(tr(R.string.chat_settings_disableSpoilers), ui.disable_spoilers) { copy(disable_spoilers = it) }
     toggle(tr(R.string.chat_settings_shortenLinks), ui.shorten_links) { copy(shorten_links = it) }
-    toggle(tr(R.string.chat_settings_compactEmoteSpacing), ui.compact_emote_spacing) { copy(compact_emote_spacing = it) }
+    toggle(tr(R.string.chat_settings_compactEmoteSpacing), ui.compact_emote_spacing) {
+      copy(compact_emote_spacing = it)
+    }
     toggle(tr(R.string.chat_settings_normalizeAliasCase), ui.normalize_alias_case) { copy(normalize_alias_case = it) }
     Field(
       tr(R.string.chat_settings_maxMessages),
       "${ui.max_lines}",
-      error = { if (parseMaxLines(it) == null) "Maximum messages must be a number above zero" else null },
+      error = { if (parseMaxLines(it) == null) Phrase(R.string.chat_settings_maxMessagesInvalid) else null },
       keyboard = KeyboardType.Number,
     ) { text ->
       parseMaxLines(text)?.let { lines -> configure { it.copy(max_lines = lines) } }
@@ -95,14 +98,18 @@ fun ChatSettings(ui: UIConfig, configure: ((UIConfig) -> UIConfig) -> Unit) {
   }
   Section(tr(R.string.chat_settings_autocompleteSection)) {
     toggle(tr(R.string.chat_settings_autocompleteHelper), ui.autocomplete_helper) { copy(autocomplete_helper = it) }
-    toggle(tr(R.string.chat_settings_emotePreviews), ui.autocomplete_emote_preview) { copy(autocomplete_emote_preview = it) }
+    toggle(tr(R.string.chat_settings_emotePreviews), ui.autocomplete_emote_preview) {
+      copy(autocomplete_emote_preview = it)
+    }
   }
   Section(tr(R.string.chat_settings_formattersSection)) {
     toggle(tr(R.string.chat_settings_greentext), ui.formatter_green) { copy(formatter_green = it) }
     toggle(tr(R.string.chat_settings_emotes), ui.formatter_emote) { copy(formatter_emote = it) }
     toggle(tr(R.string.chat_settings_combos), ui.formatter_combo) { copy(formatter_combo = it) }
   }
-  Section(tr(R.string.chat_settings_settingsSection)) { toggle(tr(R.string.chat_settings_keepSynced), ui.replicate) { copy(replicate = it) } }
+  Section(tr(R.string.chat_settings_settingsSection)) {
+    toggle(tr(R.string.chat_settings_keepSynced), ui.replicate) { copy(replicate = it) }
+  }
 }
 
 @Composable
@@ -130,7 +137,7 @@ private fun Field(
   label: String,
   value: String,
   placeholder: String = "",
-  error: (String) -> String? = { null },
+  error: (String) -> Phrase? = { null },
   keyboard: KeyboardType = KeyboardType.Text,
   minLines: Int = 1,
   onSave: (String) -> Unit,

@@ -40,8 +40,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -49,7 +47,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
+import gg.strims.app.Phrase
 import gg.strims.app.R
+import gg.strims.app.phrase
 import gg.strims.app.session.Invite
 import gg.strims.app.session.NetworkActions
 import gg.strims.app.session.NetworksState
@@ -79,7 +79,7 @@ fun AddNetworkDialog(
   initialPage: AddNetworkPage = AddNetworkPage.Create,
 ) {
   var page by remember { mutableStateOf(initialPage) }
-  var error by remember { mutableStateOf<String?>(null) }
+  var error by remember { mutableStateOf<Phrase?>(null) }
   var busy by remember { mutableStateOf(false) }
   val scope = rememberCoroutineScope()
   val open = { next: AddNetworkPage ->
@@ -95,9 +95,9 @@ fun AddNetworkDialog(
           actions.select(f())
           onClose()
         } catch (_: TimeoutCancellationException) {
-          error = "The server didn't answer."
+          error = Phrase(R.string.common_noAnswer)
         } catch (e: IOException) {
-          error = e.message ?: "The network couldn't be added."
+          error = e.phrase(R.string.addNetwork_failed)
         } finally {
           busy = false
         }
@@ -143,7 +143,7 @@ fun AddNetworkDialog(
           Icons.close,
           Modifier.align(Alignment.TopEnd)
             .clickable(role = Role.Button, onClick = onClose)
-            .semantics { contentDescription = "Close" }
+            .describedAs(R.string.common_close)
             .padding(10.dp)
             .size(24.dp),
           Colors.modalDetail,
@@ -163,11 +163,12 @@ private fun Heading(title: String, description: String) {
 private fun CreateForm(
   profileName: String,
   busy: Boolean,
-  error: String?,
+  error: Phrase?,
   onInvite: () -> Unit,
   onCreate: (String, Image?) -> Unit,
 ) {
-  var name by remember { mutableStateOf("$profileName's Network") }
+  val defaultName = tr(R.string.addNetwork_defaultName, "name" to profileName)
+  var name by remember { mutableStateOf(defaultName) }
   var icon by remember { mutableStateOf<Image?>(null) }
   var submitted by remember { mutableStateOf(false) }
   val create = {
@@ -175,42 +176,42 @@ private fun CreateForm(
     if (name.isNotBlank()) onCreate(name.trim(), icon)
   }
   Heading(
-    "Create a network",
-    "Give your new network a personality with a name and an icon. You can always change it later.",
+    tr(R.string.addNetwork_createTitle),
+    tr(R.string.addNetwork_createDescription),
   )
   if (error != null) InputError(error)
   IconInput(icon) { icon = it }
   TextInput(
-    "Network name",
+    tr(R.string.addNetwork_name),
     name,
     { name = it },
-    "Network name",
-    if (submitted && name.isBlank()) "A name is required" else null,
+    tr(R.string.addNetwork_name),
+    if (submitted && name.isBlank()) Phrase(R.string.addNetwork_nameRequired) else null,
     required = true,
     onDone = create,
   )
-  FormButton("Create", Colors.buttonPrimary, !busy, create)
-  Row(Modifier.fillMaxWidth().padding(top = 6.4.dp)) { LinkText("Join with an invite instead", onClick = onInvite) }
+  FormButton(tr(R.string.common_create), Colors.buttonPrimary, !busy, create)
+  Row(Modifier.fillMaxWidth().padding(top = 6.4.dp)) { LinkText(tr(R.string.addNetwork_useInvite), onClick = onInvite) }
 }
 
 @Composable
 private fun CodeForm(onInvite: (Invite) -> Unit) {
   var code by remember { mutableStateOf("") }
-  var error by remember { mutableStateOf<String?>(null) }
+  var error by remember { mutableStateOf<Phrase?>(null) }
   val submit = {
     val invite = Invite.parse(code)
-    if (invite != null) onInvite(invite) else error = "Invalid invite string"
+    if (invite != null) onInvite(invite) else error = Phrase(R.string.addNetwork_inviteInvalid)
   }
-  Heading("Join a network", "Paste the invite string a member of the network sent you.")
+  Heading(tr(R.string.addNetwork_joinTitle), tr(R.string.addNetwork_joinDescription))
   Column(Modifier.padding(top = 20.dp)) {
     TextInput(
-      "Invite string",
+      tr(R.string.addNetwork_invite),
       code,
       {
         code = it
         error = null
       },
-      "Enter an invite string",
+      tr(R.string.addNetwork_invitePlaceholder),
       error,
       required = true,
       onDone = submit,
@@ -224,7 +225,7 @@ private fun AcceptForm(
   invite: Invite,
   profileName: String,
   busy: Boolean,
-  error: String?,
+  error: Phrase?,
   submit: (suspend () -> Long) -> Unit,
   actions: NetworkActions,
   onReject: () -> Unit,
@@ -233,7 +234,12 @@ private fun AcceptForm(
   var servers by remember { mutableStateOf(invite.servers.toSet()) }
   val valid = alias.isEmpty() || validName.matches(alias)
   val join = { if (valid) submit { actions.join(invite, invite.servers.filter(servers::contains), alias) } }
-  Text(tr(R.string.inviteAuth_header, "peer" to invite.inviter), size = 14.4.sp, color = Colors.modalDetail, align = TextAlign.Center)
+  Text(
+    tr(R.string.inviteAuth_header, "peer" to invite.inviter),
+    size = 14.4.sp,
+    color = Colors.modalDetail,
+    align = TextAlign.Center,
+  )
   Text(invite.networkName, Modifier.padding(top = 6.4.dp, bottom = 16.dp), 32.sp, align = TextAlign.Center)
   if (error != null) InputError(error)
   TextInput(
@@ -241,7 +247,7 @@ private fun AcceptForm(
     alias,
     { alias = it },
     tr(R.string.inviteAuth_aliasPlaceholder),
-    if (valid) null else "Name must be 3 to 20 letters, numbers or underscores",
+    if (valid) null else Phrase(R.string.common_nameInvalid),
     onDone = join,
   )
   Text(tr(R.string.inviteAuth_aliasDescription), Modifier.fillMaxWidth())
@@ -277,7 +283,7 @@ private fun LinkText(label: String, size: TextUnit = 12.8.sp, onClick: () -> Uni
 private fun IconInput(icon: Image?, onPick: (Image) -> Unit) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
-  var error by remember { mutableStateOf<String?>(null) }
+  var error by remember { mutableStateOf<Phrase?>(null) }
   val picker =
     rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
       if (uri != null) {
@@ -287,7 +293,7 @@ private fun IconInput(icon: Image?, onPick: (Image) -> Unit) {
               onPick(readIcon(context, uri))
               null
             } catch (e: IOException) {
-              e.message ?: "This picture can't be read."
+              e.phrase(R.string.common_imageUnreadable)
             }
         }
       }
@@ -296,7 +302,7 @@ private fun IconInput(icon: Image?, onPick: (Image) -> Unit) {
     Column(
       Modifier.size(80.dp)
         .clip(CircleShape)
-        .semantics { contentDescription = "Icon" }
+        .describedAs(R.string.addNetwork_icon)
         .clickable(role = Role.Button) { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
         .drawBehind {
           if (icon == null) {
@@ -310,7 +316,7 @@ private fun IconInput(icon: Image?, onPick: (Image) -> Unit) {
     ) {
       if (icon == null) {
         Icon(Icons.addPhoto, Modifier.size(30.dp))
-        Text("UPLOAD", size = 12.8.sp)
+        Text(tr(R.string.common_upload).uppercase(), size = 12.8.sp)
       } else {
         val data = remember(icon) { icon.data_.toByteArray() }
         AsyncImage(data, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)

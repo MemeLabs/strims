@@ -3,6 +3,8 @@
 
 package gg.strims.app.settings
 
+import gg.strims.app.Phrase
+import gg.strims.app.R
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.math.RoundingMode
@@ -83,10 +85,10 @@ fun formatRate(rate: ULong): String {
     .minBy { it.length }
 }
 
-fun rateProblem(text: String): String? {
-  if (text.isBlank()) return "Value is required"
-  val rate = parseRate(text) ?: return "Enter a number and a unit, e.g. 50mbps or 1.5 MiBps"
-  return if (rate > maxRate) "Too large" else null
+fun rateProblem(text: String): Phrase? {
+  if (text.isBlank()) return Phrase(R.string.settings_form_valueRequired)
+  val rate = parseRate(text) ?: return Phrase(R.string.settings_vnic_rateInvalid)
+  return if (rate > maxRate) Phrase(R.string.settings_vnic_rateTooLarge) else null
 }
 
 private const val BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"

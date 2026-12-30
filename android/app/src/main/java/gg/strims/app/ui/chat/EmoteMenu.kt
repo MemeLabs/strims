@@ -33,8 +33,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -45,6 +43,7 @@ import gg.strims.app.ui.Colors
 import gg.strims.app.ui.Icon
 import gg.strims.app.ui.Icons
 import gg.strims.app.ui.Text
+import gg.strims.app.ui.describedAs
 import gg.strims.app.ui.textStyle
 import gg.strims.app.ui.tr
 import gg.strims.ppspp.proto.Emote
@@ -98,13 +97,13 @@ fun EmoteMenu(
         BasicTextField(
           query,
           { query = it },
-          Modifier.weight(1f).semantics { contentDescription = "Find an emote" },
+          Modifier.weight(1f).describedAs(R.string.chat_findEmote),
           textStyle = style,
           singleLine = true,
           cursorBrush = SolidColor(Colors.inputText),
           decorationBox = { field ->
             if (query.isEmpty()) {
-              BasicText("Find an emote", style = style.copy(color = Colors.inputPlaceholder))
+              BasicText(tr(R.string.chat_findEmote), style = style.copy(color = Colors.inputPlaceholder))
             }
             field()
           },
@@ -112,9 +111,7 @@ fun EmoteMenu(
         Icon(Icons.search, Modifier.size(20.dp))
       }
       Box(
-        Modifier.size(40.dp)
-          .semantics { contentDescription = "Close emotes" }
-          .clickable(role = Role.Button, onClick = onClose),
+        Modifier.size(40.dp).describedAs(R.string.chat_closeEmotes).clickable(role = Role.Button, onClick = onClose),
         Alignment.Center,
       ) {
         Icon(Icons.close, Modifier.size(24.dp))

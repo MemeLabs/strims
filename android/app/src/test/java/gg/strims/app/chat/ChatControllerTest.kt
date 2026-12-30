@@ -3,6 +3,8 @@
 
 package gg.strims.app.chat
 
+import gg.strims.app.Phrase
+import gg.strims.app.R
 import gg.strims.app.rpc.Frontend
 import gg.strims.app.rpc.SIGN_IN_TIMEOUT
 import gg.strims.app.rpc.SvcTest
@@ -69,9 +71,10 @@ class ChatControllerTest : SvcTest() {
       chat.send(topic, "/maxlines 5")
       chat.await { it.config.ui.max_lines == 5 }
       chat.send(topic, "/nonsense")
-      assertTrue("/nonsense" in chat.await { it.activeThread!!.notice != null }.activeThread!!.notice!!)
+      val unknown = Phrase(R.string.chat_unknownCommand, "command" to "nonsense")
+      assertEquals(unknown, chat.await { it.activeThread!!.notice != null }.activeThread!!.notice)
       chat.send(topic, "/ignore nobody")
-      chat.await { it.activeThread!!.notice.let { n -> n != null && "/nonsense" !in n } }
+      chat.await { it.activeThread!!.notice.let { n -> n != null && n != unknown } }
 
       // Each change builds on the last, saved or not, and the node keeps them all.
       repeat(20) { i ->

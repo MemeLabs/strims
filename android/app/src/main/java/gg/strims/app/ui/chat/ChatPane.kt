@@ -40,6 +40,8 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import gg.strims.app.Phrase
+import gg.strims.app.R
 import gg.strims.app.chat.ChatActions
 import gg.strims.app.chat.ChatState
 import gg.strims.app.chat.ChatThread
@@ -51,6 +53,7 @@ import gg.strims.app.ui.Icon
 import gg.strims.app.ui.Icons
 import gg.strims.app.ui.LocalChatOnLeft
 import gg.strims.app.ui.Text
+import gg.strims.app.ui.tr
 
 /** Which of the chat's panels lie over it. */
 data class ChatPanels(
@@ -77,9 +80,10 @@ fun ChatPane(
     val width = maxWidth
     Column(Modifier.fillMaxSize()) {
       Row(Modifier.fillMaxWidth().height(51.dp), verticalAlignment = Alignment.CenterVertically) {
-        val menu = @Composable {
-          IconButton(Icons.menu, "Rooms, whispers and settings") { panels = ChatPanels(rooms = true) }
-        }
+        val menu =
+          @Composable {
+            IconButton(Icons.menu, tr(R.string.chat_rooms_menu)) { panels = ChatPanels(rooms = true) }
+          }
         val mirrored = LocalChatOnLeft.current
         if (mirrored) menu() else DrawerToggle(drawer)
         RoomCarousel(state, actions, Modifier.weight(1f))
@@ -121,7 +125,7 @@ fun ChatPane(
 internal fun DrawerToggle(drawer: DrawerState) =
   IconButton(
     if (drawer.open != LocalChatOnLeft.current) Icons.drawerClose else Icons.drawerOpen,
-    if (drawer.open) "Close drawer" else "Open drawer",
+    if (drawer.open) tr(R.string.chat_closeDrawer) else tr(R.string.chat_openDrawer),
   ) {
     drawer.open = !drawer.open
   }
@@ -221,17 +225,17 @@ private fun TextFieldValue.insertWord(word: String): TextFieldValue {
 }
 
 @Composable
-private fun Notice(message: String, onDismiss: () -> Unit) =
+private fun Notice(message: Phrase, onDismiss: () -> Unit) =
   Row(
     Modifier.padding(start = 5.dp, top = 5.dp, end = 10.dp)
       .fillMaxWidth()
       .clip(RoundedCornerShape(3.dp))
       .background(Colors.errorBorder)
-      .clickable(onClickLabel = "Dismiss", onClick = onDismiss)
+      .clickable(onClickLabel = tr(R.string.chat_dismiss), onClick = onDismiss)
       .padding(horizontal = 10.dp, vertical = 6.dp),
     Arrangement.SpaceBetween,
     Alignment.CenterVertically,
   ) {
-    Text(message, Modifier.weight(1f), size = 12.8.sp)
+    Text(tr(message), Modifier.weight(1f), size = 12.8.sp)
     Icon(Icons.close, Modifier.size(16.dp))
   }

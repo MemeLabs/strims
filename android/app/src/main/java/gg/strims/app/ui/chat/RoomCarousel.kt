@@ -46,12 +46,14 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import coil3.compose.AsyncImage
+import gg.strims.app.R
 import gg.strims.app.chat.ChatActions
 import gg.strims.app.chat.ChatState
 import gg.strims.app.chat.ChatThread
 import gg.strims.app.ui.Colors
 import gg.strims.app.ui.Text
 import gg.strims.app.ui.textStyle
+import gg.strims.app.ui.tr
 import kotlin.math.roundToInt
 
 /** The open threads, by their icons or the first letters of their names. */
@@ -99,7 +101,7 @@ private fun Gem(thread: ChatThread, active: Boolean, actions: ChatActions) {
         }
         .combinedClickable(
           role = Role.Tab,
-          onLongClickLabel = "Options",
+          onLongClickLabel = tr(R.string.chat_rooms_options),
           onLongClick = { menu = true },
         ) {
           actions.activate(topic)
@@ -131,11 +133,11 @@ private fun Gem(thread: ChatThread, active: Boolean, actions: ChatActions) {
         properties = PopupProperties(focusable = true),
       ) {
         Column(Modifier.background(Colors.chatMenu, RoundedCornerShape(3.2.dp))) {
-          MenuItem("Mark as read") {
+          MenuItem(tr(R.string.chat_rooms_markRead)) {
             menu = false
             actions.markRead(topic)
           }
-          MenuItem("Close") {
+          MenuItem(tr(R.string.common_close)) {
             menu = false
             actions.close(topic)
           }

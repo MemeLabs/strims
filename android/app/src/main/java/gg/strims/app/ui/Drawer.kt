@@ -35,10 +35,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import gg.strims.app.R
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
@@ -146,7 +145,7 @@ fun Drawer(state: DrawerState, content: @Composable () -> Unit) {
           .fillMaxHeight()
           .width(DRAWER_PEEK)
           .systemGestureExclusion()
-          .semantics { contentDescription = "Open player" }
+          .describedAs(R.string.player_openPlayer)
           .then(drags)
           .clickable(remember { MutableInteractionSource() }, null) { state.open = true }
       )
