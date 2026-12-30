@@ -302,6 +302,108 @@ fn a_redraw_interval_spares_pixels_but_not_movement() {
     assert!(emote.textures_drawn() <= 17, "{}", emote.textures_drawn());
 }
 
+/// An animated PNG over an emote, as rain and snow lay it.
+fn filmed(png: &[u8], css: &str, redraw_interval: Duration) -> Emote {
+    let source = ModifierSource {
+        name: "film",
+        css: &format!(
+            ".this::after {{ content: ''; position: absolute; z-index: 2; left: 0; right: 0; top: 0; bottom: 0; {css} }}"
+        ),
+        assets: &[("film.png".to_owned(), Image::from_png(png).unwrap())].into(),
+        priority: 0,
+        extra_wraps: 0,
+        order: 0,
+    };
+    let modifier = Arc::new(Modifier::parse(source).unwrap());
+    let source = Source {
+        name: "a",
+        images: vec![(image(16, 16), 1.0)],
+        sprite: None,
+    };
+    let options = Options {
+        redraw_interval,
+        ..Options::default()
+    };
+    Emote::new(source, &[modifier], options).unwrap()
+}
+
+#[test]
+fn an_animated_image_plays() {
+    let whole = include_bytes!("data/apng/whole.png");
+    for css in [
+        "background: url(film.png)",
+        "background: red; mask-image: url(film.png)",
+    ] {
+        let mut emote = filmed(whole, css, Duration::ZERO);
+        let mut textures = Textures::new();
+        let mut at = |ms: i64| {
+            let layers = emote.layers(Duration::from_millis(ms), 1.0, &mut textures, &mut NoGlyphs);
+            let picture = flatten(&layers, 0.0, 0.0, 32, 32).unwrap();
+            (picture.data().to_vec(), layers.last().unwrap().texture.id())
+        };
+        let frames = [at(0), at(100), at(200)];
+        assert!(frames[1].0 != frames[2].0, "{css}");
+        assert_eq!(at(99).0, frames[0].0, "{css}");
+        assert_eq!(at(7 * 300 + 150).0, frames[1].0, "{css}");
+        if css.starts_with("background: url") {
+            // Each frame is one texture for good.
+            assert_eq!(at(9 * 300 + 299).1, frames[2].1);
+            assert_eq!(emote.textures_drawn(), 0);
+        }
+    }
+    let emote = filmed(whole, "background: url(film.png)", Duration::ZERO);
+    let next = |ms| {
+        emote
+            .next_change(Duration::from_millis(ms))
+            .unwrap()
+            .as_millis()
+    };
+    assert_eq!(
+        [next(0), next(100), next(299), next(3001)],
+        [100, 200, 300, 3100]
+    );
+}
+
+#[test]
+fn only_an_image_that_shows_wakes_the_emote() {
+    // As rain does: still, then animated for as long as its animation runs.
+    let css = "background: red; animation: a 450ms 100ms } @keyframes a { 0%, 100% { background-image: url(film.png) }";
+    let emote = filmed(include_bytes!("data/apng/whole.png"), css, Duration::ZERO);
+    let (mut now, mut wakes) = (Duration::ZERO, vec![0]);
+    while let Some(next) = emote.next_change(now) {
+        // Clocks go on.
+        now = next.max(now + Duration::from_micros(1));
+        wakes.push((now.as_nanos() as f64 / 1e6).round() as i64);
+    }
+    wakes.dedup();
+    assert_eq!(wakes, [0, 100, 200, 300, 400, 500, 550]);
+}
+
+#[test]
+fn what_ends_between_redraws_still_ends() {
+    let times = include_bytes!("data/apng/times.png");
+    let fade = "background: red; animation: a 1s 1 forwards } @keyframes a { 0% { filter: blur(0px) } 100% { filter: blur(4px) }";
+    for css in ["background: url(film.png)", fade] {
+        let (mut fine, mut coarse) = (
+            filmed(times, css, Duration::ZERO),
+            filmed(times, css, Duration::from_millis(170)),
+        );
+        let mut now = Duration::ZERO;
+        let mut shown = at(&mut coarse, 0);
+        for _ in 0..2000 {
+            let Some(next) = coarse.next_change(now) else {
+                break;
+            };
+            now = next.max(now + Duration::from_millis(1));
+            shown = at(&mut coarse, now.as_millis());
+        }
+        assert_eq!(coarse.next_change(now), None, "{css}");
+        let last = at(&mut fine, now.as_millis());
+        let draw = |layers: &[Layer]| flatten(layers, 0.0, 0.0, 40, 40).unwrap().data().to_vec();
+        assert_eq!(draw(&shown), draw(&last), "{css}");
+    }
+}
+
 #[test]
 fn a_sprite_has_one_texture_a_frame() {
     let mut textures = Textures::new();

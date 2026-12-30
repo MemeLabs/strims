@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 strims-base.workspace = true
 cssparser = { version = "0.38", default-features = false }
+png = "0.18"
 thiserror.workspace = true
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 
@@ -19,6 +20,5 @@ tiny-skia = { version = "0.12", default-features = false, features = ["std", "si
 strims-proto.workspace = true
 proptest.workspace = true
 prost.workspace = true
-png = "0.18"
 serde_json.workspace = true
 ttf-parser = "0.25"

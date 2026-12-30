@@ -18,12 +18,10 @@ on it is in `CONVENTIONS.md`.
   (`BACK_SWIPE_EDGE_PX`), or no guard.
 - Show emote modifiers in the native apps with `strims-emote`: a path
   dependency in the Linux app, uniffi through `strims-mobile` in the
-  Android one. The host decodes images, keeps a GPU texture for each
-  `Texture::id`, draws emoji (`Glyphs`) and sleeps until
+  Android one. The host decodes images other than PNGs, keeps a GPU
+  texture for each `Texture::id`, draws emoji (`Glyphs`) and sleeps until
   `Emote::next_change`. Then measure gold's redraws on a phone, and set
   `Options::redraw_interval` from it.
-- `strims-emote` shows one frame of an animated PNG, so rain, snow and
-  noir hold still: take an image's frames and their times from the host.
 - `strims-emote` doesn't draw emotes' own CSS (`EmoteEffect.CustomCSS`),
   which the web applies as a modifier of the emote's.
 

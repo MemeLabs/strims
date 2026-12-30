@@ -4,8 +4,9 @@
 //! Animations at a time. Each takes its own phase from the time since the
 //! emote appeared, so stacked ones need no common period.
 
-use crate::style::{Animation, Computed, Style, Track};
-use crate::value::Timing;
+use crate::image::Image;
+use crate::style::{Animation, Computed, Style, Track, Value};
+use crate::value::{Picture, Timing};
 
 /// Milliseconds since the emote appeared.
 pub type Ms = f64;
@@ -95,7 +96,9 @@ impl Computed {
     pub fn at(&self, t: Ms, coarse: Ms) -> Style {
         let mut style = self.style.clone();
         for a in &self.animations {
-            let time = if a.tracks.iter().all(|t| t.prop.moves()) {
+            // One that has ended is where it ended.
+            let ended = !matches!(phase(a, t), Phase::Active { .. } | Phase::Before(_));
+            let time = if ended || a.tracks.iter().all(|t| t.prop.moves()) {
                 t
             } else {
                 coarse
@@ -132,6 +135,37 @@ impl Computed {
         })
     }
 
+    /// Whether it ever shows an animated image.
+    pub fn has_film(&self) -> bool {
+        let shows = |list: &[Picture]| list.iter().any(|p| images(p).any(Image::is_animated));
+        shows(&self.style.background_image)
+            || shows(&self.style.mask_image)
+            || self
+                .animations
+                .iter()
+                .flat_map(|a| &a.tracks)
+                .flat_map(|t| &t.stops)
+                .any(|(.., value)| match value {
+                    Some(Value::BackgroundImage(list) | Value::MaskImage(list)) => shows(list),
+                    _ => false,
+                })
+    }
+
+    /// When an image showing at `t` next shows another frame.
+    pub fn next_frame(&self, t: Ms, coarse: Ms) -> Option<Ms> {
+        if !self.has_film() {
+            return None;
+        }
+        let style = self.at(t, coarse);
+        style
+            .background_image
+            .iter()
+            .chain(&style.mask_image)
+            .flat_map(images)
+            .filter_map(|i| i.next_change(coarse))
+            .min_by(f64::total_cmp)
+    }
+
     /// When the style may next differ from what it is at `t`: `t` itself if
     /// it changes all the time, none if it never will.
     pub fn next_change(&self, t: Ms) -> Option<Ms> {
@@ -141,6 +175,15 @@ impl Computed {
             .filter_map(|a| next_change(a, t))
             .min_by(f64::total_cmp)
     }
+}
+
+fn images(picture: &Picture) -> impl Iterator<Item = &Image> {
+    match picture {
+        Picture::Images(set) => Some(set.images()),
+        _ => None,
+    }
+    .into_iter()
+    .flatten()
 }
 
 fn next_change(a: &Animation, t: Ms) -> Option<Ms> {

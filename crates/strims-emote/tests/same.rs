@@ -19,17 +19,10 @@ use strims_emote::{
 /// Properties no case can show without text, which hosts draw.
 const TEXT: [&str; 3] = ["color", "font-size", "line-height"];
 
-fn image(png: &[u8]) -> Image {
-    let mut reader = png::Decoder::new(std::io::Cursor::new(png))
-        .read_info()
-        .unwrap();
-    let mut data = vec![0; reader.output_buffer_size().unwrap()];
-    let info = reader.next_frame(&mut data).unwrap();
-    Image::from_rgba(info.width, info.height, data).unwrap()
-}
-
-static EMOTE: LazyLock<Image> = LazyLock::new(|| image(include_bytes!("data/same/emote.png")));
-static ASSET: LazyLock<Image> = LazyLock::new(|| image(include_bytes!("data/same/a.png")));
+static EMOTE: LazyLock<Image> =
+    LazyLock::new(|| Image::from_png(include_bytes!("data/same/emote.png")).unwrap());
+static ASSET: LazyLock<Image> =
+    LazyLock::new(|| Image::from_png(include_bytes!("data/same/a.png")).unwrap());
 
 /// The emote under `css`, with 60 CSS px of room around its layout's corner.
 fn draw(css: &str, scale: f32) -> Vec<u8> {

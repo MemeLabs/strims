@@ -14,7 +14,7 @@ use crate::css::{Element, Part, Sheet, SheetError, Specificity, Tok};
 use crate::geom::{Matrix, Polygon, Rect};
 use crate::image::{Image, ImageSet, Texture, Textures};
 use crate::raster::{Cache, Rasterizer, paint};
-use crate::scene::{Boxed, Node, Painter, layout};
+use crate::scene::{Boxed, Node, Painter, View, layout};
 use crate::style::{Computed, compute, custom};
 use crate::value::Decl;
 
@@ -406,12 +406,7 @@ impl Emote {
             return Vec::new();
         }
         let t = ms(time);
-        let every = ms(self.redraw_interval);
-        let coarse = if every > 0.0 {
-            (t / every).floor() * every
-        } else {
-            t
-        };
+        let coarse = self.coarse(t);
         let nodes: Vec<Node> = self
             .nodes
             .iter()
@@ -432,7 +427,10 @@ impl Emote {
         let scene = Painter {
             nodes: &nodes,
             placed: &placed,
-            scale,
+            view: View {
+                scale,
+                time: coarse,
+            },
             glyphs,
         }
         .scene();
@@ -455,22 +453,39 @@ impl Emote {
         )
     }
 
+    /// The time that pictures whose pixels change are drawn at.
+    fn coarse(&self, t: Ms) -> Ms {
+        let every = ms(self.redraw_interval);
+        if every > 0.0 {
+            (t / every).floor() * every
+        } else {
+            t
+        }
+    }
+
     /// When the layers may next differ from those at `time`: `time` itself if
     /// they change all the time, none if they never will.
     pub fn next_change(&self, time: Duration) -> Option<Duration> {
-        let t = ms(time);
+        let (t, coarse) = (ms(time), self.coarse(ms(time)));
+        let every = ms(self.redraw_interval);
+        let next = |c: &Computed| {
+            let frame = c.next_frame(t, coarse).map(|next| match every > 0.0 {
+                true => (next / every).ceil() * every,
+                false => next,
+            });
+            [c.next_change(t), frame]
+        };
         self.nodes
             .iter()
             .flat_map(|n| {
-                let pseudo = |c: &Computed| {
-                    c.style
-                        .content
-                        .is_some()
-                        .then(|| c.next_change(t))
-                        .flatten()
-                };
-                [n.own.next_change(t), pseudo(&n.before), pseudo(&n.after)]
+                let pseudo = |c: &Computed| c.style.content.is_some().then(|| next(c));
+                [
+                    next(&n.own),
+                    pseudo(&n.before).unwrap_or_default(),
+                    pseudo(&n.after).unwrap_or_default(),
+                ]
             })
+            .flatten()
             .flatten()
             .min_by(f64::total_cmp)
             .map(|next| {

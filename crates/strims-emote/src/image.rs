@@ -1,14 +1,20 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Decoded images, and the textures cut from them.
+//! Images, still and animated, and the textures cut from them.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::anim::Ms;
+
 /// The most pixels along an image's side.
 pub const MAX_IMAGE_SIDE: u32 = 1 << 15;
+/// The most frames in an animated PNG.
+pub const MAX_FRAMES: u32 = 512;
+/// The most bytes a PNG's frames can take once decoded.
+pub const MAX_PNG_BYTES: u64 = 32 << 20;
 
 fn next_id() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -59,18 +65,112 @@ impl Texture {
 #[error("the pixels don't fit the image's size")]
 pub struct BadImage;
 
+/// Why a PNG can't be used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum PngError {
+    #[error("the PNG is damaged")]
+    Damaged,
+    #[error("the PNG has too many frames or pixels")]
+    TooLarge,
+}
+
 /// A decoded image. Clones share the pixels, and images are equal when they
 /// do.
 #[derive(Clone, Debug)]
-pub struct Image(Arc<Texture>);
+pub struct Image {
+    /// The first frame of an animated one.
+    texture: Arc<Texture>,
+    film: Option<Arc<Film>>,
+}
+
+/// An animated image's frames.
+#[derive(Debug)]
+struct Film {
+    /// Each with when it ends, from the start of a turn.
+    frames: Vec<(Arc<Texture>, Ms)>,
+    /// How many turns it plays, none for no end.
+    turns: Option<u32>,
+}
+
+impl Film {
+    fn length(&self) -> Ms {
+        self.frames.last().map_or(0.0, |(_, end)| *end)
+    }
+
+    /// The start of the turn that `t` is in and the frame showing, or none
+    /// once it has played.
+    fn place(&self, t: Ms) -> Option<(Ms, usize)> {
+        let (t, length) = (t.max(0.0), self.length());
+        if self.turns.is_some_and(|n| t >= length * f64::from(n)) {
+            return None;
+        }
+        let start = (t / length).floor() * length;
+        let frame = self.frames.partition_point(|(_, end)| start + end <= t);
+        match frame < self.frames.len() {
+            true => Some((start, frame)),
+            false => Some((start + length, 0)),
+        }
+    }
+}
 
 impl PartialEq for Image {
     fn eq(&self, other: &Image) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
+        Arc::ptr_eq(&self.texture, &other.texture)
     }
 }
 
 impl Image {
+    fn still(texture: Arc<Texture>) -> Image {
+        Image {
+            texture,
+            film: None,
+        }
+    }
+
+    /// From a PNG file, animated if the file is.
+    pub fn from_png(file: &[u8]) -> Result<Image, PngError> {
+        let (frames, turns) = crate::apng::read(file)?;
+        let mut end = 0.0;
+        let frames: Vec<_> = frames
+            .into_iter()
+            .map(|(texture, delay)| {
+                end += delay;
+                (Arc::new(texture), end)
+            })
+            .collect();
+        let (first, _) = frames.first().ok_or(PngError::Damaged)?;
+        Ok(Image {
+            texture: first.clone(),
+            film: (frames.len() > 1).then(|| Arc::new(Film { frames, turns })),
+        })
+    }
+
+    /// What it shows `t` after it appears: a still image.
+    pub(crate) fn at(&self, t: Ms) -> Image {
+        let Some(film) = &self.film else {
+            return self.clone();
+        };
+        let last = film.frames.len().saturating_sub(1);
+        let frame = film.place(t).map_or(last, |(_, frame)| frame);
+        let texture = film.frames.get(frame).map(|(texture, _)| texture.clone());
+        Image::still(texture.unwrap_or_else(|| self.texture.clone()))
+    }
+
+    pub(crate) fn is_animated(&self) -> bool {
+        self.film.is_some()
+    }
+
+    /// When it next shows another frame after `t`, if it will.
+    pub(crate) fn next_change(&self, t: Ms) -> Option<Ms> {
+        let film = self.film.as_ref()?;
+        let (start, frame) = film.place(t)?;
+        let next = start + film.frames.get(frame)?.1;
+        let over = film
+            .turns
+            .is_some_and(|n| next >= film.length() * f64::from(n));
+        (!over).then_some(next)
+    }
+
     /// From 8-bit RGBA whose colours aren't multiplied by alpha, as PNG
     /// decoders give them.
     pub fn from_rgba(width: u32, height: u32, mut data: Vec<u8>) -> Result<Image, BadImage> {
@@ -99,15 +199,15 @@ impl Image {
             let [r, g, b, a] = *p;
             *p = [r.min(a), g.min(a), b.min(a), a];
         }
-        Ok(Image(Arc::new(Texture::new(width, height, data))))
+        Ok(Image::still(Arc::new(Texture::new(width, height, data))))
     }
 
     pub fn width(&self) -> u32 {
-        self.0.width
+        self.texture.width
     }
 
     pub fn height(&self) -> u32 {
-        self.0.height
+        self.texture.height
     }
 }
 
@@ -129,6 +229,10 @@ impl ImageSet {
 
     pub fn first(&self) -> Option<Image> {
         self.0.first().map(|(i, _)| i.clone())
+    }
+
+    pub(crate) fn images(&self) -> impl Iterator<Item = &Image> {
+        self.0.iter().map(|(image, _)| image)
     }
 
     /// The image to show at `scale`, and its size in CSS px.
@@ -171,7 +275,7 @@ impl Textures {
     /// `image` at half its size `level` times over.
     pub(crate) fn halved(&mut self, image: &Image, level: u32) -> Arc<Texture> {
         if level == 0 {
-            return image.0.clone();
+            return image.texture.clone();
         }
         let (w, h) = (
             (image.width() >> level).max(1),
@@ -218,7 +322,7 @@ impl Textures {
         make: impl FnOnce(&mut Self) -> Texture,
     ) -> Arc<Texture> {
         self.clock += 1;
-        let key = (image.0.id, part);
+        let key = (image.texture.id, part);
         if let Some((texture, used)) = self.parts.get_mut(&key) {
             *used = self.clock;
             return texture.clone();

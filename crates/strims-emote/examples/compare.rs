@@ -46,23 +46,7 @@ const ASCENT: f32 = 0.905;
 const DESCENT: f32 = 0.212;
 
 fn decode(data: &[u8]) -> Option<Image> {
-    let mut decoder = png::Decoder::new(std::io::Cursor::new(data));
-    decoder.set_transformations(
-        png::Transformations::normalize_to_color8() | png::Transformations::ALPHA,
-    );
-    let mut reader = decoder.read_info().ok()?;
-    let mut data = vec![0; reader.output_buffer_size()?];
-    let info = reader.next_frame(&mut data).ok()?;
-    data.truncate(info.buffer_size());
-    if info.color_type == png::ColorType::GrayscaleAlpha {
-        data = data
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .flat_map(|p| [p[0], p[0], p[0], p[1]])
-            .collect();
-    }
-    Image::from_rgba(info.width, info.height, data).ok()
+    Image::from_png(data).ok()
 }
 
 fn encode(path: &Path, width: u32, height: u32, rgb: &[u8]) {
@@ -525,6 +509,8 @@ fn bench(room: &mut Room, glyphs: &mut Emoji) {
         "FeelsGoodMan:dank",
         "FeelsGoodMan:hyper",
         "FeelsGoodMan:noir",
+        "FeelsGoodMan:rain",
+        "FeelsGoodMan:snow",
     ] {
         for scale in [1.0, 3.0, 4.0] {
             let mut emote = room.emote(code);

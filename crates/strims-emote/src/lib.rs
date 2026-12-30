@@ -11,6 +11,7 @@
 //! The host decodes images, draws text ([`Glyphs`]) and keeps the time.
 
 mod anim;
+mod apng;
 mod css;
 mod emote;
 mod geom;
@@ -26,7 +27,9 @@ pub use emote::{
     MAX_WRAPS, Modifier, ModifierSource, NoGlyphs, Options, Source, Sprite, flatten,
 };
 pub use geom::{Matrix, Point, Polygon, Rect};
-pub use image::{BadImage, Image, MAX_IMAGE_SIDE, Texture, Textures};
+pub use image::{
+    BadImage, Image, MAX_FRAMES, MAX_IMAGE_SIDE, MAX_PNG_BYTES, PngError, Texture, Textures,
+};
 pub use style::PROPERTIES;
 
 #[cfg(test)]

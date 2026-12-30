@@ -6,6 +6,7 @@
 use tiny_skia::BlendMode;
 
 use crate::Glyphs;
+use crate::anim::Ms;
 use crate::geom::{Matrix, Polygon, Rect, about, flatten};
 use crate::image::Image;
 use crate::style::{Style, nth};
@@ -232,12 +233,20 @@ fn line(s: &Style, glyphs: &mut dyn Glyphs) -> Line {
     }
 }
 
+/// How pictures are looked at.
+#[derive(Clone, Copy)]
+pub struct View {
+    /// Device px to a CSS px.
+    pub scale: f32,
+    /// What animated images are shown at.
+    pub time: Ms,
+}
+
 /// What a scene is painted with.
 pub struct Painter<'a> {
     pub nodes: &'a [Node],
     pub placed: &'a [Placed],
-    /// Device px to a CSS px.
-    pub scale: f32,
+    pub view: View,
     pub glyphs: &'a mut dyn Glyphs,
 }
 
@@ -358,7 +367,7 @@ impl Painter<'_> {
         let moving = into.moving || b.moving;
         let mut painted: Vec<Item> = Vec::new();
         if s.visibility == Visible(true) {
-            painted = backgrounds(s, own, self.scale);
+            painted = backgrounds(s, own, self.view);
             if let Some((image, mut at)) = text {
                 (at.x, at.y) = (at.x + s.padding_left.of(0.0), at.y + s.padding_top.of(0.0));
                 painted.push(Item::new(Kind::Image(image, at)));
@@ -433,7 +442,7 @@ impl Painter<'_> {
                     &s.mask_repeat,
                     &[],
                     own,
-                    self.scale,
+                    self.view,
                 ),
             });
         pile.push((
@@ -467,7 +476,7 @@ fn fills(
     repeats: &[(bool, bool)],
     blends: &[BlendMode],
     area: Rect,
-    scale: f32,
+    view: View,
 ) -> Vec<Fill> {
     let mut out = Vec::new();
     for (i, picture) in images.iter().enumerate() {
@@ -475,10 +484,10 @@ fn fills(
             Picture::None => continue,
             Picture::Gradient(g) => (Paint::Gradient(g.clone()), None),
             Picture::Images(set) => {
-                let Some((image, w, h)) = set.pick(scale) else {
+                let Some((image, w, h)) = set.pick(view.scale) else {
                     continue;
                 };
-                (Paint::Image(image.clone()), Some((w, h)))
+                (Paint::Image(image.at(view.time)), Some((w, h)))
             }
         };
         let (width, height) = match (nth(sizes, i).unwrap_or(Size::Given([None; 2])), natural) {
@@ -528,7 +537,7 @@ fn fills(
     out
 }
 
-fn backgrounds(s: &Style, area: Rect, scale: f32) -> Vec<Item> {
+fn backgrounds(s: &Style, area: Rect, view: View) -> Vec<Item> {
     let mut all = fills(
         &s.background_image,
         &s.background_position,
@@ -536,7 +545,7 @@ fn backgrounds(s: &Style, area: Rect, scale: f32) -> Vec<Item> {
         &s.background_repeat,
         &s.background_blend,
         area,
-        scale,
+        view,
     );
     if s.background_color.a > 0.0 && !area.is_empty() {
         let paint = Paint::Color(s.background_color);

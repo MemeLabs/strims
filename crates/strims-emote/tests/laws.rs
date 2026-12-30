@@ -46,9 +46,16 @@ fn image(width: u32, height: u32) -> Image {
 }
 
 static ASSET: LazyLock<Image> = LazyLock::new(|| image(6, 6));
+/// Three frames of 100 ms.
+static FILM: LazyLock<Image> =
+    LazyLock::new(|| Image::from_png(include_bytes!("data/apng/split.png")).unwrap());
 
 fn modifier(name: &str, css: &str, order: u64) -> Arc<Modifier> {
-    let assets = [("a.png".to_owned(), ASSET.clone())].into();
+    let assets = [
+        ("a.png".to_owned(), ASSET.clone()),
+        ("film.png".to_owned(), FILM.clone()),
+    ]
+    .into();
     let source = ModifierSource {
         name,
         css,
@@ -207,21 +214,22 @@ fn sheet() -> impl Strategy<Value = (String, u64)> {
     ]);
     let rule = (place, prop::collection::vec(decl(), 1..4));
     let blend = prop::sample::select(vec!["normal", "multiply", "screen", "color-dodge"]);
+    let picture = prop::sample::select(vec![("a.png", 1), ("film.png", 300)]);
     let frames = (decl(), decl(), 1u64..5, any::<bool>(), 0i32..900);
     (
         prop::collection::vec(rule, 1..4),
         blend,
+        picture,
         prop::option::of(frames),
     )
-        .prop_map(|(rules, blend, frames)| {
+        .prop_map(|(rules, blend, (picture, mut period), frames)| {
             let mut css = format!(
                 ".this::before, .this::after {{ content: ''; position: absolute; left: 20%; top: 10%;
-                   width: 60%; height: 70%; background: url(a.png); mix-blend-mode: {blend} }}\n"
+                   width: 60%; height: 70%; background: url({picture}); mix-blend-mode: {blend} }}\n"
             );
             for (place, decls) in rules {
                 css += &format!("{place} {{ {} }}\n", decls.join("; "));
             }
-            let mut period = 1;
             if let Some((from, to, turns, alternate, delay)) = frames {
                 let ms = turns * 200;
                 let direction = if alternate { "alternate" } else { "normal" };
@@ -229,7 +237,7 @@ fn sheet() -> impl Strategy<Value = (String, u64)> {
                     ".this {{ animation: k {ms}ms ease-in-out -{delay}ms infinite {direction} }}
                      @keyframes k {{ 0%, 90% {{ {from} }} 60% {{ {to} }} }}\n"
                 );
-                period = ms * 2;
+                period = if period == 1 { ms * 2 } else { ms * 6 };
             }
             (css, period)
         })
