@@ -20,6 +20,7 @@ class PlainCssTest {
         "/* a */ .this { /* b */ top: 0; /* c */ /* d */ left: 0; } /* e */ .this:hover { top: 1px; }",
         ".this::before { content: \"${"a".repeat(100_000)}\\\\e\"; }",
         ".this { transform: scaleX(-1); }",
+        "/* \u00a0 */ .this::after { content: \"\u00a0\u201c\"; }",
         ".this, .this:hover { color: rebeccapurple !important }",
         ".this > .chat__emote:nth-child(2n + 1)::after { content: \"a; { // \"; position: absolute; }",
         ".this { margin: -5px auto 0 -0.5em; font: 12px/1.5 sans-serif; }",
@@ -82,6 +83,13 @@ class PlainCssTest {
             ".this { mask-image: none; }",
             ".this { user-select: none; }",
             ".this { columns: 2; }",
+          ),
+        R.string.settings_chatStyle_badCharacter to
+          listOf(
+            // To CSS a no-break space is part of the class's name.
+            ".this\u00a0{ top: 0; }",
+            "\u00a0.this { top: 0; }",
+            ".this { content: \u201ca\u201d; }",
           ),
         R.string.settings_chatStyle_badPosition to listOf(".this { position: fixed; }"),
         R.string.settings_chatStyle_badUrl to

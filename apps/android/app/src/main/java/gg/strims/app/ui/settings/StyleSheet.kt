@@ -12,6 +12,8 @@ import gg.strims.app.Phrase
 import gg.strims.app.PhraseException
 import gg.strims.app.R
 import gg.strims.app.settings.cssProblem
+import gg.strims.app.settings.cssUrls
+import gg.strims.app.settings.missingAsset
 import gg.strims.app.ui.RECORD_BYTES
 import gg.strims.app.ui.readPicture
 import gg.strims.app.ui.tr
@@ -28,7 +30,10 @@ internal class StyleSheetFields(private val form: Form, private val saved: Style
   private val savedText = saved?.scss.orEmpty()
 
   val scss =
-    form.field(savedText) { if (it == savedText) null else cssProblem(it, assets.map { asset -> asset.name.value }) }
+    form.field(savedText) {
+      val names = assets.map { asset -> asset.name.value }
+      if (it == savedText) lostAsset(names) else cssProblem(it, names)
+    }
 
   val assets = mutableStateListOf<Asset>()
 
@@ -41,6 +46,13 @@ internal class StyleSheetFields(private val form: Form, private val saved: Style
           assets.map { StyleSheet.Asset(it.name.value, it.image.value) },
         )
         .takeIf { it != StyleSheet() }
+
+  /** Chat drops a sheet over a picture that's gone. One the node had already saved without is left be. */
+  private fun lostAsset(names: List<String>): Phrase? {
+    val lost = saved?.assets.orEmpty().map { it.name } - names.toSet()
+    if (lost.isEmpty()) return null
+    return cssUrls(saved?.css.orEmpty()).firstOrNull { it in lost }?.let(::missingAsset)
+  }
 
   init {
     saved?.assets?.forEach(::add)

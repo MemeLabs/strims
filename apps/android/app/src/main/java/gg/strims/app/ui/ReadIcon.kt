@@ -63,7 +63,7 @@ suspend fun readPicture(context: Context, uri: Uri, maxBytes: Long = MAX_PICTURE
   readSmall(context, uri, maxBytes, types.values)?.let {
     return@reading it
   }
-  refuseAnimation(context, uri)
+  refuseAnimation(context, uri, maxBytes)
   scaleDown(context, uri, MAX_BYTES)
 }
 
@@ -72,7 +72,7 @@ suspend fun readEmote(context: Context, uri: Uri): Image = reading {
   readSmall(context, uri, MAX_PICTURE_BYTES, emoteTypes)?.let {
     return@reading it
   }
-  refuseAnimation(context, uri)
+  refuseAnimation(context, uri, MAX_PICTURE_BYTES)
   listOf(2048, 1024, MAX_SIZE).firstNotNullOf { size ->
     load(context, uri, size).encode(Bitmap.CompressFormat.PNG, ImageType.IMAGE_TYPE_PNG).takeIf {
       it.data_.size <= MAX_PICTURE_BYTES
@@ -90,11 +90,11 @@ private suspend fun reading(read: suspend CoroutineScope.() -> Image): Image =
     }
   }
 
-/** Drawn, an animation would be still. */
-private suspend fun refuseAnimation(context: Context, uri: Uri) {
+/** Drawn, an animation would be still. Up to [maxBytes] it needn't be. */
+private suspend fun refuseAnimation(context: Context, uri: Uri, maxBytes: Long) {
   val gif = context.contentResolver.getType(uri) == "image/gif"
   if (gif || isApng(context, uri) || open(context, uri, MAX_SIZE).asDrawable(context.resources) is Animatable) {
-    throw PhraseException(Phrase(R.string.common_imageAnimated))
+    throw PhraseException(Phrase(R.string.common_imageAnimated, "size" to "${maxBytes / 1024} KiB"))
   }
 }
 

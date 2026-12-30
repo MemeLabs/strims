@@ -15,17 +15,19 @@ import gg.strims.app.R
 fun cssProblem(text: String, assets: Collection<String>): Phrase? {
   // Sass fills these in inside strings and comments too.
   if ("#{" in text) return refused(R.string.settings_chatStyle_badValue, "#{")
-  val urls = mutableListOf<String>()
-  val css =
-    opaque
-      .replace(text) {
-        if (it.value.startsWith("url")) urls += it.groupValues.drop(1).joinToString("")
-        "${if (it.value.startsWith("/*")) COMMENT else OPAQUE}"
-      }
-      .replace(betweenRules, "$1 ")
-  return rulesProblem(css, ::ruleProblem)
-    ?: urls.firstOrNull { it !in assets }?.let { refused(R.string.settings_chatStyle_badUrl, it) }
+  val css = opaque.replace(text) { "${if (it.value.startsWith("/*")) COMMENT else OPAQUE}" }
+  odd.find(css)?.let {
+    return refused(R.string.settings_chatStyle_badCharacter, css.drop(it.range.first).take(20))
+  }
+  return rulesProblem(css.replace(betweenRules, "$1 "), ::ruleProblem)
+    ?: cssUrls(text).firstOrNull { it !in assets }?.let { missingAsset(it) }
 }
+
+/** The names of the pictures [css] uses. */
+fun cssUrls(css: String): List<String> =
+  opaque.findAll(css).filter { it.value.startsWith("url") }.map { it.groupValues.drop(1).joinToString("") }.toList()
+
+fun missingAsset(name: String): Phrase = refused(R.string.settings_chatStyle_badUrl, name)
 
 private fun refused(@StringRes why: Int, part: String): Phrase =
   Phrase(
@@ -47,6 +49,9 @@ private val opaque =
 
 /** Stands for a comment, which within a selector or a value isn't to Sass what it is to a browser. */
 private const val COMMENT = '\uE002'
+
+/** A pasted no-break space is part of a name to CSS, but a space to Kotlin and Android's regexes. */
+private val odd = Regex("""[^\t\n\f\r -~$OPAQUE$COMMENT]""")
 private val betweenRules = Regex("""(^|[{};])[\s$COMMENT]+""")
 
 private val keyframes = Regex("""@keyframes\s+[a-zA-Z_][\w-]*""")

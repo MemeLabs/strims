@@ -6,19 +6,24 @@ package gg.strims.app
 import android.content.res.AssetManager
 import android.graphics.BitmapFactory
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.dp
 import com.squareup.wire.Message
 import gg.strims.app.ui.settings.ChatOnLeft
+import gg.strims.app.ui.settings.LocalWide
 import gg.strims.app.ui.settings.Page
 import gg.strims.app.ui.settings.PublishDialog
 import gg.strims.app.ui.settings.Settings
@@ -189,7 +194,10 @@ private fun Publishing() {
   val frontend = rememberNode()
   val scope = rememberCoroutineScope()
   SettingsOverlay(true, frontend, scope, ChatOnLeft(true) {}, {}, Page.Networks)
-  PublishDialog(remember { Settings(frontend, scope, Page.Networks) }, network(1)) {}
+  val wide = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } >= 768.dp
+  CompositionLocalProvider(LocalWide provides wide) {
+    PublishDialog(remember { Settings(frontend, scope, Page.Networks) }, network(1)) {}
+  }
 }
 
 /** Works a story's page as a reader would, by what is written on it. */

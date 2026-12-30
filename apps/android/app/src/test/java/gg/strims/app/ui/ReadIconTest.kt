@@ -80,15 +80,15 @@ class ReadIconTest {
     assertEquals(ImageType.IMAGE_TYPE_GIF, kept.type)
     assertEquals(large.size, kept.data_.size)
     val uri = picture("b.gif", gif + ByteArray(4 * 1024 * 1024))
-    assertEquals(Phrase(R.string.common_imageAnimated), refusal(uri) { c, u -> readPicture(c, u) })
-    assertEquals(Phrase(R.string.common_imageAnimated), refusal(uri, ::readEmote))
+    assertEquals(Phrase(R.string.common_imageAnimated, "size" to "4032 KiB"), refusal(uri) { c, u -> readPicture(c, u) })
+    assertEquals(Phrase(R.string.common_imageAnimated, "size" to "4032 KiB"), refusal(uri, ::readEmote))
   }
 
   @Test
   fun `a PNG that moves isn't made still either`() {
     val png = picture("a.png", apng + ByteArray(1024 * 1024))
     assertEquals(
-      Phrase(R.string.common_imageAnimated),
+      Phrase(R.string.common_imageAnimated, "size" to "960 KiB"),
       refusal(png) { c, u -> readPicture(c, u, MAX_NETWORK_ICON_BYTES) },
     )
   }

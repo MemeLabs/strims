@@ -299,8 +299,11 @@ private fun ModifierForm(
 /** [n] as a number field starts with it: 0 for 0.0, and never with an exponent. */
 internal fun plainNumber(n: Double): String = n.toBigDecimal().stripTrailingZeros().toPlainString()
 
-/** The number [text] says, with the point or comma the phone's keyboard gives. */
-internal fun decimal(text: String): Double? = text.trim().replace(',', '.').toDoubleOrNull()?.takeIf(Double::isFinite)
+/** The number [text] says, with the point or comma the phone's keyboard gives; null for 6,000, which may be either. */
+internal fun decimal(text: String): Double? =
+  text.trim().takeUnless(thousands::matches)?.replace(',', '.')?.toDoubleOrNull()?.takeIf(Double::isFinite)
+
+private val thousands = Regex("[1-9][0-9]{0,2},[0-9]{3}")
 
 internal val wrapperCount: (String) -> Phrase? = {
   when (it.trim().ifEmpty { "0" }.toLongOrNull()) {

@@ -71,6 +71,23 @@ class StyleSheetTest {
   }
 
   @Test
+  fun `a saved text keeps the pictures it uses`() {
+    val css = ".this { background: url(RedCard); }"
+    val sheet = StyleSheetFields(form, StyleSheet(css, css, listOf(card, card.copy(name = "Spare"))))
+    sheet.remove(sheet.assets.last())
+    assertEquals(listOf(card), sent(sheet)?.assets)
+    sheet.remove(sheet.assets.single())
+    assertEquals("never sent", sent(sheet)?.scss)
+    assertEquals(Phrase(R.string.settings_chatStyle_badUrl, "part" to "RedCard"), sheet.scss.error)
+  }
+
+  @Test
+  fun `a decimal may have a comma, which mustn't be read out of a thousand`() {
+    assertEquals(listOf(0.001, 6000.5, 1.5, 6.0), listOf("0,001", "6000,5", " 1.5", "6.000").map(::decimal))
+    assertEquals(listOf(null, null, null), listOf("6,000", "6,000.5", "NaN").map(::decimal))
+  }
+
+  @Test
   fun `an emote the node wouldn't take isn't sent`() {
     val picture = EmoteImage(ByteArray(3 * 1024 * 1024).toByteString())
     assertEquals(1, Emote(images = listOf(picture)).fitting().images.size)
