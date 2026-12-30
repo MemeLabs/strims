@@ -3,7 +3,7 @@
 
 //! Being in the listing of what plays, so it stays listed.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk::glib;
@@ -18,14 +18,6 @@ use strims_proto::network::v1::directory::{
 use super::Ctx;
 use crate::api::{Api, ApiError};
 
-#[derive(Clone, Copy)]
-enum State {
-    Entering,
-    In(u64),
-    Left,
-}
-
-#[derive(Clone)]
 struct Place {
     api: Api,
     network_key: Vec<u8>,
@@ -68,58 +60,121 @@ impl Place {
     }
 }
 
-/// A place in a listing. Dropping it leaves, also while still entering.
-pub struct Member {
-    state: Rc<Cell<State>>,
+/// The places a player is in, or on its way into or out of. The directory
+/// counts a host in a listing once, so a listing has one place here, whose
+/// calls take turns: leaving late would end a newer stay.
+#[derive(Clone, Default)]
+pub struct Members(Rc<RefCell<Vec<Rc<Seat>>>>);
+
+struct Seat {
+    ctx: Ctx,
     place: Place,
+    wanted: Cell<bool>,
+    id: Cell<Option<u64>>,
+    /// Told the id, unless it is left first.
+    entered: RefCell<Option<Box<dyn FnOnce(u64)>>>,
+    /// Its calls are being made.
+    busy: Cell<bool>,
 }
 
-impl Member {
+/// A stay in a listing. Dropping it leaves, also while still entering.
+pub struct Member {
+    seats: Members,
+    seat: Rc<Seat>,
+}
+
+impl Members {
     /// Enters `listing`, and calls `entered` with its id unless it was left
-    /// first.
+    /// first. The last stay in it is over.
     pub fn enter(
+        &self,
         ctx: &Ctx,
         network_key: &[u8],
         listing: &Listing,
         entered: impl FnOnce(u64) + 'static,
     ) -> Member {
-        let place = Place {
-            api: ctx.api.clone(),
-            network_key: network_key.to_vec(),
-            listing: listing.clone(),
-        };
-        let state = Rc::new(Cell::new(State::Entering));
-        glib::spawn_future_local({
-            let (ctx, state, place) = (ctx.clone(), state.clone(), place.clone());
-            async move {
-                let id = match place.enter().await {
-                    Ok(id) => id,
+        let mut seats = self.0.borrow_mut();
+        let same =
+            |s: &&Rc<Seat>| s.place.network_key == network_key && s.place.listing == *listing;
+        let known = seats.iter().find(same).cloned();
+        let seat = known.unwrap_or_else(|| {
+            let seat = Rc::new(Seat {
+                ctx: ctx.clone(),
+                place: Place {
+                    api: ctx.api.clone(),
+                    network_key: network_key.to_vec(),
+                    listing: listing.clone(),
+                },
+                wanted: Cell::default(),
+                id: Cell::default(),
+                entered: RefCell::default(),
+                busy: Cell::default(),
+            });
+            seats.push(seat.clone());
+            seat
+        });
+        drop(seats);
+        seat.wanted.set(true);
+        seat.entered.replace(Some(Box::new(entered)));
+        self.settle(&seat);
+        Member {
+            seats: self.clone(),
+            seat,
+        }
+    }
+
+    /// Makes a seat's calls until it is as wanted.
+    fn settle(&self, seat: &Rc<Seat>) {
+        if seat.busy.replace(true) {
+            return;
+        }
+        let (seats, seat) = (self.clone(), seat.clone());
+        glib::spawn_future_local(async move {
+            seat.settle().await;
+            seat.busy.set(false);
+            if seat.id.get().is_none() {
+                seats.0.borrow_mut().retain(|s| !Rc::ptr_eq(s, &seat));
+            }
+        });
+    }
+}
+
+impl Seat {
+    async fn settle(&self) {
+        loop {
+            match (self.wanted.get(), self.id.get()) {
+                (true, Some(id)) => {
+                    let entered = self.entered.take();
+                    if let Some(entered) = entered {
+                        entered(id);
+                    }
+                    return;
+                }
+                (true, None) => match self.place.enter().await {
+                    Ok(id) => self.id.set(Some(id)),
                     // It plays without the directory counting us in.
                     Err(e) => {
                         tracing::warn!(error = %e, "couldn't enter the listing");
-                        if place.published() && !matches!(state.get(), State::Left) {
-                            ctx.toast(&format!("The stream isn't listed: {e}"));
+                        if self.place.published() && self.wanted.get() {
+                            self.ctx.toast(&format!("The stream isn't listed: {e}"));
                         }
                         return;
                     }
-                };
-                if matches!(state.get(), State::Left) {
-                    place.leave(id).await;
-                } else {
-                    state.set(State::In(id));
-                    entered(id);
+                },
+                (false, Some(id)) => {
+                    self.id.set(None);
+                    self.place.leave(id).await;
                 }
+                (false, None) => return,
             }
-        });
-        Member { state, place }
+        }
     }
 }
 
 impl Drop for Member {
     fn drop(&mut self) {
-        if let State::In(id) = self.state.replace(State::Left) {
-            let place = self.place.clone();
-            glib::spawn_future_local(async move { place.leave(id).await });
-        }
+        self.seat.wanted.set(false);
+        self.seat.entered.take();
+        self.seats.settle(&self.seat);
     }
 }

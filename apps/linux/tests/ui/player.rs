@@ -30,6 +30,17 @@ pub const TESTS: &[Test] = &[
         "player_plays_an_embed_the_directory_refuses",
         player_plays_an_embed_the_directory_refuses,
     ),
+    (
+        "player_keeps_an_embed_reopened_at_once",
+        player_keeps_an_embed_reopened_at_once,
+    ),
+    ("player_tries_again", player_tries_again),
+    (
+        "player_mini_buttons_take_their_clicks",
+        player_mini_buttons_take_their_clicks,
+    ),
+    ("player_is_light_on_black", player_is_light_on_black),
+    ("player_fits_a_narrow_window", player_fits_a_narrow_window),
     ("player_keeps_sites_in", player_keeps_sites_in),
     (
         "player_shows_a_site_that_fails",
@@ -236,23 +247,21 @@ fn player_publishes_embeds(app: &adw::Application) {
     until("and its process", || (pages() == 0).then_some(()));
     assert_eq!(v.shell.player().stats(), []);
 
-    // Left before the directory answered.
+    // Left before the directory was asked.
     v.watch(9);
     v.shell.player().close();
-    until("it is given up too", || {
-        (v.calls("Unpublish").len() == 2).then_some(())
-    });
-    assert_eq!(v.calls("Publish").len(), 2);
+    settle(100);
+    assert_eq!(v.calls("Publish").len(), v.calls("Unpublish").len());
 
     // And for another stream.
     v.watch(9);
     until("it is published again", || {
-        (v.calls("Publish").len() == 3).then_some(())
+        (v.calls("Publish").len() == 2).then_some(())
     });
     settle(100);
     v.watch(0);
     until("it is given up again", || {
-        (v.calls("Unpublish").len() == 3).then_some(())
+        (v.calls("Unpublish").len() == 2).then_some(())
     });
     let joined = until("a swarm's is joined", || v.calls("Join").pop());
     assert!(
@@ -263,7 +272,7 @@ fn player_publishes_embeds(app: &adw::Application) {
     );
     v.shell.player().close();
     until("and left", || v.calls("Part").pop());
-    assert_eq!(v.calls("Publish").len(), 3);
+    assert_eq!(v.calls("Publish").len(), 2);
 }
 
 /// How many of WebKit's processes run a page.
@@ -286,6 +295,113 @@ fn player_plays_an_embed_the_directory_refuses(app: &adw::Application) {
     });
     get::<webkit::WebView>(&v.window, "the site's player", |_| true);
     assert_eq!(v.calls("Unpublish").len(), 0);
+}
+
+fn player_keeps_an_embed_reopened_at_once(app: &adw::Application) {
+    stand_in(PAGE);
+    let v = View::new(app, pending);
+    let titled =
+        || find::<gtk::Label>(&v.window, &|l| l.is_mapped() && l.label() == "nothumb").map(|_| ());
+    v.watch(9);
+    until("it is published", titled);
+    // The directory counts a host once: a late Unpublish would end both.
+    v.shell.player().close();
+    v.watch(9);
+    settle(300);
+    until("its listing is followed again", titled);
+    assert_eq!(v.calls("Publish").len(), 1);
+    assert_eq!(v.calls("Unpublish").len(), 0);
+    v.shell.player().close();
+    until("it is given up", || v.calls("Unpublish").pop());
+    drop(v);
+
+    let v = View::publishing(app, pending, || Reply::Pending);
+    for _ in 0..3 {
+        v.watch(9);
+        settle(50);
+        v.shell.player().close();
+    }
+    assert_eq!(v.calls("Publish").len(), 1);
+}
+
+fn player_tries_again(app: &adw::Application) {
+    let v = View::new(app, |_| Reply::Error(ApiError::new("stream closed")));
+    v.watch(0);
+    let status = v.label("status");
+    until("nothing plays", || status.is_visible().then_some(()));
+    let opened = v.opened().len();
+    v.shell.player().set_mini(true);
+    v.button("Back to the player").emit_clicked();
+    settle(300);
+    assert_eq!(v.opened().len(), opened, "going back leaves it as it is");
+    v.watch(0);
+    until("it is tried again", || {
+        (v.opened().len() == 2 * opened).then_some(())
+    });
+}
+
+fn press() {
+    let click = Command::new("xdotool").args(["click", "1"]).status();
+    assert!(click.unwrap().success());
+}
+
+fn player_mini_buttons_take_their_clicks(app: &adw::Application) {
+    let v = View::new(app, pending);
+    v.watch(0);
+    until("it opens", || v.has("Pause").then_some(()));
+    v.ctx.go(Go::Directory(None));
+    v.shell.player().set_mini(true);
+    let close = v.button("Close");
+    let buttons = close.parent().unwrap();
+    until("it is laid out", || (close.width() > 0).then_some(()));
+    settle(200);
+    point(&buttons.parent().unwrap(), 0.4, 0.6);
+    settle(100);
+    point(&close, 0.5, 0.5);
+    settle(4_000);
+    assert!(buttons.can_target(), "they stay under the pointer");
+    press();
+    until("it stops", || (!v.shell.player().is_open()).then_some(()));
+    settle(300);
+    assert!(!v.shell.player().page().is_mapped());
+}
+
+fn player_is_light_on_black(app: &adw::Application) {
+    let style = adw::StyleManager::default();
+    style.set_color_scheme(adw::ColorScheme::ForceLight);
+    let v = View::new(app, pending);
+    v.watch(0);
+    let spinner = get::<adw::Spinner>(&v.window, "the spinner", |_| true);
+    assert_eq!(spinner.color(), gtk::gdk::RGBA::WHITE);
+    drop(v);
+    style.set_color_scheme(adw::ColorScheme::Default);
+}
+
+fn player_fits_a_narrow_window(app: &adw::Application) {
+    let v = View::new(app, |_| plays());
+    v.watch(0);
+    until("every button shows", || {
+        (v.has("Captions off") && v.has("Quality")).then_some(())
+    });
+    let slider = get::<gtk::Scale>(&v.window, "the volume", |_| true);
+    let min = || v.controls().measure(gtk::Orientation::Horizontal, -1).0;
+    assert!(slider.is_visible() && min() < 480);
+    v.window.set_default_size(360, 600);
+    until("the slider makes room", || {
+        (!slider.is_visible()).then_some(())
+    });
+    // Beside the rail in a window 360 wide.
+    assert!(min() <= 300, "{}", min());
+    settle(300);
+    v.shell.player().show_controls();
+    settle(200);
+    shot("player-narrow");
+    let page = v
+        .shell
+        .player()
+        .page()
+        .measure(gtk::Orientation::Horizontal, -1);
+    assert!(page.0 <= 360, "{page:?}");
 }
 
 fn player_keeps_sites_in(app: &adw::Application) {
@@ -843,8 +959,7 @@ fn player_leaves_a_site_full_screen(app: &adw::Application) {
     let site = get::<webkit::WebView>(&v.window, "the site's player", |_| true);
     settle(1_500);
     point(&site, 0.5, 0.5);
-    let click = Command::new("xdotool").args(["click", "1"]).status();
-    assert!(click.unwrap().success());
+    press();
     until("the site fills the screen", || {
         v.window.is_fullscreen().then_some(())
     });

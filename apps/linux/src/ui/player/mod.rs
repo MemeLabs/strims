@@ -26,7 +26,7 @@ use strims_proto::video::v1::EgressOpenStreamRequest;
 use strims_video::text::CueKind;
 
 use self::layout::PageLayout;
-use self::member::Member;
+use self::member::{Member, Members};
 use self::renditions::{Broken, Choice, Decoder, Family, Menu, Trial};
 use self::site::Site;
 use super::{Ctx, Go, icon_button, images, line, still};
@@ -47,6 +47,10 @@ const RESIZE_SETTLE: Duration = Duration::from_secs(1);
 const UNMUTED: f64 = 0.5;
 /// The pixels a notch of the wheel scrolls.
 const SCROLL: f64 = 40.0;
+/// A picture narrower than this has no room for the volume's slider.
+const NARROW: i32 = 480;
+/// Between the controls, where there is room.
+const SPACING: i32 = 6;
 const FILL: &str = "Fill the page with the player";
 
 /// The player. Clones share it.
@@ -70,6 +74,7 @@ struct Inner {
     pointer: gtk::EventControllerMotion,
     focus: gtk::EventControllerFocus,
     mini_controls: gtk::Box,
+    mini_pointer: gtk::EventControllerMotion,
     mini_focus: gtk::EventControllerFocus,
     status: gtk::Label,
     spinner: gtk::Widget,
@@ -91,6 +96,8 @@ struct Inner {
     playing: RefCell<Option<Playing>>,
     paused: Cell<bool>,
     mini: Cell<bool>,
+    /// It goes back to its page, as it is.
+    expanding: Cell<bool>,
     /// The menu as it was last built.
     menu: RefCell<Menu>,
     pip: RefCell<Option<gtk::Window>>,
@@ -98,6 +105,7 @@ struct Inner {
     hide: RefCell<Option<glib::SourceId>>,
     closed: RefCell<Option<Rc<dyn Fn()>>>,
     broken: Broken,
+    members: Members,
     decoders: OnceCell<[Decoder; 3]>,
 }
 
@@ -185,6 +193,7 @@ impl PlayerView {
             .build();
         let status = gtk::Label::builder()
             .css_classes(["status"])
+            .accessible_role(gtk::AccessibleRole::Alert)
             .wrap(true)
             .justify(gtk::Justification::Center)
             .halign(gtk::Align::Center)
@@ -206,6 +215,7 @@ impl PlayerView {
             .css_classes(["flat"])
             .visible(false)
             .build();
+        renditions.update_property(&[gtk::accessible::Property::Label("Quality")]);
         let captions_button = icon_button("media-view-subtitles-symbolic", "Captions off");
         captions_button.set_visible(false);
         let pip = icon_button("focus-windows-symbolic", "Picture-in-picture");
@@ -219,7 +229,7 @@ impl PlayerView {
         let fullscreen = icon_button("view-fullscreen-symbolic", "Fullscreen (F11)");
         let close = icon_button("window-close-symbolic", "Stop watching");
         let controls = gtk::Box::builder()
-            .spacing(6)
+            .spacing(SPACING)
             .valign(gtk::Align::End)
             .css_classes(["controls"])
             .visible(false)
@@ -314,6 +324,7 @@ impl PlayerView {
             pointer: gtk::EventControllerMotion::new(),
             focus: gtk::EventControllerFocus::new(),
             mini_controls,
+            mini_pointer: gtk::EventControllerMotion::new(),
             mini_focus: gtk::EventControllerFocus::new(),
             status,
             spinner,
@@ -335,12 +346,14 @@ impl PlayerView {
             playing: RefCell::default(),
             paused: Cell::new(false),
             mini: Cell::new(false),
+            expanding: Cell::new(false),
             menu: RefCell::default(),
             pip: RefCell::default(),
             window: RefCell::default(),
             hide: RefCell::default(),
             closed: RefCell::default(),
             broken: Broken::default(),
+            members: Members::default(),
             decoders: OnceCell::new(),
         }));
         view.connect();
@@ -447,6 +460,9 @@ impl PlayerView {
             });
         });
         inner.controls.add_controller(inner.pointer.clone());
+        inner
+            .mini_controls
+            .add_controller(inner.mini_pointer.clone());
         for (controls, focus) in [
             (&inner.controls, &inner.focus),
             (&inner.mini_controls, &inner.mini_focus),
@@ -613,7 +629,9 @@ impl PlayerView {
             listing: p.listing.clone(),
         });
         if let Some(to) = to {
+            self.0.expanding.set(true);
             self.0.ctx.go(to);
+            self.0.expanding.set(false);
         }
     }
 
@@ -670,6 +688,7 @@ impl PlayerView {
         inner.paused.get()
             || inner.renditions.is_active()
             || inner.pointer.contains_pointer()
+            || inner.mini_pointer.contains_pointer()
             || (typing && (inner.focus.contains_focus() || inner.mini_focus.contains_focus()))
     }
 
@@ -812,7 +831,8 @@ impl PlayerView {
         self.show_status();
     }
 
-    /// Plays a network's listing, unless it is what plays.
+    /// Plays a network's listing, unless it is what plays: one that failed or
+    /// ended is tried again.
     pub fn open(&self, network_key: &[u8], listing: &Listing) {
         let same = self
             .0
@@ -820,18 +840,21 @@ impl PlayerView {
             .borrow()
             .as_ref()
             .is_some_and(|p| p.network_key == network_key && p.listing == *listing);
-        if same {
+        if same && (self.0.expanding.get() || !self.is_over()) {
             return;
         }
         self.leave();
         self.set_full(false);
         self.show_item(None);
         let weak = self.weak();
-        let member = Member::enter(&self.0.ctx, network_key, listing, move |id| {
-            if let Some(i) = weak.upgrade() {
-                PlayerView(i).follow(id);
-            }
-        });
+        let member = self
+            .0
+            .members
+            .enter(&self.0.ctx, network_key, listing, move |id| {
+                if let Some(i) = weak.upgrade() {
+                    PlayerView(i).follow(id);
+                }
+            });
         let source = self.source(listing);
         let swarm = matches!(source, Source::Swarm(_));
         if let Source::Site(site) = &source {
@@ -850,6 +873,16 @@ impl PlayerView {
         }
         self.has_controls();
         self.show_status();
+    }
+
+    /// Whether the swarm's stream that is open failed or ended.
+    fn is_over(&self) -> bool {
+        let playing = self.0.playing.borrow();
+        let swarm = playing.as_ref().and_then(Playing::swarm);
+        swarm.is_some_and(|s| {
+            let ended = |(_, p): &(String, Player)| *p.status.get() == Status::Ended;
+            s.choice.failure().is_some() || s.plays.as_ref().is_some_and(ended)
+        })
     }
 
     fn source(&self, listing: &Listing) -> Source {
@@ -959,6 +992,10 @@ impl PlayerView {
 
     fn look(&self, elapsed: Duration, waited: bool, held: bool) {
         let size = self.size();
+        let width = self.0.stage.width();
+        let roomy = width == 0 || width >= NARROW;
+        self.0.volume.set_visible(roomy);
+        self.0.controls.set_spacing(if roomy { SPACING } else { 0 });
         {
             let mut playing = self.0.playing.borrow_mut();
             let Some(swarm) = playing.as_mut().and_then(Playing::swarm_mut) else {
