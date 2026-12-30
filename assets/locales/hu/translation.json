@@ -26,7 +26,6 @@
       "streams": "Streamek",
       "broadcast": "Adás",
 
-      "searchPlaceholder": "Keresés...",
       "closeChat": "Csevegő bezárása",
       "openChat": "Csevegő megnyitása",
       "settings": "Beállítások",
@@ -43,7 +42,6 @@
 
   "chat": {
     "moreMessagesBelow": "Több üzenet lejjebb",
-    "sending": "Küldés...",
     "deliveryFailed": "Hiba az üzenet továbbítása közben",
 
     "composer": {
@@ -59,8 +57,7 @@
     "drawers": {
       "emotes": "Hangulatjelek",
       "whispers": "Suttogások",
-      "settings": "Beállítások",
-      "users": "Felhasználók"
+      "settings": "Beállítások"
     },
 
     "settings": {
@@ -73,7 +70,7 @@
       "showFlair": "Mutasd a flaireket",
       "showTime": "Mutasd az időt",
       "harshIgnore": "Teljes mellőzés",
-      "hideNsfw": " Nsfw-vel vagy nsfl-el címkézett üzenetek elrejtése",
+      "hideNsfw": "Nsfw-vel vagy nsfl-el címkézett üzenetek elrejtése",
       "animateEmotes": "Hangulatjelek animálása",
       "animateSystem": "Rendszerbeállítás szerint",
       "animateAlways": "Mindig",

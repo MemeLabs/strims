@@ -80,7 +80,7 @@ func javaPackage(f protoreflect.FileDescriptor) string {
 }
 
 func doc(indent string, c protogen.Comments) string {
-	text := strings.TrimSpace(strings.ReplaceAll(string(c), "*/", "* /"))
+	text := strings.TrimSpace(strings.NewReplacer("*/", "* /", "/*", "/ *").Replace(string(c)))
 	if text == "" {
 		return ""
 	}

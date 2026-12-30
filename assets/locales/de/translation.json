@@ -35,7 +35,6 @@
       "streams": "Streams",
       "broadcast": "Übertragen",
 
-      "searchPlaceholder": "Suchen...",
       "closeChat": "Chat schließen",
       "openChat": "Chat öffnen",
       "settings": "Einstellungen",
@@ -52,7 +51,6 @@
 
   "chat": {
     "moreMessagesBelow": "Weitere Nachrichten unten",
-    "sending": "Wird gesendet...",
     "deliveryFailed": "Nachricht konnte nicht zugestellt werden",
 
     "composer": {
@@ -68,8 +66,7 @@
     "drawers": {
       "emotes": "Emotes",
       "whispers": "Flüstern",
-      "settings": "Einstellungen",
-      "users": "Benutzer"
+      "settings": "Einstellungen"
     },
 
     "settings": {

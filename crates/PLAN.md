@@ -126,6 +126,7 @@ checks it.
 - **Translations.** Have German, Hungarian and Chinese speakers translate
   the keys their languages lack in `assets/locales`, for the web UI and the
   app at once (`src/lib/i18n.test.ts` counts them).
+- **Releases.** Sign the release build, and give the app a launcher icon.
 - **Tests.**
   - Settings stories over a fake node with canned answers, its errors and
     empty lists among them.

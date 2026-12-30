@@ -26,7 +26,6 @@
       "streams": "直播",
       "broadcast": "广播",
 
-      "searchPlaceholder": "找...",
       "closeChat": "关聊天室",
       "openChat": "开聊天室",
       "settings": "设定",
@@ -43,7 +42,6 @@
 
   "chat": {
     "moreMessagesBelow": "更多信息在下面",
-    "sending": "正在发...",
     "deliveryFailed": "不能发信息",
 
     "composer": {
@@ -59,8 +57,7 @@
     "drawers": {
       "emotes": "表情符号",
       "whispers": "私讯",
-      "settings": "设定",
-      "users": "用户"
+      "settings": "设定"
     },
 
     "settings": {

@@ -95,7 +95,6 @@
       "streams": "Streams",
       "broadcast": "Broadcast",
 
-      "searchPlaceholder": "Search...",
       "closeChat": "Close chat",
       "openChat": "Open chat",
       "settings": "Settings",
@@ -118,7 +117,6 @@
 
   "chat": {
     "moreMessagesBelow": "More messages below",
-    "sending": "Sending...",
     "deliveryFailed": "Message delivery failed",
     "online": "Online",
     "offline": "Offline",
@@ -151,8 +149,7 @@
     "drawers": {
       "emotes": "Emotes",
       "whispers": "Whispers",
-      "settings": "Settings",
-      "users": "Users"
+      "settings": "Settings"
     },
 
     "settings": {
