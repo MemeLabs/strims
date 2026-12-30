@@ -12,6 +12,7 @@ mod mini;
 mod prefs;
 mod thread;
 mod topics;
+mod user_menu;
 mod view;
 
 pub use thread::{Thread, Topic};
@@ -625,9 +626,9 @@ fn on_context_menu(
 /// A menu's item: its label, whether it is enabled, and what it does.
 type MenuItem = (&'static str, bool, Box<dyn Fn()>);
 
-/// Opens a menu at a point of `at`, or under it. `parent` outlives it.
+/// Opens a menu of these items as [`popup`] does.
 fn popup_menu(
-    parent: &impl IsA<gtk::Widget>,
+    parent: &gtk::Box,
     at: &gtk::Widget,
     point: Option<(f64, f64)>,
     items: Vec<MenuItem>,
@@ -643,24 +644,30 @@ fn popup_menu(
     }
     let popover = gtk::PopoverMenu::from_model(Some(&menu));
     popover.insert_action_group("menu", Some(&group));
+    popup(&popover, parent, at, point);
+}
+
+/// Opens a menu at a point of `at`, or under it. `parent` holds it, as a box
+/// can: one a text view holds as it is destroyed never lets go of it.
+fn popup(
+    popover: &gtk::PopoverMenu,
+    parent: &gtk::Box,
+    at: &impl IsA<gtk::Widget>,
+    point: Option<(f64, f64)>,
+) {
     popover.set_has_arrow(false);
     popover.set_halign(gtk::Align::Start);
     popover.set_parent(parent);
-    #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
     let (x, y) = point.unwrap_or((0.0, f64::from(at.height())));
     #[allow(clippy::cast_possible_truncation)]
     let place = at
         .compute_point(parent, &gtk::graphene::Point::new(x as f32, y as f32))
         .map(|p| gdk::Rectangle::new(p.x() as i32, p.y() as i32, 1, 1));
     popover.set_pointing_to(place.as_ref());
-    unparent_closed(&popover);
-    popover.popup();
-}
-
-/// Drops a popover once it closes: its actions run after that.
-fn unparent_closed(popover: &(impl IsA<gtk::Popover> + IsA<gtk::Widget>)) {
+    // Its actions run after it closes.
     popover.connect_closed(|p| {
         let p = p.clone();
         glib::idle_add_local_once(move || p.unparent());
     });
+    popover.popup();
 }

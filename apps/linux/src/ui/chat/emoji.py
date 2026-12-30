@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright 2026 Strims contributors
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Writes emoji.tsv from the emojibase-data package the web UI installs:
+"""Writes emoji.tsv from the emojibase-data npm package:
 
     python3 emoji.py ../../../../../node_modules/emojibase-data > emoji.tsv
 

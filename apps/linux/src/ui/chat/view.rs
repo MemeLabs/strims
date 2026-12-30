@@ -9,11 +9,12 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
 use gtk::prelude::*;
-use gtk::{gdk, gio, glib};
+use gtk::{gdk, glib};
 use strims_proto::chat::v1::message::DirectoryRef;
 use strims_proto::chat::v1::ui_config::UserPresenceIndicator;
 use strims_proto::chat::v1::{Message, MessageState};
 
+use super::user_menu;
 use crate::chat::{Assets, Change, Messages, Settings, can_combo, combo};
 use crate::format::{self, Content, Span};
 use crate::store::Store;
@@ -22,8 +23,6 @@ use crate::ui::{self, Ctx};
 
 /// How near the end counts as reading the newest message, in pixels.
 const END_SLACK: f64 = 24.0;
-/// The colors the user menu tags a peer with.
-const TAG_COLORS: [&str; 6] = ["red", "orange", "green", "purple", "blue", "yellow"];
 
 /// A peer named in the thread.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -752,85 +751,15 @@ impl ChatView {
         if who.peer_key == self.0.ctx.key {
             return;
         }
-        let settings = self.0.ctx.chat.get();
-        let highlighted = settings.highlights.contains_key(&who.peer_key);
-        let ignored = settings.ignores.contains_key(&who.peer_key);
-        drop(settings);
-
-        let group = gio::SimpleActionGroup::new();
-        let menu = gio::Menu::new();
-        let add = |section: &gio::Menu, id: &str, label: &str, action: Action| {
-            let entry = gio::SimpleAction::new(id, None);
-            let weak = Rc::downgrade(&self.0);
-            entry.connect_activate(move |_, _| {
-                if let Some(inner) = weak.upgrade() {
-                    ChatView(inner).act(action.clone());
-                }
-            });
-            group.add_action(&entry);
-            section.append(Some(label), Some(&format!("peer.{id}")));
-        };
-        let talk = gio::Menu::new();
-        if let Some(viewed) = viewed.filter(|v| v.listing.is_some()) {
-            add(
-                &talk,
-                "watch",
-                "Watch What They're Watching",
-                Action::Watch(viewed),
-            );
-        }
-        add(&talk, "whisper", "Whisper", Action::Whisper(who.clone()));
-        add(
-            &talk,
-            "mention",
-            "Mention",
-            Action::Mention(who.nick.clone()),
-        );
-        add(&talk, "copy", "Copy Name", Action::Copy(who.nick.clone()));
-        menu.append_section(Some(&who.nick), &talk);
-        let mark = gio::Menu::new();
-        let label = if highlighted {
-            "Unhighlight"
-        } else {
-            "Highlight"
-        };
-        add(
-            &mark,
-            "highlight",
-            label,
-            Action::Highlight(who.clone(), !highlighted),
-        );
-        let label = if ignored { "Unignore" } else { "Ignore" };
-        add(
-            &mark,
-            "ignore",
-            label,
-            Action::Ignore(who.clone(), !ignored),
-        );
-        let colors = gio::Menu::new();
-        for color in TAG_COLORS {
-            let mut label = color.to_owned();
-            if let Some(first) = label.get_mut(..1) {
-                first.make_ascii_uppercase();
+        let weak = Rc::downgrade(&self.0);
+        let act = Rc::new(move |action| {
+            if let Some(inner) = weak.upgrade() {
+                ChatView(inner).act(action);
             }
-            let action = Action::Tag(who.clone(), Some(color.to_owned()));
-            add(&colors, &format!("tag-{color}"), &label, action);
-        }
-        add(&colors, "untag", "No Color", Action::Tag(who.clone(), None));
-        mark.append_submenu(Some("Tag"), &colors);
-        menu.append_section(None, &mark);
-
-        let popover = gtk::PopoverMenu::from_model(Some(&menu));
-        popover.insert_action_group("peer", Some(&group));
-        popover.set_parent(&self.0.text);
-        popover.set_has_arrow(false);
-        #[allow(clippy::cast_possible_truncation)]
-        popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-        // Its actions run after it closes.
-        popover.connect_closed(|p| {
-            let p = p.clone();
-            glib::idle_add_local_once(move || p.unparent());
         });
-        popover.popup();
+        let text = &self.0.text;
+        if let Some(parent) = self.0.root.parent().and_downcast::<gtk::Box>() {
+            user_menu::open(&self.0.ctx, &parent, text, (x, y), &who, viewed, act);
+        }
     }
 }

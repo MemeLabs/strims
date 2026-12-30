@@ -3,7 +3,7 @@
 
 use strims_linux::store::Store;
 use strims_linux::stories::fixtures::{self, ROOM_KEY, World, network_key, peer_key};
-use strims_linux::stories::{press, type_key};
+use strims_linux::stories::{open_user_menu, press, type_key};
 use strims_linux::ui::Ctx;
 use strims_linux::ui::chat::Topic;
 use strims_linux::ui::shell::Shell;
@@ -27,6 +27,11 @@ pub const TESTS: &[Test] = &[
     ("mini_chats_fit_the_bar", mini_chats_fit_the_bar),
     ("gems_have_a_menu", gems_have_a_menu),
     ("the_room_menu_closes", the_room_menu_closes),
+    ("a_name_has_a_menu", a_name_has_a_menu),
+    (
+        "the_user_menu_shows_the_stream",
+        the_user_menu_shows_the_stream,
+    ),
     ("emotes_are_picked", emotes_are_picked),
     ("emotes_are_picked_with_keys", emotes_are_picked_with_keys),
     ("emoji_have_skin_tones", emoji_have_skin_tones),
@@ -636,5 +641,80 @@ fn emoji_have_skin_tones(app: &adw::Application) {
     let config = saved.ui_config.unwrap();
     assert_eq!(config.emoji_skin_tone, "\u{1f3ff}");
     assert_eq!(config.max_lines, 1024, "the rest stays");
+    window.destroy();
+}
+
+fn a_name_has_a_menu(app: &adw::Application) {
+    let (window, shell, calls) = session(app, 1372, 900);
+    let chat = shell.chat();
+    chat.open_room(network_key(3), ROOM_KEY.to_vec(), "test");
+    let place = || {
+        until("the messages are placed", || {
+            let view = find::<gtk::TextView>(&window, &|t| t.is_mapped())?;
+            let at = view.buffer().start_iter();
+            let (at, _) = at.forward_search("7×", gtk::TextSearchFlags::TEXT_ONLY, None)?;
+            (view.iter_location(&at).y() > 300).then_some(())
+        });
+    };
+    place();
+    open_user_menu(&window, "Nept");
+    let blue = button(&window, "Tag blue");
+    // One key's step from the next.
+    assert!(blue.grab_focus());
+    until("the menu is laid out", || (blue.width() > 0).then_some(()));
+    let menu = blue.ancestor(gtk::PopoverMenu::static_type()).unwrap();
+    menu.emit_by_name::<()>("move-focus", &[&gtk::DirectionType::Right]);
+    assert!(button(&window, "Tag yellow").has_focus());
+    blue.emit_clicked();
+    let tag = until("the tag", || {
+        called::<strims_proto::chat::v1::TagRequest>(&calls, "ChatFrontend.Tag").pop()
+    });
+    assert_eq!((tag.alias.as_str(), tag.color.as_str()), ("Nept", "blue"));
+    assert_eq!(tag.network_key, network_key(3));
+
+    // A whisper goes over the room's network.
+    settle(100);
+    open_user_menu(&window, "Nept");
+    choose(&window, "Whisper");
+    until("the whispers", || (gems(&window).len() == 2).then_some(()));
+    let input = get::<gtk::Entry>(&window, "the composer", |e| {
+        e.placeholder_text().is_some_and(|t| t.starts_with("Write"))
+    });
+    input.set_text("hi");
+    input.emit_activate();
+    let whisper = until("the whisper", || {
+        called::<WhisperRequest>(&calls, "Frontend.Whisper").pop()
+    });
+    assert_eq!(whisper.network_key, network_key(3));
+
+    // Its window can go under it.
+    chat.show(&Topic::Room(ROOM_KEY.to_vec()));
+    place();
+    open_user_menu(&window, "Nept");
+    button(&window, "Tag red");
+    window.destroy();
+    settle(50);
+}
+
+fn the_user_menu_shows_the_stream(app: &adw::Application) {
+    let window = story(app, "Chat/User Menu");
+    let card = get::<gtk::Button>(&window, "the stream", |b| b.has_css_class("stream-card"));
+    for text in ["Alphamaxnova1", "Stroll through Kyoto at night", "1.2K"] {
+        assert!(
+            find::<gtk::Label>(&card, &|l| l.label() == text).is_some(),
+            "{text}"
+        );
+    }
+    assert!(button(&window, "Tagged purple").has_css_class("current"));
+    window.destroy();
+
+    let window = story(app, "Chat/User Menu Nothing Watched");
+    let clear = button(&window, "Clear the tag");
+    assert!(!clear.is_sensitive(), "there is none");
+    assert!(
+        find::<gtk::Button>(&window, &|b| b.has_css_class("stream-card")
+            && b.is_visible())
+        .is_none()
+    );
     window.destroy();
 }

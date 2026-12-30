@@ -3,6 +3,8 @@
 
 //! The chat pane.
 
+use strims_proto::chat::v1 as chat_proto;
+
 use super::*;
 use crate::ui::chat::Topic;
 
@@ -62,6 +64,28 @@ pub const STORIES: &[Story] = &[
     story("Chat/Mini Chats Swapped", WINDOW, |w, p| {
         p.update(|p| p.chat_left = true);
         mini_chats(w, p)
+    }),
+    story("Chat/User Menu", PANE, |w, p| {
+        let (ctx, panel) = chat(w, p, World::Full);
+        panel.open_room(fixtures::network_key(1), ROOM_KEY.to_vec(), "test");
+        let w = w.clone();
+        Box::new(move || {
+            ctx.chat.update(|s| {
+                let tag = chat_proto::UiConfigTag {
+                    peer_key: fixtures::peer_key("soadsoap"),
+                    color: "purple".into(),
+                    ..Default::default()
+                };
+                s.tags.insert(tag.peer_key.clone(), tag);
+            });
+            open_user_menu(&w, "soadsoap");
+        })
+    }),
+    story("Chat/User Menu Nothing Watched", PANE, |w, p| {
+        let (_, panel) = chat(w, p, World::Full);
+        panel.open_room(fixtures::network_key(1), ROOM_KEY.to_vec(), "test");
+        let w = w.clone();
+        Box::new(move || open_user_menu(&w, "widdlez"))
     }),
     story("Chat/Emotes", PANE, |w, p| {
         emote_menu(w, p, Topic::Room(ROOM_KEY.to_vec()), "")

@@ -733,6 +733,16 @@ pub fn answer(world: World, method: &str) -> Reply {
                 ],
             })
         }
+        "network.v1.directory.DirectoryFrontend.GetListing" => {
+            let item = items().into_iter().next().unwrap_or_default();
+            Reply::value(&directory::FrontendGetListingResponse {
+                id: item.id,
+                listing: item.listing,
+                snippet: item.snippet,
+                user_count: item.user_count,
+                ..Default::default()
+            })
+        }
         "network.v1.directory.DirectoryFrontend.Join" => {
             Reply::value(&directory::FrontendJoinResponse { id: 1 })
         }

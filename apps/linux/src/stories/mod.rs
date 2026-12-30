@@ -231,3 +231,18 @@ pub fn type_key(widget: &impl IsA<gtk::Widget>, key: gtk::gdk::Key, mods: gtk::g
         }
     }
 }
+
+/// Right-clicks the first message of a peer's name in the text.
+pub fn open_user_menu(root: &impl IsA<gtk::Widget>, nick: &str) {
+    let Some(view) = find::<gtk::TextView>(root, &|t| t.is_mapped()) else {
+        return;
+    };
+    let start = view.buffer().start_iter();
+    let found = start.forward_search(&format!("{nick}:"), gtk::TextSearchFlags::TEXT_ONLY, None);
+    if let Some((at, _)) = found {
+        let place = view.iter_location(&at);
+        let (x, y) =
+            view.buffer_to_window_coords(gtk::TextWindowType::Widget, place.x(), place.y());
+        press(&view, 3, f64::from(x + 4), f64::from(y + 4));
+    }
+}

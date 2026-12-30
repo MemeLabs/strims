@@ -317,14 +317,14 @@ impl Whispers {
                 }
             }
         });
-        // The rows are drawn again under an open menu: the page holds it.
+        // The rows are drawn again under an open menu: the pane holds it.
         on_context_menu(&row, {
-            let (stack, delete) = (self.stack.downgrade(), delete.clone());
+            let (panel, delete) = (panel.downgrade(), delete.clone());
             move |row, at| {
                 let delete = delete.clone();
-                if let Some(stack) = stack.upgrade() {
+                if let Some(panel) = panel.upgrade() {
                     let act = Box::new(move || delete());
-                    popup_menu(&stack, row, at, vec![("Delete Whispers…", true, act)]);
+                    popup_menu(&panel.root, row, at, vec![("Delete Whispers…", true, act)]);
                 }
             }
         });

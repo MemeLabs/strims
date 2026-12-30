@@ -11,7 +11,19 @@
 .emote-menu .tone, .emote-menu .tone > button { font-size: 18px; padding: 2px 4px; }
 .emote-menu .current { color: var(--strims-orange); }
 .emote-menu .preview { min-height: 48px; border-top: 1px solid alpha(currentColor, 0.15); }
-.swatch { min-width: 20px; min-height: 20px; padding: 0; border-radius: 9999px; }
+.swatch { min-width: 18px; min-height: 18px; padding: 0; border-radius: 9999px; }
+.swatch.red { background: red; }
+.swatch.orange { background: orange; }
+.swatch.green { background: green; }
+.swatch.purple { background: purple; }
+.swatch.blue { background: blue; }
+.swatch.yellow { background: yellow; }
+.swatch:hover, .swatch.current { box-shadow: 0 0 0 2px currentColor; }
+.tags { padding: 2px 12px; }
+.tags button { min-width: 18px; min-height: 18px; }
+.stream-card { padding: 6px; font-weight: normal; }
+.stream-card .thumbnail { border-radius: 6px; }
+.stream-card .viewers { font-size: 0.8em; padding: 0 4px; margin: 3px; border-radius: 4px; }
 .room-menu { background: var(--secondary-sidebar-bg-color); }
 .presence { min-width: 8px; min-height: 8px; border-radius: 9999px; background: var(--strims-muted); }
 .presence.online { background: #2ec27e; }
