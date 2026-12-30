@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The node's notifications: a stack of cards over the window, and the
-//! desktop's while the window isn't the one in use.
+//! desktop's while a dialog covers them or the window isn't the one in
+//! use.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Duration;
@@ -20,29 +21,48 @@ use crate::networks::one_line;
 
 /// How long after it was raised a notification shows.
 const SHOWN_MS: i64 = 5_000;
-/// How long the watch takes to send what the node held already.
-const HELD_US: i64 = 3_000_000;
+/// How long the watch is quiet once it sent what the node held already.
+const QUIET_US: i64 = 3_000_000;
 /// How far apart the clocks of the node and this device may be.
 const SKEW_MS: i64 = 60_000;
+/// How often a card under a dialog looks whether it has closed.
+const COVERED: Duration = Duration::from_millis(500);
 /// The app's action that a click on the desktop's notification runs.
 const PRESENT: &str = "show-window";
 
 struct Card {
     widget: gtk::Widget,
     expiry: glib::SourceId,
+    /// A dialog has covered it since it came.
+    covered: bool,
 }
 
 struct Cards {
     ctx: Ctx,
     list: gtk::Box,
     shown: RefCell<BTreeMap<u64, Card>>,
-    /// When the watch began, on the monotonic clock.
-    since: i64,
+    /// When the watch last sent something, on the monotonic clock.
+    heard: Cell<i64>,
+    /// The watch has sent what the node held.
+    live: Cell<bool>,
 }
 
 /// Shows the notifications that come until `root` is destroyed, over what
 /// it holds.
 pub fn watch(ctx: &Ctx, root: &adw::BreakpointBin) {
+    let mut events = ctx.api.stream::<Watch>(WatchRequest {});
+    let hear = shown_over(ctx, root);
+    spawn_for(root, async move {
+        while let Some(Ok(e)) = events.next().await {
+            if let Some(body) = e.event.and_then(|e| e.body) {
+                hear(body);
+            }
+        }
+    });
+}
+
+/// What shows a watch's events over what `root` holds, while it is kept.
+pub fn shown_over(ctx: &Ctx, root: &adw::BreakpointBin) -> impl Fn(event::Body) + use<> {
     let list = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(6)
@@ -57,22 +77,20 @@ pub fn watch(ctx: &Ctx, root: &adw::BreakpointBin) {
     overlay.add_overlay(&list);
     root.set_child(Some(&overlay));
 
-    let mut events = ctx.api.stream::<Watch>(WatchRequest {});
     let cards = Rc::new(Cards {
         ctx: ctx.clone(),
         list,
         shown: RefCell::default(),
-        since: glib::monotonic_time(),
+        heard: Cell::new(glib::monotonic_time()),
+        live: Cell::default(),
     });
-    spawn_for(root, async move {
-        while let Some(Ok(e)) = events.next().await {
-            match e.event.and_then(|e| e.body) {
-                Some(event::Body::Notification(n)) => cards.show(&n),
-                Some(event::Body::Dismiss(id)) => cards.dismissed(id),
-                None => {}
-            }
+    move |body| {
+        cards.heard();
+        match body {
+            event::Body::Notification(n) => cards.show(&n),
+            event::Body::Dismiss(id) => cards.dismissed(id),
         }
-    });
+    }
 }
 
 /// How much longer a notification raised at `created_at` shows, both in Unix
@@ -108,10 +126,17 @@ fn heading(n: &Notification) -> (String, Option<String>) {
 }
 
 impl Cards {
+    fn heard(&self) {
+        let now = glib::monotonic_time();
+        if now - self.heard.replace(now) > QUIET_US {
+            self.live.set(true);
+        }
+    }
+
     fn show(self: &Rc<Self>, n: &Notification) {
         self.hide(n.id);
-        let new = glib::monotonic_time() - self.since > HELD_US;
-        let Some(left) = left(n.created_at, glib::real_time() / 1000, new) else {
+        let now = glib::real_time() / 1000;
+        let Some(left) = left(n.created_at, now, self.live.get()) else {
             return;
         };
         let widget = self.card(n);
@@ -124,19 +149,50 @@ impl Cards {
         );
         self.list
             .announce(&said, gtk::AccessibleAnnouncementPriority::Medium);
-        let (weak, id) = (Rc::downgrade(self), n.id);
-        let expiry = glib::timeout_add_local_once(left, move || {
-            if let Some(cards) = weak.upgrade() {
-                let card = cards.shown.borrow_mut().remove(&id);
-                if let Some(card) = card {
-                    cards.list.remove(&card.widget);
-                }
-            }
-        });
-        self.shown
-            .borrow_mut()
-            .insert(n.id, Card { widget, expiry });
+        let card = Card {
+            widget,
+            expiry: self.expire_in(n.id, left),
+            covered: self.covered(),
+        };
+        self.shown.borrow_mut().insert(n.id, card);
         self.tell_desktop(n);
+    }
+
+    fn expire_in(self: &Rc<Self>, id: u64, after: Duration) -> glib::SourceId {
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local_once(after, move || {
+            if let Some(cards) = weak.upgrade() {
+                cards.expire(id);
+            }
+        })
+    }
+
+    /// Takes the card away, or gives one that came under a dialog its time
+    /// once the dialog closes.
+    fn expire(self: &Rc<Self>, id: u64) {
+        let card = self.shown.borrow_mut().remove(&id);
+        let Some(mut card) = card else { return };
+        if !card.covered {
+            self.list.remove(&card.widget);
+            return;
+        }
+        card.covered = self.covered();
+        card.expiry = self.expire_in(
+            id,
+            if card.covered {
+                COVERED
+            } else {
+                Duration::from_millis(SHOWN_MS.unsigned_abs())
+            },
+        );
+        self.shown.borrow_mut().insert(id, card);
+    }
+
+    /// Whether a dialog is over the cards.
+    fn covered(&self) -> bool {
+        self.window()
+            .and_downcast::<adw::ApplicationWindow>()
+            .is_some_and(|w| w.visible_dialog().is_some())
     }
 
     /// The node no longer holds it.
@@ -216,7 +272,8 @@ impl Cards {
     }
 
     fn tell_desktop(&self, n: &Notification) {
-        let Some(window) = self.window().filter(|w| !w.is_active()) else {
+        let covered = self.covered();
+        let Some(window) = self.window().filter(|w| covered || !w.is_active()) else {
             return;
         };
         let Some(app) = window.application() else {
