@@ -132,9 +132,11 @@ impl Link {
                     }),
                 )
             }
-            ["invite", code] => {
+            // One of base64's digits is a slash.
+            ["invite", code @ ..] => {
+                let code = code.join("/");
                 let ok = |b: u8| b.is_ascii_alphanumeric() || b"+/=-_".contains(&b);
-                (!code.is_empty() && code.bytes().all(ok)).then(|| Link::Invite((*code).to_owned()))
+                (!code.is_empty() && code.bytes().all(ok)).then_some(Link::Invite(code))
             }
             _ => None,
         }
@@ -319,6 +321,10 @@ mod tests {
             Link::parse("strims://invite/ab%2B%2F="),
             Some(Link::Invite("ab+/=".into()))
         );
+        assert_eq!(
+            Link::parse("strims://invite/ab/cd"),
+            Some(Link::Invite("ab/cd".into()))
+        );
         let chat = Content::Chat(listing::Chat::default());
         assert_eq!(stream(chat).link(), None);
     }
@@ -342,6 +348,7 @@ mod tests {
             "strims://embed/twitch/a%2Fb?k=AAAA",
             "strims://embed/twitch/abc",
             "strims://invite/a%20b",
+            "strims://invite/",
         ] {
             assert_eq!(Link::parse(uri), None, "{uri}");
         }
