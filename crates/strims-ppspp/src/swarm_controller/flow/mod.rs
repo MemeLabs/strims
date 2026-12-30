@@ -85,6 +85,21 @@ const PIPE_BACKPRESSURE_HOLD: Duration = Duration::from_millis(400);
 /// Share past its budget a relay's commitments may run before it sheds: its
 /// stream cost follows a variable bitrate.
 const RELAY_SHED_SLACK: f64 = 0.1;
+/// Updates the hysteretic `keeps_children` latch for non-seed relays.
+///
+/// Engages once a relay commits to `>= RELAY_KEEP_COPIES` copies and stays
+/// latched until commitments fall below half that threshold so small child
+/// churn around the boundary never triggers a single-tick cliff shed.
+pub(crate) fn update_relay_keeping(was_keeping: bool, seeds_any: bool, copies: f64) -> bool {
+    if seeds_any {
+        false
+    } else if was_keeping {
+        copies >= RELAY_KEEP_COPIES * 0.5
+    } else {
+        copies >= RELAY_KEEP_COPIES
+    }
+}
+
 /// Full copies of its streams a relay commits to before it keeps its
 /// children through strain: a shed there moves more than its neighbours can
 /// take, while a smaller relay's moves to them or the seed.
@@ -887,6 +902,7 @@ pub struct Controller {
     peers: BTreeMap<PeerKey, PeerState>,
     swarms: BTreeMap<SwarmKey, SwarmState>,
     budget: UplinkBudget,
+    relay_keeping: bool,
     last_uplink: Option<LoopReading>,
     dirty: BTreeSet<SwarmKey>,
     wake: BTreeSet<PeerKey>,
@@ -1913,7 +1929,8 @@ impl Controller {
         }
 
         let seeds_any = self.swarms.values().any(|s| s.is_seed);
-        let keeps_children = !seeds_any && copies >= RELAY_KEEP_COPIES;
+        self.relay_keeping = update_relay_keeping(self.relay_keeping, seeds_any, copies);
+        let keeps_children = self.relay_keeping;
         let (push_only_wait, mut combined_wait) = self.push_wait_quantiles(now);
         // On a high-rate seed with many control-only HAVE neighbours,
         // `shared_queue` is diluted by idle neighbours even while the seed's

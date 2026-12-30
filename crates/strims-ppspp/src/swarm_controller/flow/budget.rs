@@ -329,8 +329,25 @@ impl UplinkBudget {
                 } else {
                     self.push_budget_bps * cut
                 };
+                let answer_share = self.recent_answer_share(now);
                 let stepped = if keeps_children {
                     self.relay_cut(now, committed_push_bps, delivered_target)
+                } else if !seeds_any && live_rate > 0.0 {
+                    if answer_share >= 0.45 && committed_push_bps <= delivered_target {
+                        // Congestion is dominated by pull answers while committed
+                        // pushes already fit inside `delivered_target`: do not
+                        // shed push children (which would amplify the pull flood).
+                        self.push_budget_bps
+                            .min(delivered_target.max(committed_push_bps))
+                    } else {
+                        // Never decay a relay's push budget below half of what
+                        // its uplink is actively delivering so sustained pull
+                        // congestion cannot crush push budget below one stripe.
+                        let floor = (delivered_target * 0.5).max(MIN_BUDGET_BPS);
+                        (self.push_budget_bps * cut)
+                            .min(delivered_target)
+                            .max(floor)
+                    }
                 } else {
                     (self.push_budget_bps * cut).min(delivered_target)
                 };
@@ -473,6 +490,27 @@ impl UplinkBudget {
             seeds_any,
             answer_queue_wait,
         );
+    }
+
+    /// Share of bytes written over the last quarter standing span (including
+    /// the current tick) that came from pull answers.
+    fn recent_answer_share(&self, now: Time) -> f64 {
+        let quarter_idx = self
+            .answer_hist
+            .iter()
+            .rposition(|&(t, ..)| now - t >= ANSWER_STANDING_SPAN / 4)
+            .map_or(0, |i| i + 1);
+        let (hist_sent, hist_written) = self
+            .answer_hist
+            .range(quarter_idx..)
+            .fold((0u64, 0u64), |(s, w), &(.., b, all)| (s + b, w + all));
+        let sent = hist_sent.saturating_add(self.answer_sent_tick);
+        let written = hist_written.saturating_add(self.total_written_tick);
+        if written == 0 {
+            0.0
+        } else {
+            (sent as f64 / written as f64).min(1.0)
+        }
     }
 
     /// A relay's budget on a strained tick, to cut to `target`: it stops
@@ -653,13 +691,17 @@ impl UplinkBudget {
             }
         }
 
-        // On a high-bitrate seed (>= 6 Mbit/s stream with >= 750 KB/s
-        // committed pushes), bound total pull-answer rate to measured spare
-        // uplink headroom above committed pushes (with a 128 KB/s Clear repair
-        // floor) so pull storms from non-holder neighbours cannot overflow
-        // shallow home-uplink buffers without affecting low-bitrate thin-relay
-        // or star/rewind seeds.
-        let seed_spare_cap = if high_rate_seed {
+        // Bound total pull-answer rate to measured spare uplink headroom above
+        // committed pushes:
+        // - on a high-bitrate seed (>= 6 Mbit/s stream with >= 750 KB/s
+        //   committed pushes), so pull storms cannot overflow shallow home
+        //   uplink buffers;
+        // - on any relay that has already observed congestion (so
+        //   `capacity_bps` reflects a real uplink ceiling, never throttling
+        //   uncongested fiber viewers) while serving pushes or actively
+        //   congested/paced, so unpaced pull bursts cannot overflow its uplink
+        //   and starve its push tree.
+        let spare_cap = if high_rate_seed {
             let cap_est = reading
                 .capacity_bps
                 .map(|c| (c * eta - dc_tax).max(MIN_BUDGET_BPS))
@@ -667,6 +709,20 @@ impl UplinkBudget {
             let avail = cap_est.min(self.push_budget_bps);
             let min_spare = if reading.congestion == CongestionLevel::Clear {
                 floor.max(128_000.0)
+            } else {
+                floor
+            };
+            Some((avail - committed_push_bps).max(min_spare))
+        } else if !seeds_any
+            && self.seen_congestion
+            && (committed_push_bps > 0.0
+                || self.answer_engaged
+                || reading.congestion != CongestionLevel::Clear)
+            && let Some(cap) = reading.capacity_bps
+        {
+            let avail = (cap * 0.90 - dc_tax).max(MIN_BUDGET_BPS);
+            let min_spare = if reading.congestion == CongestionLevel::Clear {
+                (cap * 0.08).max(floor)
             } else {
                 floor
             };
@@ -679,14 +735,19 @@ impl UplinkBudget {
             let was_paced = self.answer_paced;
             self.answer_paced = true;
             let rate = self.answer_aimd_bps.max(floor);
-            self.answer_rate_bps = seed_spare_cap.map_or(rate, |cap| rate.min(cap));
+            if let Some(cap) = spare_cap {
+                self.answer_aimd_bps = self.answer_aimd_bps.min(cap.max(floor));
+                self.answer_rate_bps = rate.min(cap);
+            } else {
+                self.answer_rate_bps = rate;
+            }
             if !was_paced {
                 self.answer_tokens = self.answer_bucket_cap();
                 self.answer_refilled = now;
             } else {
                 self.answer_tokens = self.answer_tokens.min(self.answer_bucket_cap());
             }
-        } else if let Some(cap) = seed_spare_cap {
+        } else if let Some(cap) = spare_cap {
             let was_paced = self.answer_paced;
             self.answer_paced = true;
             self.answer_rate_bps = cap;

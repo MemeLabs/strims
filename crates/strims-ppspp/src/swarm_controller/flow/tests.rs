@@ -20,6 +20,7 @@ use crate::swarm_controller::flow::push::{
     CandStream, ParentState, RelayPush, STALL_EVICT, StreamRate,
 };
 use crate::swarm_controller::flow::seed::SeedAllocator;
+use crate::swarm_controller::flow::update_relay_keeping;
 use crate::swarm_controller::flow::wire::{PeerReputation, PeerTier};
 
 fn t(ms: i64) -> Time {
@@ -1498,4 +1499,230 @@ fn relay_does_not_evict_high_rate_child_flagged_stalled_with_fresh_echo() {
         );
     }
     assert_eq!(r.total_subs(), 8);
+}
+
+#[test]
+fn relay_keeping_hysteresis() {
+    // Engages at RELAY_KEEP_COPIES (4.0), stays latched across 3.8 -> 2.0,
+    // exits only below 2.0 copies.
+    assert!(!update_relay_keeping(false, false, 3.9));
+    assert!(update_relay_keeping(false, false, 4.0));
+    assert!(update_relay_keeping(true, false, 3.8));
+    assert!(update_relay_keeping(true, false, 2.0));
+    assert!(!update_relay_keeping(true, false, 1.9));
+
+    // Seeds never latch relay_keeping.
+    assert!(!update_relay_keeping(true, true, 5.0));
+}
+
+#[test]
+fn relay_budget_survives_pull_flood_without_crushing_pushes() {
+    let mut b = UplinkBudget::default();
+    let clear = LoopReading {
+        capacity_bps: Some(5_700_000.0),
+        delivered_bps: 4_500_000.0,
+        recent_carried_bps: 4_500_000.0,
+        congestion: CongestionLevel::Clear,
+        ..LoopReading::default()
+    };
+    b.tick(
+        t(0),
+        &clear,
+        1_400_000.0,
+        false,
+        70_000.0,
+        25,
+        1.0,
+        false,
+        false,
+        None,
+        None,
+    );
+    assert!(b.push_budget_bps() > 3_500_000.0);
+
+    // Pull-answer-dominated Severe congestion while committed pushes (1.4 MB/s)
+    // easily fit inside delivered_target (~3.24 MB/s): repeated 400 ms cuts
+    // must NOT crush push_budget_bps below committed pushes or one stripe.
+    let severe_pull = LoopReading {
+        congestion: CongestionLevel::Severe,
+        shared_queue: Some(Duration::from_millis(250)),
+        ..clear
+    };
+    for i in 1..=15 {
+        b.record_written(200_000, true);
+        b.record_written(50_000, false);
+        b.tick(
+            t(i * 400),
+            &severe_pull,
+            1_400_000.0,
+            true,
+            70_000.0,
+            25,
+            1.0,
+            false,
+            false,
+            None,
+            None,
+        );
+    }
+    assert!(
+        b.push_budget_bps() >= 1_400_000.0,
+        "pull flood crushed relay push budget to {}",
+        b.push_budget_bps()
+    );
+
+    // Even under push-only Severe congestion with 4.5 MB/s delivered, budget
+    // floors at 0.5 * delivered_target instead of decaying to 32 KB/s.
+    let mut b2 = UplinkBudget::default();
+    b2.tick(
+        t(0),
+        &clear,
+        4_000_000.0,
+        false,
+        70_000.0,
+        25,
+        1.0,
+        false,
+        false,
+        None,
+        None,
+    );
+    for i in 1..=15 {
+        b2.record_written(200_000, false);
+        b2.tick(
+            t(i * 400),
+            &severe_pull,
+            2_000_000.0,
+            true,
+            70_000.0,
+            25,
+            1.0,
+            false,
+            false,
+            None,
+            None,
+        );
+    }
+    assert!(
+        b2.push_budget_bps() >= 1_500_000.0,
+        "push-only cuts decayed below half delivered_target: {}",
+        b2.push_budget_bps()
+    );
+
+    // If the link genuinely collapses to 50 KB/s delivered, budget still drops
+    // below 50 KB/s so weak links shed promptly.
+    let throttled = LoopReading {
+        capacity_bps: Some(50_000.0),
+        delivered_bps: 50_000.0,
+        recent_carried_bps: 50_000.0,
+        congestion: CongestionLevel::Severe,
+        shared_queue: Some(Duration::from_millis(250)),
+        ..LoopReading::default()
+    };
+    b2.tick(
+        t(7_000),
+        &throttled,
+        2_000_000.0,
+        true,
+        70_000.0,
+        25,
+        1.0,
+        false,
+        false,
+        None,
+        None,
+    );
+    assert!(
+        b2.push_budget_bps() <= 40_000.0,
+        "genuinely throttled link failed to shed: {}",
+        b2.push_budget_bps()
+    );
+}
+
+#[test]
+fn congested_relay_caps_pull_answers_while_uncongested_stays_open() {
+    // Uncongested relay (e.g. fiber viewer whose meter only saw 3 MB/s so far):
+    // must NOT pace pull answers before any congestion is seen.
+    let mut b = UplinkBudget::default();
+    let clear = LoopReading {
+        capacity_bps: Some(3_000_000.0),
+        delivered_bps: 2_500_000.0,
+        recent_carried_bps: 2_500_000.0,
+        congestion: CongestionLevel::Clear,
+        ..LoopReading::default()
+    };
+    b.tick(
+        t(0),
+        &clear,
+        2_000_000.0,
+        false,
+        70_000.0,
+        25,
+        1.0,
+        false,
+        true,
+        None,
+        None,
+    );
+    for _ in 0..20 {
+        assert!(b.admits_answer(t(0), PeerTier::Participant));
+        b.spend_answer(t(0), PeerTier::Participant, 64_000);
+    }
+
+    // Once a keeping relay has observed congestion (50 Mbit/s relay with
+    // capacity ~5.7 MB/s, committed 4.4 MB/s), even when Clear again, pull
+    // answer bursts are bounded to spare headroom (~730 KB/s) instead of
+    // dumping 10+ MB/s into the uplink.
+    let cong = LoopReading {
+        capacity_bps: Some(5_700_000.0),
+        delivered_bps: 5_500_000.0,
+        recent_carried_bps: 5_500_000.0,
+        congestion: CongestionLevel::Congested,
+        shared_queue: Some(Duration::from_millis(80)),
+        ..LoopReading::default()
+    };
+    b.tick(
+        t(1_000),
+        &cong,
+        4_400_000.0,
+        true,
+        70_000.0,
+        25,
+        1.0,
+        false,
+        true,
+        None,
+        None,
+    );
+    let clear_50m = LoopReading {
+        congestion: CongestionLevel::Clear,
+        shared_queue: Some(Duration::ZERO),
+        ..cong
+    };
+    b.tick(
+        t(5_000),
+        &clear_50m,
+        4_400_000.0,
+        false,
+        70_000.0,
+        25,
+        1.0,
+        false,
+        true,
+        None,
+        None,
+    );
+    // Spending 200 KB in 0 ms must exhaust the ~22 KB burst bucket.
+    let mut admitted_bytes = 0u64;
+    for _ in 0..64 {
+        if !b.admits_answer(t(5_000), PeerTier::Participant) {
+            break;
+        }
+        b.spend_answer(t(5_000), PeerTier::Participant, 4_096);
+        admitted_bytes += 4_096;
+    }
+    assert!(
+        admitted_bytes <= 40_000,
+        "congested-seen relay allowed unpaced {admitted_bytes} B burst"
+    );
 }
