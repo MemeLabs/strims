@@ -79,17 +79,36 @@ impl Networks {
         items
     }
 
-    /// The order with the network `id` moved to where `before` is.
-    pub fn moved(&self, id: u64, before: u64) -> Vec<u64> {
-        let mut ids: Vec<u64> = self.ordered().iter().map(|i| i.network.id).collect();
-        let (Some(from), Some(to)) = (
-            ids.iter().position(|&i| i == id),
-            ids.iter().position(|&i| i == before),
-        ) else {
+    /// The networks' ids, in order.
+    pub fn ids(&self) -> Vec<u64> {
+        self.ordered().iter().map(|i| i.network.id).collect()
+    }
+
+    /// The order with the network `id` put before the network `target`, or
+    /// after it.
+    pub fn placed(&self, id: u64, target: u64, after: bool) -> Vec<u64> {
+        let ids = self.ids();
+        if id == target || !ids.contains(&id) {
+            return ids;
+        }
+        let mut order: Vec<u64> = ids.iter().copied().filter(|&i| i != id).collect();
+        let Some(at) = order.iter().position(|&i| i == target) else {
             return ids;
         };
-        let id = ids.remove(from);
-        ids.insert(to, id);
+        order.insert(at + usize::from(after), id);
+        order
+    }
+
+    /// The order with the network `id` one place down, or up.
+    pub fn shifted(&self, id: u64, down: bool) -> Vec<u64> {
+        let mut ids = self.ids();
+        let to = ids
+            .iter()
+            .position(|&i| i == id)
+            .and_then(|at| Some((at, if down { at + 1 } else { at.checked_sub(1)? })));
+        if let Some((at, to)) = to.filter(|(_, to)| *to < ids.len()) {
+            ids.swap(at, to);
+        }
         ids
     }
 
@@ -109,4 +128,36 @@ pub fn root(cert: &Certificate) -> Option<CertificateBody> {
         cert = parent;
     }
     CertificateBody::decode(cert.body.as_slice()).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use strims_proto::network::v1::network_event::{Body, NetworkStart};
+
+    use super::*;
+
+    #[test]
+    fn networks_move_in_the_order() {
+        let mut n = Networks::default();
+        for id in 1..=4 {
+            n.apply(Body::NetworkStart(NetworkStart {
+                network: Some(Network {
+                    id,
+                    ..Default::default()
+                }),
+                peer_count: 0,
+            }));
+        }
+        assert_eq!(n.placed(1, 3, false), [2, 1, 3, 4]);
+        assert_eq!(n.placed(1, 3, true), [2, 3, 1, 4]);
+        assert_eq!(n.placed(4, 1, false), [4, 1, 2, 3]);
+        assert_eq!(n.placed(3, 4, true), [1, 2, 4, 3]);
+        assert_eq!(n.placed(2, 2, true), [1, 2, 3, 4]);
+        assert_eq!(n.placed(9, 2, true), [1, 2, 3, 4]);
+        assert_eq!(n.placed(2, 9, true), [1, 2, 3, 4]);
+        assert_eq!(n.shifted(2, true), [1, 3, 2, 4]);
+        assert_eq!(n.shifted(2, false), [2, 1, 3, 4]);
+        assert_eq!(n.shifted(1, false), [1, 2, 3, 4]);
+        assert_eq!(n.shifted(4, true), [1, 2, 3, 4]);
+    }
 }

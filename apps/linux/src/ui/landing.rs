@@ -16,8 +16,12 @@ use strims_proto::auth::v1::{
     LinkedProfile, PairingToken, SignInRequest, SignUpRequest, linked_profile,
 };
 
-use super::{confirm, icon_button, logo, still};
+use super::{confirm, icon_button, logo, scan, still};
 use crate::api::ApiError;
+
+pub const NAME_RULE: &str = "A name is 3 to 20 letters, numbers and underscores";
+/// The commit it was built from, if the build named it.
+const REVISION: Option<&str> = option_env!("STRIMS_REVISION");
 
 /// What the user asked for.
 #[derive(Clone, Debug, PartialEq)]
@@ -53,12 +57,175 @@ struct Form {
     root: gtk::Box,
     error: gtk::Label,
     name: adw::EntryRow,
+    name_field: Field,
     password: adw::PasswordEntryRow,
+    password_field: Field,
+    advanced: adw::ExpanderRow,
     address: adw::EntryRow,
+    address_field: Field,
     persist: adw::SwitchRow,
-    pairing: Option<adw::EntryRow>,
+    pairing: Option<Pairing>,
     submit: gtk::Button,
     other: gtk::Button,
+}
+
+/// An entry of a list, and what is wrong with it under it. Clones share it.
+#[derive(Clone)]
+pub struct Field {
+    /// Weak, as the entry's own handlers hold this.
+    entry: glib::WeakRef<adw::EntryRow>,
+    note: gtk::ListBoxRow,
+    text: gtk::Label,
+}
+
+impl Field {
+    /// The error goes once the entry changes.
+    pub fn new(entry: &impl IsA<adw::EntryRow>) -> Field {
+        let entry = entry.upcast_ref::<adw::EntryRow>();
+        let text = gtk::Label::builder()
+            .css_classes(["error", "caption"])
+            .wrap(true)
+            .xalign(0.0)
+            .margin_top(6)
+            .margin_bottom(6)
+            .margin_start(12)
+            .margin_end(12)
+            .accessible_role(gtk::AccessibleRole::Alert)
+            .build();
+        let note = gtk::ListBoxRow::builder()
+            .child(&text)
+            .activatable(false)
+            .selectable(false)
+            .focusable(false)
+            .visible(false)
+            .build();
+        let field = Field {
+            entry: entry.downgrade(),
+            note,
+            text,
+        };
+        entry.connect_changed({
+            let field = field.clone();
+            move |_| field.set_error(None)
+        });
+        field
+    }
+
+    pub fn add_to(&self, list: &gtk::ListBox) {
+        if let Some(entry) = self.entry.upgrade() {
+            list.append(&entry);
+        }
+        list.append(&self.note);
+    }
+
+    fn add_to_expander(&self, row: &adw::ExpanderRow) {
+        if let Some(entry) = self.entry.upgrade() {
+            row.add_row(&entry);
+        }
+        row.add_row(&self.note);
+    }
+
+    /// Marks the entry with what is wrong with it, or as right.
+    pub fn set_error(&self, error: Option<&str>) {
+        let Some(entry) = self.entry.upgrade() else {
+            return;
+        };
+        self.text.set_label(error.unwrap_or_default());
+        self.note.set_visible(error.is_some());
+        let invalid = if error.is_some() {
+            entry.add_css_class("error");
+            gtk::AccessibleInvalidState::True
+        } else {
+            entry.remove_css_class("error");
+            gtk::AccessibleInvalidState::False
+        };
+        if let Some(text) = entry.delegate() {
+            text.update_state(&[gtk::accessible::State::Invalid(invalid)]);
+        }
+    }
+
+    /// Marks it, or clears it; whether it was right.
+    fn check(&self, error: Option<&str>) -> bool {
+        self.set_error(error);
+        error.is_none()
+    }
+}
+
+/// The token another device shows, pasted or scanned. It is a secret: the
+/// row says only whose it is.
+#[derive(Clone)]
+struct Pairing {
+    entry: adw::PasswordEntryRow,
+    field: Field,
+}
+
+const NOT_A_TOKEN: &str = "That isn't a pairing token";
+
+/// The token in text another device made.
+fn pairing_token(text: &str) -> Option<PairingToken> {
+    from_base64(text)
+        .and_then(|b| PairingToken::decode(b.as_slice()).ok())
+        .filter(|t| t.auth.is_some() && token_name(t).is_some())
+}
+
+fn token_name(token: &PairingToken) -> Option<&str> {
+    token
+        .profile
+        .as_ref()
+        .map(|p| p.name.as_str())
+        .filter(|n| !n.is_empty())
+}
+
+impl Pairing {
+    fn new() -> Pairing {
+        let entry = adw::PasswordEntryRow::builder()
+            .title("Pairing token")
+            .build();
+        let field = Field::new(&entry);
+        let name = gtk::Label::builder()
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .max_width_chars(20)
+            .build();
+        let valid = gtk::Box::builder().spacing(6).visible(false).build();
+        valid.append(&name);
+        valid.append(
+            &gtk::Image::builder()
+                .icon_name("object-select-symbolic")
+                .css_classes(["success"])
+                .accessible_role(gtk::AccessibleRole::Presentation)
+                .build(),
+        );
+        entry.add_suffix(&valid);
+        let scan = icon_button("camera-photo-symbolic", "Scan a QR code");
+        scan.set_valign(gtk::Align::Center);
+        entry.add_suffix(&scan);
+        entry.connect_changed({
+            let field = field.clone();
+            move |entry| {
+                let text = entry.text();
+                let token = pairing_token(&text);
+                let whose = token.as_ref().and_then(token_name).unwrap_or_default();
+                name.set_label(whose);
+                valid.set_visible(token.is_some());
+                let wrong = token.is_none() && !text.trim().is_empty();
+                field.set_error(wrong.then_some(NOT_A_TOKEN));
+            }
+        });
+        let weak = entry.downgrade();
+        scan.connect_clicked(move |button| {
+            let weak = weak.clone();
+            scan::show(button, scan::cameras(), move |text| {
+                if pairing_token(text).is_none() {
+                    return Err(NOT_A_TOKEN);
+                }
+                if let Some(entry) = weak.upgrade() {
+                    entry.set_text(text);
+                }
+                Ok(())
+            });
+        });
+        Pairing { entry, field }
+    }
 }
 
 /// Whether `name` can name a profile, or a user on a network.
@@ -66,9 +233,18 @@ pub fn valid_name(name: &str) -> bool {
     (3..=20).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-/// Bytes from the base64 people paste: padded or not, spaced or not.
+/// Bytes from the base64 people paste: padded or not, spaced or not, of
+/// either alphabet.
 pub fn from_base64(text: &str) -> Option<Vec<u8>> {
-    let text: String = text.split_whitespace().collect();
+    let text: String = text
+        .split_whitespace()
+        .flat_map(str::chars)
+        .map(|c| match c {
+            '-' => '+',
+            '_' => '/',
+            c => c,
+        })
+        .collect();
     BASE64
         .decode(text.as_bytes())
         .or_else(|_| BASE64_NOPAD.decode(text.trim_end_matches('=').as_bytes()))
@@ -89,8 +265,9 @@ impl Form {
             .build();
         let name = adw::EntryRow::builder().title("Profile name").build();
         let password = adw::PasswordEntryRow::builder().title("Password").build();
-        main.append(&name);
-        main.append(&password);
+        let (name_field, password_field) = (Field::new(&name), Field::new(&password));
+        name_field.add_to(&main);
+        password_field.add_to(&main);
         let advanced = adw::ExpanderRow::builder().title("Advanced").build();
         let address = adw::EntryRow::builder()
             .title("Server address, such as wss://next.strims.gg")
@@ -100,11 +277,12 @@ impl Form {
             .title("Stay logged in")
             .active(!pairing)
             .build();
-        advanced.add_row(&address);
+        let address_field = Field::new(&address);
+        address_field.add_to_expander(&advanced);
         advanced.add_row(&persist);
-        let pairing = pairing.then(|| adw::EntryRow::builder().title("Pairing token").build());
-        if let Some(row) = &pairing {
-            advanced.add_row(row);
+        let pairing = pairing.then(Pairing::new);
+        if let Some(pairing) = &pairing {
+            pairing.field.add_to_expander(&advanced);
         }
         main.append(&advanced);
         let submit = gtk::Button::builder()
@@ -135,8 +313,12 @@ impl Form {
             root,
             error,
             name,
+            name_field,
             password,
+            password_field,
+            advanced,
             address,
+            address_field,
             persist,
             pairing,
             submit,
@@ -162,38 +344,53 @@ impl Form {
         self.error.set_visible(!text.is_empty());
     }
 
-    /// The address, once the fields every form has are right.
-    fn check(&self) -> Result<String, &'static str> {
-        if !valid_name(&self.name.text()) {
-            return Err("A name is 3 to 20 letters, numbers and underscores");
-        }
-        if self.password.text().is_empty() {
-            return Err("Enter a password");
-        }
-        let address = self.address.text().trim().to_owned();
-        let known = ["", "ws://", "wss://"].iter().any(|p| {
-            if p.is_empty() {
-                address.is_empty()
-            } else {
-                address.starts_with(p)
-            }
+    /// Marks every bad field and goes to the first; the address and the
+    /// pairing token once there are none.
+    fn check(&self) -> Option<(String, Option<PairingToken>)> {
+        let name = self.name.text();
+        let name = self.name_field.check(match name.as_str() {
+            "" => Some("Name is required"),
+            name if !valid_name(name) => Some(NAME_RULE),
+            _ => None,
         });
-        if !known {
-            return Err("A server address starts with wss:// or ws://");
+        let password = self.password.text().is_empty();
+        let password = self
+            .password_field
+            .check(password.then_some("Password is required"));
+        let text = self.address.text().trim().to_owned();
+        let address = self.address_field.check(
+            (!valid_address(&text)).then_some("A server address starts with wss:// or ws://"),
+        );
+        let (mut token, mut pairing) = (None, true);
+        if let Some(row) = &self.pairing {
+            let text = row.entry.text();
+            token = pairing_token(&text);
+            let wrong = token.is_none() && !text.trim().is_empty();
+            pairing = row.field.check(wrong.then_some(NOT_A_TOKEN));
         }
-        Ok(address)
+        if !address || !pairing {
+            self.advanced.set_expanded(true);
+        }
+        let entries = [
+            (name, Some(self.name.upcast_ref::<gtk::Widget>())),
+            (password, Some(self.password.upcast_ref())),
+            (address, Some(self.address.upcast_ref())),
+            (pairing, self.pairing.as_ref().map(|p| p.entry.upcast_ref())),
+        ];
+        match entries.into_iter().find(|(right, _)| !right) {
+            Some((_, entry)) => {
+                if let Some(entry) = entry {
+                    entry.grab_focus();
+                }
+                None
+            }
+            None => Some((text, token)),
+        }
     }
 
-    fn sign_in(&self) -> Result<Request, &'static str> {
-        let address = self.check()?;
-        let token = self.pairing.as_ref().map(|r| r.text()).unwrap_or_default();
-        let pairing_token = if token.trim().is_empty() {
-            None
-        } else {
-            let token = from_base64(&token).and_then(|b| PairingToken::decode(b.as_slice()).ok());
-            Some(token.ok_or("That isn't a pairing token")?)
-        };
-        Ok(Request::SignIn {
+    fn sign_in(&self) -> Option<Request> {
+        let (address, pairing_token) = self.check()?;
+        Some(Request::SignIn {
             address,
             request: SignInRequest {
                 credentials: Some(Credentials::Password(sign_in_request::Password {
@@ -208,9 +405,10 @@ impl Form {
         })
     }
 
-    fn sign_up(&self) -> Result<Request, &'static str> {
-        Ok(Request::SignUp {
-            address: self.check()?,
+    fn sign_up(&self) -> Option<Request> {
+        let (address, _) = self.check()?;
+        Some(Request::SignUp {
+            address,
             request: SignUpRequest {
                 name: self.name.text().into(),
                 password: self.password.text().into(),
@@ -219,6 +417,15 @@ impl Form {
             },
         })
     }
+}
+
+/// Whether a service can be at `address`; an empty one is this device.
+fn valid_address(address: &str) -> bool {
+    address.is_empty()
+        || glib::Uri::parse(address, glib::UriFlags::NONE).is_ok_and(|uri| {
+            matches!(uri.scheme().as_str(), "ws" | "wss")
+                && uri.host().is_some_and(|h| !h.is_empty())
+        })
 }
 
 impl Default for Landing {
@@ -275,12 +482,15 @@ impl Landing {
         let image = gtk::Image::builder().pixel_size(128).build();
         image.set_paintable(logo().as_ref());
         content.append(&image);
-        content.append(
+        let header = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        header.append(
             &gtk::Label::builder()
                 .label("Strims")
                 .css_classes(["title-1"])
                 .build(),
         );
+        header.append(&gtk::Label::new(Some("Watch strims with frens.")));
+        content.append(&header);
         content.append(&stack);
         let clamp = adw::Clamp::builder()
             .maximum_size(420)
@@ -297,6 +507,21 @@ impl Landing {
         header.set_title_widget(Some(&gtk::Box::new(gtk::Orientation::Horizontal, 0)));
         root.append(&header);
         root.append(&scroll);
+        let build = match REVISION {
+            Some(revision) => format!("rev. {}", revision.get(..7).unwrap_or(revision)),
+            None => format!("version {}", env!("CARGO_PKG_VERSION")),
+        };
+        root.append(
+            &gtk::Label::builder()
+                .label(build)
+                .selectable(true)
+                .focusable(false)
+                .halign(gtk::Align::Start)
+                .margin_start(8)
+                .margin_bottom(8)
+                .css_classes(["muted", "caption"])
+                .build(),
+        );
 
         let landing = Landing(Rc::new(Inner {
             root,
@@ -340,13 +565,10 @@ impl Landing {
         self.0.listener.replace(Some(Rc::new(f)));
     }
 
-    fn submit(&self, form: &Form, request: Result<Request, &'static str>) {
-        match request {
-            Ok(request) => {
-                form.show_error("");
-                self.ask(request);
-            }
-            Err(e) => form.show_error(e),
+    fn submit(&self, form: &Form, request: Option<Request>) {
+        form.show_error("");
+        if let Some(request) = request {
+            self.ask(request);
         }
     }
 
@@ -390,8 +612,9 @@ impl Landing {
     pub fn clear(&self) {
         for form in [&self.0.login, &self.0.sign_up] {
             form.password.set_text("");
-            if let Some(row) = &form.pairing {
-                row.set_text("");
+            form.password_field.set_error(None);
+            if let Some(pairing) = &form.pairing {
+                pairing.entry.set_text("");
             }
         }
     }
@@ -488,10 +711,31 @@ mod tests {
         for bad in ["", "ab", "has space", "ünïcode", "a23456789012345678901"] {
             assert!(!valid_name(bad), "{bad}");
         }
-        for text in ["AQID", " AQ\nID ", "AQI=", "AQI"] {
+        for text in ["AQID", " AQ\nID ", "AQI=", "AQI", "-_-_", "+/+/"] {
             assert!(from_base64(text).is_some(), "{text}");
         }
         assert_eq!(from_base64("!!"), None);
         assert_eq!(from_base64("  "), None);
+    }
+
+    #[test]
+    fn a_server_address_is_a_websocket_url() {
+        for good in ["", "ws://127.0.0.1:8083/api", "wss://next.strims.gg"] {
+            assert!(valid_address(good), "{good}");
+        }
+        for bad in ["next.strims.gg", "https://next.strims.gg", "wss://", "ws"] {
+            assert!(!valid_address(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_pairing_token_names_its_profile() {
+        use crate::stories::fixtures::pairing_token as text;
+
+        let token = pairing_token(&text("slug"));
+        assert_eq!(token.as_ref().and_then(token_name), Some("slug"));
+        for bad in ["", "hello", "AAAA", &text("")] {
+            assert!(pairing_token(bad).is_none(), "{bad}");
+        }
     }
 }

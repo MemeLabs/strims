@@ -3,6 +3,7 @@
 
 //! The views.
 
+pub mod add_network;
 pub mod chat;
 pub mod directory;
 pub mod emotes;
@@ -13,6 +14,7 @@ pub mod monitor;
 pub mod nav;
 pub mod notifications;
 pub mod player;
+pub mod scan;
 pub mod search;
 pub mod settings;
 pub mod shell;

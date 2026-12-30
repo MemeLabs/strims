@@ -48,10 +48,14 @@ getrandom = "0.4"
 pangocairo = "0.22"
 prost = "0.14"
 prost-reflect = "0.16"
+rqrr = { version = "0.11", default-features = false }
 thiserror = "2"
 tokio = { version = "1", features = ["rt", "macros", "time", "sync"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt", "env-filter", "ansi"] }
+
+[dev-dependencies]
+qrcode = { version = "0.15", default-features = false }
 
 [lints.rust]
 # `deny`, for GObject subclassing's macros (src/ui/sprite.rs)
