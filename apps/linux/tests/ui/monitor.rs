@@ -18,6 +18,8 @@ pub const TESTS: &[Test] = &[
     ("monitor_failures_can_be_retried", failures_can_be_retried),
     ("monitor_snapshot_stays_open", snapshot_stays_open),
     ("monitor_follows_a_node", follows_a_node),
+    ("monitor_lets_go_when_closed", lets_go_when_closed),
+    ("monitor_ends_with_the_session", ends_with_the_session),
 ];
 
 const WATCH: &str = "strims.metrics.v1.MetricsFrontend.WatchMetrics";
@@ -277,4 +279,66 @@ fn follows_a_node(app: &adw::Application) {
     window.destroy();
     drop((monitor, api));
     drop(node);
+}
+
+fn lets_go_when_closed(app: &adw::Application) {
+    let toasts = adw::ToastOverlay::new();
+    let ctx = Ctx::new(
+        fixtures::api(World::Full),
+        "slug".into(),
+        fixtures::OWN_KEY.to_vec(),
+        Store::new(Prefs::default()),
+        &toasts,
+    );
+    let window = bare(app, &toasts);
+    for tab in ["activity", "swarms", "player", "mock", "rtc", "snapshot"] {
+        let stats: monitor::Stats = Rc::new(|| vec![("Stalls".into(), "0".into())]);
+        let held = Rc::downgrade(&stats);
+        monitor::show(&ctx, &toasts, stats);
+        let [monitor] = monitors().try_into().unwrap();
+        let tabs = get::<adw::ViewStack>(&monitor, "the tabs", |_| true);
+        tabs.set_visible_child_name(tab);
+        settle(1200);
+        let left = [
+            monitor.clone().upcast::<gtk::Widget>().downgrade(),
+            tabs.clone().upcast::<gtk::Widget>().downgrade(),
+        ];
+        monitor.close();
+        drop((monitor, tabs));
+        settle(500);
+        assert!(held.upgrade().is_none(), "{tab} is polled still");
+        for left in left {
+            assert!(left.upgrade().is_none(), "{tab} leaves {left:?}");
+        }
+    }
+    window.destroy();
+}
+
+fn ends_with_the_session(app: &adw::Application) {
+    let dir = std::env::temp_dir().join(format!("strims-monitor-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let node = Rc::new(Node::start(Db::Memory, [9; 32]).unwrap());
+    let prefs = Prefs::load(dir.join("prefs.ini"));
+    let window = Window::new(app, node.clone(), Logins::open(&dir).unwrap(), prefs)
+        .window()
+        .clone();
+    window.present();
+    entry(&window, "Profile name").set_text("tester");
+    get::<adw::PasswordEntryRow>(&window, "password", |_| true).set_text("correct horse");
+    click(&window, "Create Profile");
+    get::<gtk::Button>(&window, "the session", |b| {
+        b.label().as_deref() == Some("Create Network")
+    });
+
+    WidgetExt::activate_action(&window, "win.monitor", None).unwrap();
+    let [monitor] = monitors().try_into().unwrap();
+    says(&monitor, "Loop Iterations");
+    drop(monitor);
+    WidgetExt::activate_action(&window, "win.log-out", None).unwrap();
+    until("it closes", || monitors().is_empty().then_some(()));
+
+    window.destroy();
+    pump();
+    drop(node);
+    let _ = std::fs::remove_dir_all(&dir);
 }

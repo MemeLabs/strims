@@ -4,37 +4,24 @@
 //! The node's metrics over the last minutes, as the activity monitor's
 //! charts, tables and tree.
 
+use std::cell::{Cell, OnceCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt::Write as _;
+use std::mem;
 use std::rc::Rc;
 
 use prost::Message as _;
 use prost_reflect::{
     DescriptorPool, DynamicMessage, Kind, MessageDescriptor, ReflectMessage, Value,
 };
-use strims_proto::mask::{FieldMask, Masked};
-use strims_proto::metrics::v1::{LinkInfo, LinkKind, Metrics};
+use strims_proto::metrics::v1::{DriverMetrics, LinkInfo, LinkKind, Metrics};
 
 /// How far apart the samples are.
 pub const INTERVAL_MS: i32 = 1000;
 /// The time the charts span.
 pub const SPAN_SECS: f64 = 240.0;
-/// The most samples kept, however fast they come.
-const MAX_SAMPLES: usize = 240;
-/// What the charts read of a sample that isn't the latest.
-const CHARTED: [&str; 10] = [
-    "time",
-    "memory",
-    "node.driver",
-    "node.links.host_id",
-    "node.links.kind",
-    "node.links.metrics",
-    "node.runner.swarms",
-    "node.runner.peers.channels.swarm",
-    "node.runner.peers.channels.metrics",
-    "debug.readers",
-];
-
+/// The most points a line keeps, however fast the samples come.
+const MAX_POINTS: usize = 240;
 /// A time in Unix seconds, and the value then.
 pub type Point = (f64, f64);
 
@@ -102,19 +89,155 @@ fn sample(key: impl Into<String>, label: impl Into<String>, value: f64) -> Sampl
     }
 }
 
-/// The latest samples, oldest first.
+struct Line {
+    key: String,
+    label: String,
+    points: VecDeque<Point>,
+}
+
+/// A line per key, in the order they first appear, each labelled from the
+/// last sample that has it. Samples of one key add up.
+struct Lines {
+    /// Whether the lines are the values' growth per second, between samples
+    /// that follow each other and both have them. Counters only grow, so a
+    /// fall is a restart or something that left the sum, and reads as 0.
+    rate: bool,
+    lines: Vec<Line>,
+    /// The last sample's time and values.
+    before: (f64, BTreeMap<String, f64>),
+}
+
+impl Lines {
+    fn new(rate: bool) -> Lines {
+        Lines {
+            rate,
+            lines: Vec::new(),
+            before: Default::default(),
+        }
+    }
+
+    fn push(&mut self, now: f64, samples: Vec<Sample>) {
+        let mut values = BTreeMap::new();
+        let mut labels = BTreeMap::new();
+        let mut order = Vec::new();
+        for s in samples {
+            *values.entry(s.key.clone()).or_insert(0.0) += s.value;
+            if labels.insert(s.key.clone(), s.label).is_none() {
+                order.push(s.key);
+            }
+        }
+        for line in &mut self.lines {
+            if let Some(label) = labels.remove(&line.key) {
+                line.label = label;
+            }
+        }
+        for key in order {
+            if let Some(label) = labels.remove(&key) {
+                self.lines.push(Line {
+                    key,
+                    label,
+                    points: VecDeque::new(),
+                });
+            }
+        }
+        let dt = now - self.before.0;
+        let start = now - SPAN_SECS;
+        self.lines.retain_mut(|line| {
+            let points = &mut line.points;
+            // The clock was set back.
+            while points.back().is_some_and(|p| p.0 > now) {
+                points.pop_back();
+            }
+            let value = values.get(&line.key);
+            if let Some(value) = value {
+                if !self.rate {
+                    points.push_back((now, *value));
+                } else if let Some(last) = self.before.1.get(&line.key).filter(|_| dt > 0.0) {
+                    points.push_back((now, ((value - last) / dt).max(0.0)));
+                }
+            }
+            // One before the span stays, for the line that enters it.
+            while points.len() > MAX_POINTS || points.get(1).is_some_and(|p| p.0 < start) {
+                points.pop_front();
+            }
+            value.is_some() || points.back().is_some_and(|p| p.0 >= start)
+        });
+        self.before = (now, values);
+    }
+
+    fn series(&self) -> Vec<Series> {
+        let series = self.lines.iter().map(|l| Series {
+            key: l.key.clone(),
+            label: l.label.clone(),
+            points: l.points.iter().copied().collect(),
+        });
+        series.collect()
+    }
+}
+
+/// A counter's title, unit and value.
+type Counter = (&'static str, &'static str, fn(&Metrics) -> Option<u64>);
+
+const COUNTERS: [Counter; 5] = [
+    ("Allocations", "/s", |m| m.memory.map(|m| m.allocations)),
+    ("Allocated", "B/s", |m| m.memory.map(|m| m.allocated_bytes)),
+    ("Loop Iterations", "/s", |m| {
+        driver(m).map(|d| d.loop_iterations)
+    }),
+    ("Queries", "/s", |m| driver(m).map(|d| d.queries)),
+    ("Query Wakes", "/s", |m| driver(m).map(|d| d.query_wakes)),
+];
+
+/// The latest sample, and the charts' lines up to it. A sample can be large,
+/// so of those before it only the lines' points are kept.
 pub struct History {
-    samples: VecDeque<Metrics>,
-    charted: FieldMask,
+    latest: Option<Metrics>,
+    heap: Lines,
+    counters: [Lines; COUNTERS.len()],
+    links: Ways,
+    webrtc: Ways,
+    swarms: Ways,
+    latency: Lines,
 }
 
 impl Default for History {
     fn default() -> History {
         History {
-            samples: VecDeque::new(),
-            charted: FieldMask::parse(&CHARTED).unwrap_or_default(),
+            latest: None,
+            heap: Lines::new(false),
+            counters: std::array::from_fn(|_| Lines::new(true)),
+            links: Ways::default(),
+            webrtc: Ways::default(),
+            swarms: Ways::default(),
+            latency: Lines::new(false),
         }
     }
+}
+
+/// Bytes a second read, and written.
+struct Ways {
+    read: Lines,
+    written: Lines,
+}
+
+impl Default for Ways {
+    fn default() -> Ways {
+        Ways {
+            read: Lines::new(true),
+            written: Lines::new(true),
+        }
+    }
+}
+
+impl Ways {
+    fn push(&mut self, now: f64, samples: impl Fn(Way) -> Vec<Sample>) {
+        self.read.push(now, samples(Way::In));
+        self.written.push(now, samples(Way::Out));
+    }
+}
+
+fn driver(m: &Metrics) -> Option<DriverMetrics> {
+    m.node.as_ref().and_then(|n| n.driver)
 }
 
 fn seconds(m: &Metrics) -> f64 {
@@ -178,7 +301,14 @@ fn swarm_bytes(m: &Metrics, way: Way) -> Vec<Sample> {
     let Some(runner) = m.node.as_ref().and_then(|n| n.runner.as_ref()) else {
         return Vec::new();
     };
-    let mut labels = BTreeMap::new();
+    let mut sums = BTreeMap::new();
+    for c in runner.peers.iter().flat_map(|p| &p.channels) {
+        let count = c.metrics.as_ref().and_then(|m| match way {
+            Way::In => m.read.as_ref(),
+            Way::Out => m.write.as_ref(),
+        });
+        *sums.entry(c.swarm).or_insert(0.0) += count.map_or(0.0, |c| c.count as f64);
+    }
     let mut samples = Vec::new();
     for s in &runner.swarms {
         let label = if s.label.is_empty() {
@@ -186,42 +316,62 @@ fn swarm_bytes(m: &Metrics, way: Way) -> Vec<Sample> {
         } else {
             s.label.clone()
         };
-        labels.insert(s.swarm, label.clone());
-        samples.push(sample(s.swarm.to_string(), label, 0.0));
+        let bytes = sums.remove(&s.swarm).unwrap_or(0.0);
+        samples.push(sample(s.swarm.to_string(), label, bytes));
     }
-    for c in runner.peers.iter().flat_map(|p| &p.channels) {
-        let label = labels
-            .get(&c.swarm)
-            .cloned()
-            .unwrap_or_else(|| format!("Swarm {}", c.swarm));
-        let count = c.metrics.as_ref().and_then(|m| match way {
-            Way::In => m.read.as_ref(),
-            Way::Out => m.write.as_ref(),
-        });
-        let count = count.map_or(0, |c| c.count);
-        samples.push(sample(c.swarm.to_string(), label, count as f64));
+    for (swarm, bytes) in sums {
+        let label = format!("Swarm {swarm}");
+        samples.push(sample(swarm.to_string(), label, bytes));
     }
     samples
 }
 
+fn heap(m: &Metrics) -> Vec<Sample> {
+    let Some(m) = m.memory else { return Vec::new() };
+    let mut heap = vec![
+        sample("live", "Live", m.live_bytes as f64),
+        sample("peak", "Peak", m.peak_bytes as f64),
+    ];
+    if m.linear_memory_bytes > 0 {
+        let bytes = m.linear_memory_bytes as f64;
+        heap.push(sample("linear", "Linear memory", bytes));
+    }
+    heap
+}
+
+/// The mock streams' latencies, in seconds.
+fn latencies(m: &Metrics) -> Vec<Sample> {
+    let readers = m.debug.iter().flat_map(|d| &d.readers);
+    readers
+        .filter_map(|r| {
+            let label = match r.id {
+                Some(id) => format!("Stream {id}"),
+                None => format!("Listing {}", r.listing_id),
+            };
+            let key = format!("{}/{}", hex(&r.network_key), r.listing_id);
+            Some(sample(key, label, r.latency? as f64 / 1e9))
+        })
+        .collect()
+}
+
 impl History {
     pub fn push(&mut self, m: Metrics) {
-        if let Some(last) = self.samples.back_mut() {
-            last.retain(&self.charted);
+        let now = seconds(&m);
+        self.heap.push(now, heap(&m));
+        for ((.., read), lines) in COUNTERS.iter().zip(&mut self.counters) {
+            let value = read(&m).map(|v| sample("", "", v as f64));
+            lines.push(now, value.into_iter().collect());
         }
-        let start = seconds(&m) - SPAN_SECS;
-        self.samples.push_back(m);
-        // One before the span, for the line that enters it.
-        while self.samples.len() > MAX_SAMPLES
-            || self.samples.get(1).is_some_and(|m| seconds(m) < start)
-        {
-            self.samples.pop_front();
-        }
+        self.links.push(now, |way| link_bytes(&m, way, |_| true));
+        self.webrtc.push(now, |way| link_bytes(&m, way, is_webrtc));
+        self.swarms.push(now, |way| swarm_bytes(&m, way));
+        self.latency.push(now, latencies(&m));
+        self.latest = Some(m);
     }
 
     /// The last sample, whole.
     pub fn latest(&self) -> Option<&Metrics> {
-        self.samples.back()
+        self.latest.as_ref()
     }
 
     /// The last sample's time in Unix seconds, where the charts end.
@@ -229,98 +379,16 @@ impl History {
         self.latest().map_or(0.0, seconds)
     }
 
-    /// A line per key, in the order they first appear, each labelled from
-    /// the last sample that has it: its values, or its growth per second
-    /// between samples that follow each other and both have it. Samples of
-    /// one key add up. Counters only grow, so a fall is a restart or
-    /// something that left the sum, and reads as 0.
-    fn lines(&self, rate: bool, read: impl Fn(&Metrics) -> Vec<Sample>) -> Vec<Series> {
-        let mut lines: Vec<Series> = Vec::new();
-        let mut before: (f64, BTreeMap<String, f64>) = Default::default();
-        for m in &self.samples {
-            let (now, mut values, mut labels) = (seconds(m), BTreeMap::new(), Vec::new());
-            for s in read(m) {
-                *values.entry(s.key.clone()).or_insert(0.0) += s.value;
-                labels.push((s.key, s.label));
-            }
-            for (key, label) in labels {
-                match lines.iter_mut().find(|l| l.key == key) {
-                    Some(line) => line.label = label,
-                    None => lines.push(Series {
-                        key,
-                        label,
-                        points: Vec::new(),
-                    }),
-                }
-            }
-            let dt = now - before.0;
-            for line in &mut lines {
-                let Some(value) = values.get(&line.key) else {
-                    continue;
-                };
-                if !rate {
-                    line.points.push((now, *value));
-                } else if let Some(last) = before.1.get(&line.key).filter(|_| dt > 0.0) {
-                    line.points.push((now, ((value - last) / dt).max(0.0)));
-                }
-            }
-            before = (now, values);
-        }
-        lines
-    }
-
-    /// One counter's rate; nothing where no sample has it.
-    fn rate(
-        &self,
-        title: &str,
-        unit: &'static str,
-        read: impl Fn(&Metrics) -> Option<u64>,
-    ) -> Option<Chart> {
-        let series = self.lines(true, |m| {
-            let value = read(m).map(|v| sample("", "", v as f64));
-            value.into_iter().collect()
-        });
-        (!series.is_empty()).then(|| chart(title, unit, series))
-    }
-
-    fn links(&self, title: &str, way: Way, pick: fn(&LinkInfo) -> bool) -> Chart {
-        chart(title, "B/s", self.lines(true, |m| link_bytes(m, way, pick)))
-    }
-
     /// The heap, where the node counts it, the driver's work and the links.
     pub fn activity(&self) -> Tab {
-        let heap = self.lines(false, |m| {
-            let Some(m) = m.memory else { return Vec::new() };
-            let mut heap = vec![
-                sample("live", "Live", m.live_bytes as f64),
-                sample("peak", "Peak", m.peak_bytes as f64),
-            ];
-            if m.linear_memory_bytes > 0 {
-                let bytes = m.linear_memory_bytes as f64;
-                heap.push(sample("linear", "Linear memory", bytes));
-            }
-            heap
-        });
-        let driver = |m: &Metrics| m.node.as_ref().and_then(|n| n.driver);
-        let mut charts = Vec::new();
-        if !heap.is_empty() {
-            charts.push(chart("Heap", "B", heap));
-        }
-        charts.extend(
-            [
-                self.rate("Allocations", "/s", |m| m.memory.map(|m| m.allocations)),
-                self.rate("Allocated", "B/s", |m| m.memory.map(|m| m.allocated_bytes)),
-                self.rate("Loop Iterations", "/s", |m| {
-                    driver(m).map(|d| d.loop_iterations)
-                }),
-                self.rate("Queries", "/s", |m| driver(m).map(|d| d.queries)),
-                self.rate("Query Wakes", "/s", |m| driver(m).map(|d| d.query_wakes)),
-            ]
+        let counters = COUNTERS.iter().zip(&self.counters);
+        let mut charts: Vec<_> = [chart("Heap", "B", &self.heap)]
             .into_iter()
-            .flatten(),
-        );
-        charts.push(self.links("Link Read", Way::In, |_| true));
-        charts.push(self.links("Link Write", Way::Out, |_| true));
+            .chain(counters.map(|((title, unit, _), lines)| chart(title, unit, lines)))
+            .filter(|c| !c.series.is_empty())
+            .collect();
+        charts.push(chart("Link Read", "B/s", &self.links.read));
+        charts.push(chart("Link Write", "B/s", &self.links.written));
         Tab {
             charts,
             ..Tab::default()
@@ -329,19 +397,15 @@ impl History {
 
     /// A chart per swarm: its data in, and out.
     pub fn swarms(&self) -> Tab {
-        let mut out: BTreeMap<String, Vec<Point>> = self
-            .lines(true, |m| swarm_bytes(m, Way::Out))
-            .into_iter()
-            .map(|s| (s.key, s.points))
-            .collect();
+        let written = self.swarms.written.series().into_iter();
+        let mut out: BTreeMap<String, Vec<Point>> = written.map(|s| (s.key, s.points)).collect();
         let line = |key: &str, label: &str, points| Series {
             key: key.into(),
             label: label.into(),
             points,
         };
-        let charts = self
-            .lines(true, |m| swarm_bytes(m, Way::In))
-            .into_iter()
+        let read = self.swarms.read.series().into_iter();
+        let charts = read
             .map(|s| Chart {
                 title: s.label,
                 unit: "B/s",
@@ -361,22 +425,10 @@ impl History {
 
     /// The mock streams this node writes and reads.
     pub fn mock_streams(&self) -> Tab {
-        let latency = self.lines(false, |m| {
-            let readers = m.debug.iter().flat_map(|d| &d.readers);
-            readers
-                .filter_map(|r| {
-                    let label = match r.id {
-                        Some(id) => format!("Stream {id}"),
-                        None => format!("Listing {}", r.listing_id),
-                    };
-                    let key = format!("{}/{}", hex(&r.network_key), r.listing_id);
-                    Some(sample(key, label, r.latency? as f64 / 1e9))
-                })
-                .collect()
-        });
         let mut tab = Tab::default();
-        if !latency.is_empty() {
-            tab.charts.push(chart("Reader Latency", "s", latency));
+        let latency = chart("Reader Latency", "s", &self.latency);
+        if !latency.series.is_empty() {
+            tab.charts.push(latency);
         }
         let Some(debug) = self.latest().and_then(|m| m.debug.as_ref()) else {
             return tab;
@@ -442,7 +494,7 @@ impl History {
             ("Messages received", grouped(sum(|m| m.read_count))),
             ("Messages sent", grouped(sum(|m| m.write_count))),
         ];
-        if let Some(d) = m.node.as_ref().and_then(|n| n.driver) {
+        if let Some(d) = driver(m) {
             rows.extend([
                 ("Connections made", grouped(d.webrtc_connections)),
                 ("Connections opened", grouped(d.webrtc_opened)),
@@ -451,8 +503,8 @@ impl History {
         }
         Tab {
             charts: vec![
-                self.links("Sent", Way::Out, is_webrtc),
-                self.links("Received", Way::In, is_webrtc),
+                chart("Sent", "B/s", &self.webrtc.written),
+                chart("Received", "B/s", &self.webrtc.read),
             ],
             tables: vec![Table {
                 title: "",
@@ -463,12 +515,12 @@ impl History {
     }
 }
 
-fn chart(title: &str, unit: &'static str, series: Vec<Series>) -> Chart {
+fn chart(title: &str, unit: &'static str, lines: &Lines) -> Chart {
     Chart {
         key: title.into(),
         title: title.into(),
         unit,
-        series,
+        series: lines.series(),
         mirror: false,
     }
 }
@@ -546,37 +598,53 @@ pub fn ticks(low: f64, high: f64) -> Vec<f64> {
     (first..=last).map(|i| i as f64 * step).collect()
 }
 
-/// A part of a message, for reading.
-#[derive(Debug, PartialEq, Eq)]
+/// A part of a message, for reading. A branch's entries are made when they
+/// are first read, as a message can have many that nobody opens.
 pub enum Node {
     Unset,
-    Leaf {
-        text: String,
-        json: String,
-    },
-    Branch {
-        list: bool,
-        entries: Vec<(String, Rc<Node>)>,
-    },
+    Leaf { text: String, json: String },
+    Branch(Branch),
+}
+
+pub struct Branch {
+    /// How many a list has; `None` for a message.
+    list: Option<usize>,
+    /// What the entries are made of, until they are.
+    value: Cell<Option<(Value, Kind)>>,
+    entries: OnceCell<Vec<(String, Rc<Node>)>>,
 }
 
 impl Node {
+    fn branch(list: Option<usize>, value: Value, kind: &Kind) -> Node {
+        Node::Branch(Branch {
+            list,
+            value: Cell::new(Some((value, kind.clone()))),
+            entries: OnceCell::new(),
+        })
+    }
+
+    /// Whether there are entries.
+    pub fn opens(&self) -> bool {
+        matches!(self, Node::Branch(b) if b.list != Some(0))
+    }
+
     pub fn entries(&self) -> &[(String, Rc<Node>)] {
-        match self {
-            Node::Branch { entries, .. } => entries,
-            _ => &[],
-        }
+        let Node::Branch(b) = self else { return &[] };
+        b.entries.get_or_init(|| match b.value.take() {
+            Some((Value::Message(m), _)) => fields(m),
+            Some((Value::List(values), kind)) => {
+                let nodes = values.into_iter().map(|v| Rc::new(value_node(v, &kind)));
+                nodes.enumerate().map(|(i, n)| (i.to_string(), n)).collect()
+            }
+            _ => Vec::new(),
+        })
     }
 
     pub fn text(&self) -> String {
         match self {
             Node::Unset => "unset".into(),
             Node::Leaf { text, .. } => text.clone(),
-            Node::Branch {
-                list: true,
-                entries,
-            } => format!("[{}]", entries.len()),
-            Node::Branch { .. } => "{…}".into(),
+            Node::Branch(b) => b.list.map_or_else(|| "{…}".into(), |n| format!("[{n}]")),
         }
     }
 
@@ -592,11 +660,11 @@ impl Node {
         let (list, entries) = match self {
             Node::Unset => return out.push_str("null"),
             Node::Leaf { json, .. } => return out.push_str(json),
-            Node::Branch { list, entries } => (*list, entries),
+            Node::Branch(b) => (b.list.is_some(), self.entries()),
         };
         let mut separator = "";
         out.push(if list { '[' } else { '{' });
-        for (name, node) in entries.iter().filter(|(_, n)| **n != Node::Unset) {
+        for (name, node) in entries.iter().filter(|(_, n)| !matches!(**n, Node::Unset)) {
             let _ = write!(out, "{separator}\n{:1$}", "", depth * 2);
             if !list {
                 let _ = write!(out, "{}: ", quoted(name));
@@ -648,33 +716,37 @@ impl Schema {
         let message = self.0.as_ref().and_then(|desc| {
             DynamicMessage::decode(desc.clone(), m.encode_to_vec().as_slice()).ok()
         });
-        message.map_or(Node::Unset, |m| message_node(&m))
+        message.map_or(Node::Unset, message_node)
     }
 }
 
-fn message_node(m: &DynamicMessage) -> Node {
+fn message_node(m: DynamicMessage) -> Node {
     let desc = m.descriptor();
     // An optional scalar.
     if desc.full_name().starts_with("google.protobuf.")
         && let Some(field) = desc.get_field_by_name("value")
     {
-        return value_node(&m.get_field(&field), &field.kind());
+        return value_node(m.get_field(&field).into_owned(), &field.kind());
     }
+    Node::branch(None, Value::Message(m), &Kind::Message(desc))
+}
+
+/// Every field of `m`, in the schema's order.
+fn fields(mut m: DynamicMessage) -> Vec<(String, Rc<Node>)> {
+    let desc = m.descriptor();
     let fields = desc.fields().map(|f| {
         let node = if f.supports_presence() && !m.has_field(&f) {
             Node::Unset
         } else {
-            value_node(&m.get_field(&f), &f.kind())
+            let value = mem::replace(m.get_field_mut(&f), Value::Bool(false));
+            value_node(value, &f.kind())
         };
         (f.json_name().to_owned(), Rc::new(node))
     });
-    Node::Branch {
-        list: false,
-        entries: fields.collect(),
-    }
+    fields.collect()
 }
 
-fn value_node(value: &Value, kind: &Kind) -> Node {
+fn value_node(value: Value, kind: &Kind) -> Node {
     let number = |text: String| Node::Leaf {
         json: text.clone(),
         text,
@@ -689,12 +761,12 @@ fn value_node(value: &Value, kind: &Kind) -> Node {
         Value::U32(v) => number(v.to_string()),
         Value::I64(v) => string(v.to_string()),
         Value::U64(v) => string(v.to_string()),
-        Value::F32(v) => float(f64::from(*v)),
-        Value::F64(v) => float(*v),
-        Value::String(v) => number(quoted(v)),
+        Value::F32(v) => float(f64::from(v)),
+        Value::F64(v) => float(v),
+        Value::String(v) => number(quoted(&v)),
         Value::EnumNumber(v) => {
             let name = match kind {
-                Kind::Enum(e) => e.get_value(*v).map(|v| v.name().to_owned()),
+                Kind::Enum(e) => e.get_value(v).map(|v| v.name().to_owned()),
                 _ => None,
             };
             name.map_or_else(|| number(v.to_string()), string)
@@ -703,19 +775,12 @@ fn value_node(value: &Value, kind: &Kind) -> Node {
             text: match v.get(..BYTES_SHOWN).filter(|_| v.len() > BYTES_SHOWN) {
                 Some(start) => format!("{}… ({} B)", hex(start), v.len()),
                 None if v.is_empty() => "empty".into(),
-                None => hex(v),
+                None => hex(&v),
             },
-            json: quoted(&hex(v)),
+            json: quoted(&hex(&v)),
         },
         Value::Message(m) => message_node(m),
-        Value::List(values) => Node::Branch {
-            list: true,
-            entries: values
-                .iter()
-                .enumerate()
-                .map(|(i, v)| (i.to_string(), Rc::new(value_node(v, kind))))
-                .collect(),
-        },
+        Value::List(ref values) => Node::branch(Some(values.len()), value, kind),
         // The metrics have none.
         Value::Map(_) => Node::Unset,
     }
@@ -995,20 +1060,42 @@ mod tests {
     }
 
     #[test]
-    fn the_history_is_bounded_and_only_the_latest_sample_is_whole() {
-        let mut h = history((0..1000).map(|s| Metrics {
-            chat: Some(Default::default()),
-            ..allocations(s, s.cast_unsigned())
-        }));
-        assert!(h.samples.len() <= MAX_SAMPLES);
-        assert!(h.samples[0].chat.is_none() && h.samples[0].memory.is_some());
-        assert!(h.latest().unwrap().chat.is_some());
+    fn the_history_is_bounded() {
+        let line = |h: &History| points(&find(&h.activity(), "Allocations").series[0]);
+        let mut h = history((0..1000).map(|s| allocations(s, s.cast_unsigned())));
+        assert_eq!(line(&h).len(), MAX_POINTS);
         // A pause: what is left is in the span, and the line into it.
-        h.push(allocations(1000 + 200, 0));
-        let start = h.end() - SPAN_SECS;
-        assert!(h.samples.iter().filter(|m| seconds(m) < start).count() <= 1);
-        h.push(allocations(9000, 0));
-        assert_eq!(h.samples.len(), 2);
+        h.push(allocations(1200, 2000));
+        let left = line(&h);
+        assert_eq!((left[0].0, left.last().unwrap().0), (959, 1200));
+        h.push(allocations(9000, 2000));
+        assert_eq!(line(&h), [(1200, 1001.0 / 201.0), (9000, 0.0)]);
+    }
+
+    #[test]
+    fn a_line_goes_once_its_points_have() {
+        let a = |read| link(&[0xaa], LinkKind::Tcp, read);
+        let mut h = history([
+            linked(0, vec![a(0)]),
+            linked(1, vec![a(9)]),
+            linked(241, vec![]),
+        ]);
+        assert_eq!(find(&h.activity(), "Link Read").series.len(), 1);
+        h.push(linked(242, vec![]));
+        assert!(find(&h.activity(), "Link Read").series.is_empty());
+        // One too short-lived for a rate goes with its sample.
+        h.push(linked(243, vec![a(0)]));
+        assert_eq!(find(&h.activity(), "Link Read").series.len(), 1);
+        h.push(linked(244, vec![]));
+        assert!(find(&h.activity(), "Link Read").series.is_empty());
+    }
+
+    #[test]
+    fn a_clock_set_back_leaves_no_later_points() {
+        let samples = [(100, 0), (101, 10), (102, 20), (50, 30), (51, 45)];
+        let h = history(samples.map(|(s, n)| allocations(s, n)));
+        let tab = h.activity();
+        assert_eq!(points(&find(&tab, "Allocations").series[0]), [(51, 15.0)]);
     }
 
     #[test]

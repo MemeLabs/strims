@@ -44,8 +44,8 @@ fn sync(list: &gio::ListStore, entries: &Entries) {
     let mut at = 0;
     for (name, node) in entries {
         let kept = with_item(list.item(at), |item| {
-            let open = !item.node.borrow().entries().is_empty();
-            if item.name != *name || open == node.entries().is_empty() {
+            let opens = item.node.borrow().opens();
+            if item.name != *name || opens != node.opens() {
                 return false;
             }
             item.node.replace(node.clone());
@@ -99,7 +99,7 @@ impl Tree {
         let model = gtk::TreeListModel::new(root.clone(), false, false, |object| {
             with_item(Some(object.clone()), |item| {
                 let node = item.node.borrow().clone();
-                (!node.entries().is_empty()).then(|| {
+                node.opens().then(|| {
                     let children = item.children.get_or_init(store);
                     sync(children, node.entries());
                     children.clone().upcast()
