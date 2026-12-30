@@ -96,6 +96,25 @@ pub const STORIES: &[Story] = &[
     story("Chat/Emoji", PANE, |w, p| {
         emote_menu(w, p, Topic::Whisper(fixtures::peer_key("jbpratt")), "hand")
     }),
+    story("Chat/Emoji Tones", PANE, |w, p| {
+        let (_, panel) = chat(w, p, World::Full);
+        panel.open_whispers(fixtures::peer_key("jbpratt"), "jbpratt");
+        let w = w.clone();
+        Box::new(move || {
+            let menu = find::<gtk::MenuButton>(&w, &|b| b.is_mapped());
+            let Some(menu) = menu else { return };
+            menu.popup();
+            let tones = menu.popover();
+            let tones = tones.and_then(|p| find::<gtk::ToggleButton>(&p, &|_| true));
+            let Some(tones) = tones else { return };
+            let ready = tones.clone();
+            once(move || ready.height() > 0, move || tones.set_active(true))();
+        })
+    }),
+    story("Chat/Emoji Long Name", PANE, |w, p| {
+        let whispers = Topic::Whisper(fixtures::peer_key("jbpratt"));
+        emote_menu(w, p, whispers, "thumb crossed")
+    }),
     story("Chat/Emoji None Found", PANE, |w, p| {
         emote_menu(w, p, Topic::Whisper(fixtures::peer_key("jbpratt")), "zzzz")
     }),

@@ -8,7 +8,8 @@
 .emote-menu button { min-width: 24px; min-height: 24px; padding: 4px; }
 .emote-menu .cell { padding: 0; min-width: 0; min-height: 0; border-radius: 6px; font-weight: normal; }
 .emote-menu .emoji { font-size: 22px; }
-.emote-menu .tone, .emote-menu .tone > button { font-size: 18px; padding: 2px 4px; }
+.emote-menu .tone { font-size: 18px; padding: 2px 4px; }
+.emote-menu .tones { background: var(--popover-bg-color); border-radius: 6px; box-shadow: 0 1px 6px alpha(black, 0.5); }
 .emote-menu .current { color: var(--strims-orange); }
 .emote-menu .preview { min-height: 48px; border-top: 1px solid alpha(currentColor, 0.15); }
 .swatch { min-width: 18px; min-height: 18px; padding: 0; border-radius: 9999px; }

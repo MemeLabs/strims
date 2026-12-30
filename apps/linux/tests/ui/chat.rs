@@ -36,6 +36,11 @@ pub const TESTS: &[Test] = &[
     ("emotes_are_picked", emotes_are_picked),
     ("emotes_are_picked_with_keys", emotes_are_picked_with_keys),
     ("emoji_have_skin_tones", emoji_have_skin_tones),
+    ("a_long_name_is_cut", a_long_name_is_cut),
+    (
+        "a_press_beside_the_emotes_closes_them",
+        a_press_beside_the_emotes_closes_them,
+    ),
     (
         "whispers_are_deleted_from_a_menu",
         whispers_are_deleted_from_a_menu,
@@ -706,19 +711,111 @@ fn emoji_have_skin_tones(app: &adw::Application) {
     shell.chat().open_whispers(peer_key("jbpratt"), "jbpratt");
     let (_, menu) = open_emotes(&window, "Emoji");
     assert!(cell(&menu, "PEPE").is_none(), "whispers have no emotes");
-    let tones = find::<gtk::MenuButton>(&menu, &|_| true).unwrap();
-    tones.popup();
-    let tones = tones.popover().unwrap();
-    get::<gtk::Button>(&tones, "a tone", |b| {
-        b.tooltip_text().as_deref() == Some("Dark")
-    })
-    .emit_clicked();
+    pick_tone(&menu, "Dark");
     let saved = until("it is saved", || {
         called::<strims_proto::chat::v1::SetUiConfigRequest>(&calls, "SetUIConfig").pop()
     });
     let config = saved.ui_config.unwrap();
     assert_eq!(config.emoji_skin_tone, "\u{1f3ff}");
     assert_eq!(config.max_lines, 1024, "the rest stays");
+    window.destroy();
+}
+
+fn a_press_beside_the_emotes_closes_them(app: &adw::Application) {
+    let (window, shell, _) = session(app, 1372, 900);
+    shell
+        .chat()
+        .open_room(network_key(1), ROOM_KEY.to_vec(), "test");
+    focus_window(&window);
+    let button = get::<gtk::MenuButton>(&window, "Emotes", |b| {
+        b.tooltip_text().as_deref() == Some("Emotes")
+    });
+    let popover = button.popover().unwrap();
+    let away = || {
+        click_at(400.0, 400.0);
+        until("the menu closes", || (!popover.is_visible()).then_some(()));
+    };
+    let open = || {
+        let at = button.compute_bounds(&window).unwrap().center();
+        click_at(at.x(), at.y());
+        until("the menu", || {
+            let grid = find::<gtk::Fixed>(&popover, &|_| true)?;
+            (grid.height() > 1000).then_some(())
+        });
+        settle(300);
+    };
+    open();
+    away();
+
+    // Its tones shown and closed again, each way they are.
+    let tones = || find::<gtk::Button>(&popover, &|b| b.tooltip_text().as_deref() == Some("Dark"));
+    let shown = || tones().is_some_and(|b| b.is_mapped());
+    let press_on = |w: gtk::Widget| {
+        let native = w.native().unwrap();
+        let popup = native
+            .surface()
+            .unwrap()
+            .downcast::<gtk::gdk::Popup>()
+            .unwrap();
+        let (dx, dy) = native.surface_transform();
+        let at = w.compute_bounds(&native).unwrap().center();
+        #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+        click_at(
+            at.x() + dx as f32 + popup.position_x() as f32,
+            at.y() + dy as f32 + popup.position_y() as f32,
+        );
+    };
+    let press = |tip: &str| {
+        press_on(get(&popover, tip, |w: &gtk::Widget| {
+            w.tooltip_text().as_deref() == Some(tip)
+        }));
+    };
+    for close in ["Skin tone", "Dark", "Escape", "Beside"] {
+        open();
+        press("Skin tone");
+        until("the tones", || shown().then_some(()));
+        settle(300);
+        match close {
+            "Escape" => {
+                xdo(&["key", close]);
+            }
+            "Beside" => {
+                press_on(
+                    find::<gtk::SearchEntry>(&popover, &|_| true)
+                        .unwrap()
+                        .upcast(),
+                );
+            }
+            tip => press(tip),
+        }
+        until("they close", || (!shown()).then_some(()));
+        settle(300);
+        assert!(popover.is_visible(), "the menu stays after {close}");
+        away();
+    }
+    window.destroy();
+}
+
+/// A real click, on a window at the display's corner.
+fn click_at(x: f32, y: f32) {
+    let (x, y) = (x.round().to_string(), y.round().to_string());
+    xdo(&["mousemove", &x, &y]);
+    xdo(&["click", "1"]);
+}
+
+fn a_long_name_is_cut(app: &adw::Application) {
+    let (window, shell, _) = session(app, 1372, 900);
+    shell.chat().open_whispers(peer_key("jbpratt"), "jbpratt");
+    let (_, menu) = open_emotes(&window, "Emoji");
+    let width = menu.width();
+    let name = "hand with index finger and thumb crossed";
+    search_emotes(&menu, name);
+    until("it is found", || cell(&menu, name).map(|_| ()));
+    let label = get::<gtk::Label>(&menu, "its name", |l| l.label() == name);
+    until("it is cut", || {
+        (label.width() > 100 && label.layout().is_ellipsized()).then_some(())
+    });
+    assert_eq!(menu.width(), width);
     window.destroy();
 }
 
@@ -980,9 +1077,9 @@ fn whispers_follow_the_peer(app: &adw::Application) {
 }
 
 fn pick_tone(menu: &gtk::Popover, tone: &str) {
-    let tones = find::<gtk::MenuButton>(menu, &|_| true).unwrap();
-    tones.popup();
-    get::<gtk::Button>(&tones.popover().unwrap(), "a tone", |b| {
+    let tones = find::<gtk::ToggleButton>(menu, &|_| true).unwrap();
+    tones.set_active(true);
+    get::<gtk::Button>(menu, "a tone", |b| {
         b.tooltip_text().as_deref() == Some(tone)
     })
     .emit_clicked();

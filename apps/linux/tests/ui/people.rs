@@ -729,24 +729,6 @@ fn closed_dialogs_are_freed(app: &adw::Application) {
     assert!(leaks.is_empty(), "leaked: {leaks:?}");
 }
 
-/// Runs xdotool, the main loop running meanwhile.
-fn xdo(args: &[&str]) {
-    let mut child = Killed(Command::new("xdotool").args(args).spawn().unwrap());
-    let status = RefCell::new(&mut child.0);
-    until("xdotool", || status.borrow_mut().try_wait().unwrap());
-    settle(50);
-}
-
-/// Gives the window the display's keys: without a window manager they go to
-/// the one under the pointer.
-fn focus_window(window: &adw::ApplicationWindow) {
-    until("the window shows", || window.is_mapped().then_some(()));
-    settle(300);
-    let (x, y) = (window.width() / 2, window.height() - 10);
-    xdo(&["mousemove", &x.to_string(), &y.to_string()]);
-    until("the window is active", || window.is_active().then_some(()));
-}
-
 /// The middle of a widget on the display: the window is at its corner.
 fn middle(window: &adw::ApplicationWindow, w: &impl IsA<gtk::Widget>) -> (i32, i32) {
     let at = w.compute_bounds(window).unwrap().center();

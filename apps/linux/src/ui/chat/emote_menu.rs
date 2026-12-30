@@ -162,7 +162,8 @@ struct Inner {
     undrawn: RefCell<VecDeque<(glib::WeakRef<adw::Bin>, Rc<Emote>)>>,
     drawing: Cell<bool>,
     search: gtk::SearchEntry,
-    tone_button: gtk::MenuButton,
+    tone_button: gtk::ToggleButton,
+    tone_label: gtk::Label,
     nav: gtk::Box,
     scroll: gtk::ScrolledWindow,
     grid: gtk::Fixed,
@@ -197,7 +198,12 @@ impl Menu {
             .hexpand(true)
             .build();
         search.update_property(&[gtk::accessible::Property::Label(find)]);
-        let tone_button = gtk::MenuButton::builder()
+        let tone_label = gtk::Label::new(None);
+        let tone_face = gtk::Box::builder().spacing(4).build();
+        tone_face.append(&tone_label);
+        tone_face.append(&gtk::Image::from_icon_name("pan-down-symbolic"));
+        let tone_button = gtk::ToggleButton::builder()
+            .child(&tone_face)
             .tooltip_text("Skin tone")
             .css_classes(["flat", "tone"])
             .build();
@@ -249,6 +255,7 @@ impl Menu {
             drawing: Cell::new(false),
             search,
             tone_button,
+            tone_label,
             nav,
             scroll,
             grid,
@@ -262,10 +269,10 @@ impl Menu {
             pending: Cell::new(false),
             click: RefCell::default(),
         }));
-        menu.add_tones();
+        let over = menu.add_tones(&content);
         menu.connect(&content);
         menu.fill();
-        popover.set_child(Some(&content));
+        popover.set_child(Some(&over));
         menu.0.search.grab_focus();
         menu
     }
@@ -378,12 +385,17 @@ impl Menu {
 
     // The skin tones.
 
-    fn add_tones(&self) {
-        let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        let popover = gtk::Popover::builder()
-            .child(&list)
-            .has_arrow(false)
+    /// Puts the list of tones over the menu's `content`, under its button. A
+    /// popover's would leave the menu open to presses beside it.
+    fn add_tones(&self, content: &gtk::Box) -> gtk::Overlay {
+        let list = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .halign(gtk::Align::End)
+            .valign(gtk::Align::Start)
+            .visible(false)
+            .css_classes(["tones"])
             .build();
+        let button = &self.0.tone_button;
         for (tone, name) in TONES {
             let choice = gtk::Button::builder()
                 .label(format!("👋{tone}"))
@@ -391,24 +403,73 @@ impl Menu {
                 .css_classes(["flat", "tone"])
                 .build();
             choice.update_property(&[gtk::accessible::Property::Label(name)]);
-            let (ctx, popover) = (self.0.ctx.clone(), popover.downgrade());
+            let (ctx, button) = (self.0.ctx.clone(), button.downgrade());
             choice.connect_clicked(move |_| {
-                if let Some(popover) = popover.upgrade() {
-                    popover.popdown();
+                if let Some(button) = button.upgrade() {
+                    button.grab_focus();
+                    button.set_active(false);
                 }
                 prefs::save(&ctx, |c| tone.clone_into(&mut c.emoji_skin_tone));
             });
             list.append(&choice);
         }
-        self.0.tone_button.set_popover(Some(&popover));
+        button.update_state(&[gtk::accessible::State::Expanded(Some(false))]);
+        button.connect_toggled({
+            let list = list.clone();
+            move |button| {
+                let open = button.is_active();
+                list.set_margin_top(button.height());
+                list.set_visible(open);
+                button.update_state(&[gtk::accessible::State::Expanded(Some(open))]);
+                if open {
+                    list.child_focus(gtk::DirectionType::TabForward);
+                }
+            }
+        });
+
+        let over = gtk::Overlay::builder().child(content).build();
+        over.add_overlay(&list);
+        let press = gtk::GestureClick::builder()
+            .button(0)
+            .propagation_phase(gtk::PropagationPhase::Capture)
+            .build();
+        press.connect_pressed({
+            let button = button.downgrade();
+            move |press, _, x, y| {
+                let (Some(over), Some(button)) = (press.widget(), button.upgrade()) else {
+                    return;
+                };
+                let at = over.pick(x, y, gtk::PickFlags::DEFAULT);
+                let within =
+                    |w: &gtk::Widget| at.as_ref().is_some_and(|at| at == w || at.is_ancestor(w));
+                if !within(list.upcast_ref()) && !within(button.upcast_ref()) {
+                    button.set_active(false);
+                }
+            }
+        });
+        over.add_controller(press);
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let button = button.downgrade();
+        keys.connect_key_pressed(move |_, key, _, _| {
+            let open = button.upgrade().filter(|b| b.is_active());
+            if let Some(button) = open.filter(|_| key == gdk::Key::Escape) {
+                button.grab_focus();
+                button.set_active(false);
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        over.add_controller(keys);
         self.draw_tone();
+        over
     }
 
     fn draw_tone(&self) {
         let tone = self.0.tone.borrow();
         let known = TONES.iter().find(|(t, _)| *t == tone.as_str());
         let (tone, name) = known.copied().unwrap_or_default();
-        self.0.tone_button.set_label(&format!("👋{tone}"));
+        self.0.tone_label.set_label(&format!("👋{tone}"));
         let label = format!("Skin tone: {name}");
         self.0
             .tone_button
@@ -722,12 +783,19 @@ impl Menu {
         let text = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .valign(gtk::Align::Center)
+            .hexpand(true)
             .build();
-        text.append(&ui::line(item.name(), &[]));
+        // Cut to the room there is: a long one would widen the menu.
+        let line = |t: &str, classes: &[&str]| {
+            let line = ui::line(t, classes);
+            line.set_max_width_chars(1);
+            line
+        };
+        text.append(&line(item.name(), &[]));
         if let Item::Emote(e) = item
             && let Some(by) = e.contributor.as_ref().filter(|c| !c.name.is_empty())
         {
-            text.append(&ui::line(&format!("by {}", by.name), &["muted", "caption"]));
+            text.append(&line(&format!("by {}", by.name), &["muted", "caption"]));
         }
         self.0.footer.append(&text);
     }

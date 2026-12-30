@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The views under a virtual display, on GTK's one thread: `ui [FILTER]`
-//! runs the tests whose names hold FILTER.
+//! runs the tests whose names hold FILTER, and `ui 1/4` every fourth.
 //!
 //! - The stories' views: what they say, and what their controls do.
 //! - `node_*`: the app's window over a real node in memory, used as a person
@@ -80,8 +80,16 @@ fn main() {
         settings::TESTS,
         TESTS,
     ];
-    for (name, test) in tests.into_iter().flatten() {
-        if filter.as_ref().is_none_or(|f| name.contains(f.as_str())) {
+    let part = filter.as_ref().and_then(|f| {
+        let (part, of) = f.split_once('/')?;
+        Some((part.parse::<usize>().ok()?, of.parse::<usize>().ok()?))
+    });
+    for (i, (name, test)) in tests.into_iter().flatten().enumerate() {
+        if match (part, &filter) {
+            (Some((part, of)), _) => i % of == part % of,
+            (None, Some(filter)) => name.contains(filter.as_str()),
+            (None, None) => true,
+        } {
             test(&app);
             println!("ok {name}");
         }
@@ -117,6 +125,24 @@ fn settle(ms: i64) {
     until("time passes", || {
         (glib::monotonic_time() > end).then_some(())
     });
+}
+
+/// Runs xdotool, the main loop running meanwhile.
+fn xdo(args: &[&str]) {
+    let mut child = Killed(Command::new("xdotool").args(args).spawn().unwrap());
+    let status = RefCell::new(&mut child.0);
+    until("xdotool", || status.borrow_mut().try_wait().unwrap());
+    settle(50);
+}
+
+/// Gives the window the display's keys: without a window manager they go to
+/// the one under the pointer.
+fn focus_window(window: &adw::ApplicationWindow) {
+    until("the window shows", || window.is_mapped().then_some(()));
+    settle(300);
+    let (x, y) = (window.width() / 2, window.height() - 10);
+    xdo(&["mousemove", &x.to_string(), &y.to_string()]);
+    until("the window is active", || window.is_active().then_some(()));
 }
 
 fn wait<T: 'static>(what: &str, future: impl Future<Output = T> + 'static) -> T {
