@@ -84,11 +84,15 @@ fun Network.root(): CertificateBody? = certificate?.chain()?.first()
 private fun Certificate.chain(): List<CertificateBody> =
   generateSequence(this) { it.parent }.map { CertificateBody.ADAPTER.decode(it.body) }.toList().asReversed()
 
+/** How much of a name of a stranger's choosing is shown. */
+const val MAX_SHOWN_NAME = 256
+private const val MAX_SERVERS = 100
+
 /** An invitation to a network: whose it is, who sent it, and the servers it's reached through. */
 class Invite private constructor(private val invitation: InvitationV0, chain: List<CertificateBody>) {
   val networkKey: ByteString = chain.first().key
-  val networkName: String = chain.first().subject
-  val inviter: String = chain[1].subject
+  val networkName: String = chain.first().subject.take(MAX_SHOWN_NAME)
+  val inviter: String = chain[1].subject.take(MAX_SHOWN_NAME)
   val servers: List<BootstrapClient> = invitation.bootstrap_clients
 
   /** The invitation with only [servers], to accept. */
@@ -113,7 +117,7 @@ class Invite private constructor(private val invitation: InvitationV0, chain: Li
         if (invitation.version != 0) return null
         val v0 = InvitationV0.ADAPTER.decode(invitation.data_)
         val chain = v0.certificate?.chain().orEmpty()
-        if (chain.size < 2) null else Invite(v0, chain)
+        if (chain.size < 2 || v0.bootstrap_clients.size > MAX_SERVERS) null else Invite(v0, chain)
       } catch (_: IOException) {
         null
       }

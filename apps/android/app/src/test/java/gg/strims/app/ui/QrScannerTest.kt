@@ -9,6 +9,7 @@ import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.util.Size
+import android.view.Surface
 import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
@@ -16,6 +17,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.Lifecycle
+import kotlin.math.roundToInt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -81,6 +83,27 @@ class QrScannerTest {
     compose.waitUntil(5_000) { !held() }
     assertNull(view())
     assertEquals(0, errors)
+  }
+
+  @Test
+  fun `the picture turns with the screen, from one landscape to the other too`() {
+    addCamera()
+    val open = mutableStateOf(true)
+    compose.setContent { if (open.value) QrScanner({}, { errors++ }) }
+    compose.waitForIdle()
+    draw()
+    fun corner() = FloatArray(2).also { view()!!.getTransform(null).mapVectors(it, floatArrayOf(0f, 1f)) }.map { it.roundToInt() }
+    val display = shadowOf(compose.activity.windowManager.defaultDisplay)
+    display.setRotation(Surface.ROTATION_90)
+    compose.waitForIdle()
+    val left = corner()
+    display.setRotation(Surface.ROTATION_270)
+    compose.waitForIdle()
+    assertEquals(left.map { -it }, corner())
+    assertEquals(true, left.any { it != 0 })
+    open.value = false
+    compose.waitForIdle()
+    compose.waitUntil(5_000) { !held() }
   }
 
   @Test

@@ -25,7 +25,9 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.withStarted
 import gg.strims.app.chat.ChatController
 import gg.strims.app.node.LocalNode
 import gg.strims.app.node.deviceNetworks
@@ -272,17 +274,18 @@ private fun App(model: AppModel) {
   }
 
   val start = if (session.linkedProfiles.isEmpty()) Landing.SignUp else Landing.Profiles
-  val signUp = {
+  // Each form opens blank.
+  val open = { next: Landing? ->
     filled = null
     pairingToken = null
-    page = Landing.SignUp
+    page = next
   }
   val shown = page ?: start
   val profile = filled?.let(LinkedProfile.ADAPTER::decode)
   val fill = { name: String, address: String ->
     filled = LinkedProfile(name = name, server_address = address).encode()
   }
-  BackHandler(shown != start) { page = null }
+  BackHandler(shown != start) { open(null) }
   LandingPage {
     when (shown) {
       Landing.Profiles ->
@@ -297,18 +300,14 @@ private fun App(model: AppModel) {
               }
             }
           },
-          onCreate = signUp,
-          onNewLogin = {
-            filled = null
-            pairingToken = null
-            page = Landing.Login
-          },
+          onCreate = { open(Landing.SignUp) },
+          onNewLogin = { open(Landing.Login) },
         )
       Landing.Login ->
         ProfileForm(
           tr(R.string.landing_logIn),
           tr(R.string.landing_createProfile),
-          onSecondary = signUp,
+          onSecondary = { open(Landing.SignUp) },
           onSubmit = {
             page = shown
             fill(it.name, it.serverAddress)
@@ -324,10 +323,7 @@ private fun App(model: AppModel) {
         ProfileForm(
           tr(R.string.landing_createProfile),
           tr(R.string.landing_logIn),
-          onSecondary = {
-            filled = null
-            page = if (session.linkedProfiles.isEmpty()) Landing.Login else Landing.Profiles
-          },
+          onSecondary = { open(if (session.linkedProfiles.isEmpty()) Landing.Login else Landing.Profiles) },
           onSubmit = {
             page = shown
             fill(it.name, it.serverAddress)
@@ -352,7 +348,9 @@ private fun OpenLink(model: AppModel, profileName: String, networks: NetworksSta
   val url by model.link.collectAsState()
   val link = remember(url) { url?.let(::parseLink) }
   var unlisted by remember(url) { mutableStateOf<DirectoryItem?>(null) }
-  val done = { model.openLink(null) }
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  // Another link may have come since.
+  val done = { if (model.link.value == url) model.openLink(null) }
   LaunchedEffect(url) {
     if (url == null) return@LaunchedEffect
     val target =
@@ -365,6 +363,9 @@ private fun OpenLink(model: AppModel, profileName: String, networks: NetworksSta
         is Link.Directory -> findLink(link, model.networks.state)
         is Link.Stream -> findLink(link, model.networks.state, model.listings)
       }
+    // In the background, what is shown is missed, and the same link opened again isn't seen to have changed.
+    lifecycle.withStarted {}
+    if (model.link.value != url) return@LaunchedEffect
     when (target) {
       LinkTarget.NotMember ->
         model.toasts.show(Phrase(R.string.directory_linkNotMember), status = Notification.Status.STATUS_ERROR)

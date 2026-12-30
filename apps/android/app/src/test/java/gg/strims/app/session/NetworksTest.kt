@@ -105,6 +105,10 @@ class NetworksTest {
     assertEquals(invite.networkKey, accepted.networkKey)
 
     val later = Invitation(version = 1, data_ = v0.encodeByteString()).encodeByteString().base64()
+    val long = InvitationV0(certificate = certificate("n".repeat(100_000), "a".repeat(100_000), "invite"))
+    val named = Invite.of(Invitation(data_ = long.encodeByteString()))!!
+    assertEquals(MAX_SHOWN_NAME to MAX_SHOWN_NAME, named.networkName.length to named.inviter.length)
+    assertNull(Invite.of(Invitation(data_ = v0.copy(bootstrap_clients = List(10_000) { servers[0] }).encodeByteString())))
     for (bad in listOf("", "not an invitation!", "aGVsbG8", code.take(40), later)) assertNull(bad, Invite.parse(bad))
   }
 }

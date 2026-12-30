@@ -136,4 +136,21 @@ class AddNetworkTest {
     compose.waitForIdle()
     assertEquals(listOf("select 5", "close"), calls)
   }
+
+  @Test
+  fun `a link opened while another's network is being joined isn't closed with it`() {
+    val link = mutableStateOf(parseLink("strims://next.strims.gg/invite/bhPfc3a9") as Link.Invite)
+    compose.setContent {
+      InviteLinkDialog(link.value, "bob", NetworksState(), actions, scope, { calls += "close" }) { invite }
+    }
+    compose.onNodeWithText("Continue").performClick()
+    compose.onNodeWithText("Retro Games").assertExists()
+    compose.onNodeWithText("Continue").performClick()
+    compose.waitForIdle()
+    link.value = parseLink("strims://other.strims.gg/invite/bhPfc3a9") as Link.Invite
+    compose.onNodeWithText("Ask other.strims.gg for this invitation?").assertExists()
+    compose.runOnIdle { answer.complete(1) }
+    compose.waitForIdle()
+    assertEquals(listOf("join bob"), calls)
+  }
 }

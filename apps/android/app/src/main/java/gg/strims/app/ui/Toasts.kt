@@ -38,9 +38,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.findViewTreeLifecycleOwner
@@ -211,13 +210,21 @@ private fun ToastWindow(content: @Composable () -> Unit) {
   }
 }
 
+/** A node may send megabytes. */
+private const val MAX_TEXT = 500
+
 private val easeOut = CubicBezierEasing(0f, 0f, 0.58f, 1f)
 
 @Composable
 private fun ToastItem(toast: Toast, seen: MutableSet<Long>, onDismiss: () -> Unit) {
   var open by remember { mutableStateOf(toast.id in seen) }
+  val title = toast.title?.let { tr(it).take(MAX_TEXT) }
+  val message = toast.message?.let { tr(it).take(MAX_TEXT) }
+  val view = LocalView.current
   LaunchedEffect(Unit) {
-    seen += toast.id
+    // A live region that is new isn't read out.
+    @Suppress("DEPRECATION")
+    if (seen.add(toast.id)) view.announceForAccessibility(listOfNotNull(title, message).joinToString("\n"))
     open = true
   }
   val opacity by animateFloatAsState(if (open && !toast.closing) 1f else 0f, tween(500, easing = easeOut))
@@ -226,7 +233,7 @@ private fun ToastItem(toast: Toast, seen: MutableSet<Long>, onDismiss: () -> Uni
       .alpha(opacity)
       .background(Colors.notification)
       .border(1.dp, Color.Black)
-      .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
+      .semantics(mergeDescendants = true) {}
       .clickable(null, null, onClickLabel = tr(R.string.chat_dismiss), onClick = onDismiss)
       .padding(11.dp),
     Arrangement.spacedBy(5.dp),
@@ -240,8 +247,8 @@ private fun ToastItem(toast: Toast, seen: MutableSet<Long>, onDismiss: () -> Uni
         Notification.Status.STATUS_ERROR -> Icons.alertOctagon
       }
     Icon(icon, Modifier.size(16.dp))
-    val both = toast.title != null && toast.message != null
-    toast.title?.let { Text(tr(it), if (both) Modifier.weight(1f, fill = false) else Modifier) }
-    toast.message?.let { Text(tr(it), if (both) Modifier.weight(2f, fill = false) else Modifier) }
+    val both = title != null && message != null
+    title?.let { Text(it, if (both) Modifier.weight(1f, fill = false) else Modifier) }
+    message?.let { Text(it, if (both) Modifier.weight(2f, fill = false) else Modifier) }
   }
 }

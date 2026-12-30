@@ -3,11 +3,15 @@
 
 package gg.strims.app.ui
 
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityManager
+import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.window.Dialog
@@ -31,12 +35,13 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class ToastsTest {
-  @get:Rule val compose = createComposeRule()
+  @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
   private val scope = CoroutineScope(Dispatchers.Default)
 
@@ -74,6 +79,23 @@ class ToastsTest {
     toasts.onEvent(Event(Dismiss = 2), now)
     toasts.dismiss(toasts.shown.value.last())
     assertEquals(listOf("n3"), toasts.titles())
+  }
+
+  @Test
+  fun `a toast is read out once, and no more of it than is shown`() {
+    val toasts = Toasts(scope, 1.hours)
+    val accessibility = shadowOf(compose.activity.getSystemService(AccessibilityManager::class.java))
+    accessibility.setEnabled(true)
+    val dialog = mutableStateOf(false)
+    compose.setContent { ToastHost(toasts) { if (dialog.value) Dialog({}) { Box(Modifier.fillMaxSize()) } } }
+    toasts.show(Phrase.Quote("Stream failed"), Phrase.Quote("x".repeat(1_000_000)))
+    compose.waitForIdle()
+    // Its window is made again.
+    dialog.value = true
+    compose.waitForIdle()
+    val read = accessibility.sentAccessibilityEvents.filter { it.eventType == AccessibilityEvent.TYPE_ANNOUNCEMENT }
+    assertEquals(listOf("Stream failed\n" + "x".repeat(500)), read.map { it.text.single().toString() })
+    compose.onNodeWithText("x".repeat(500)).assertExists()
   }
 
   @Test

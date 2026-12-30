@@ -6,6 +6,7 @@ package gg.strims.app
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
@@ -14,6 +15,9 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -68,6 +72,41 @@ class MainActivityTest : SvcTest() {
   }
 
   @Test
+  fun `a login that fails keeps its form, which another form opened doesn't get`() {
+    ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+      await("Create Profile")
+      compose.onNodeWithText("Log in").performSemanticsAction(SemanticsActions.OnClick)
+      compose.onNodeWithContentDescription("Profile Name").performTextInput("tester")
+      compose.onNodeWithContentDescription("Password").performTextInput("hunter2")
+      compose.onNodeWithText("ADVANCED").performSemanticsAction(SemanticsActions.OnClick)
+      compose.onNodeWithContentDescription("Server address").performTextInput("ws://127.0.0.1:1/api")
+      compose.onNodeWithText("Log in").performSemanticsAction(SemanticsActions.OnClick)
+      await { compose.onAllNodesWithText("tester").fetchSemanticsNodes().isNotEmpty() }
+      scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+      compose.waitForIdle()
+      compose.onNodeWithText("tester").assertDoesNotExist()
+
+      // Signed up from the form, then signed in with the profile kept.
+      compose.onNodeWithContentDescription("Profile Name").performTextInput("tester")
+      compose.onNodeWithContentDescription("Password").performTextInput("hunter2")
+      compose.onNodeWithText("ADVANCED").performSemanticsAction(SemanticsActions.OnClick)
+      compose.onNodeWithContentDescription("Server address").performTextInput("ws://127.0.0.1:$port/api")
+      compose.onNodeWithText("Create Profile").performSemanticsAction(SemanticsActions.OnClick)
+      lateinit var model: AppModel
+      scenario.onActivity { model = ViewModelProvider(it)[AppModel::class.java] }
+      repeat(2) {
+        await { model.session.state.value.frontend != null }
+        model.launch { signOut() }
+        await("tester")
+        compose.onNodeWithText("tester").performSemanticsAction(SemanticsActions.OnClick)
+      }
+      await { model.session.state.value.frontend != null }
+      model.launch { signOut() }
+      await("tester")
+    }
+  }
+
+  @Test
   fun `a link to a network is opened over the settings`() {
     ActivityScenario.launch(MainActivity::class.java).use { scenario ->
       lateinit var model: AppModel
@@ -85,6 +124,16 @@ class MainActivityTest : SvcTest() {
       await { model.networks.state.value.selected == id }
       compose.waitForIdle()
       compose.onNodeWithContentDescription("Close settings").assertDoesNotExist()
+      // Found to lead nowhere in the background, it's told of once the user is back.
+      model.openLink("strims:///directory/AAAA")
+      compose.waitForIdle()
+      scenario.moveToState(Lifecycle.State.CREATED)
+      compose.mainClock.advanceTimeBy(11_000)
+      compose.waitForIdle()
+      assertEquals("strims:///directory/AAAA", model.link.value)
+      scenario.moveToState(Lifecycle.State.RESUMED)
+      await("This link is to a network you aren't in.")
+      assertNull(model.link.value)
       model.openLink("strims://" + "x".repeat(1_000_000))
       assertTrue(model.link.value.orEmpty().length < 10_000)
       model.launch { signOut() }

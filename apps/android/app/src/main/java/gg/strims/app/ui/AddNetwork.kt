@@ -27,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -56,6 +57,7 @@ import gg.strims.app.R
 import gg.strims.app.phrase
 import gg.strims.app.session.Invite
 import gg.strims.app.session.Link
+import gg.strims.app.session.MAX_SHOWN_NAME
 import gg.strims.app.session.NetworkActions
 import gg.strims.app.session.NetworksState
 import gg.strims.app.session.host
@@ -245,7 +247,8 @@ fun InviteLinkDialog(
     actions.select(id)
     onClose()
   }
-  val adding = rememberAdding(scope, select)
+  // One link's joining isn't the next's.
+  val adding = key(link) { rememberAdding(scope, select) }
   LaunchedEffect(link, state == Lookup.Loading) {
     if (state != Lookup.Loading) return@LaunchedEffect
     state =
@@ -424,7 +427,7 @@ private fun AcceptForm(
         Arrangement.spacedBy(6.4.dp),
       ) {
         Switch(server in servers)
-        Text(server.host().uppercase())
+        Text(server.host().take(MAX_SHOWN_NAME).uppercase())
       }
     }
   }
