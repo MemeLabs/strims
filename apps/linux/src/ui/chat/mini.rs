@@ -40,6 +40,7 @@ mod imp {
 
     impl ObjectImpl for Row {}
 
+    // The chats have the size they ask for, whatever is in them.
     impl LayoutManagerImpl for Row {
         /// Any width will do: those without room leave.
         fn measure(
@@ -50,7 +51,7 @@ mod imp {
         ) -> (i32, i32, i32, i32) {
             let size = match orientation {
                 gtk::Orientation::Vertical => super::children(widget)
-                    .map(|c| c.preferred_size().1.height())
+                    .map(|c| c.preferred_size().0.height())
                     .max()
                     .unwrap_or(0),
                 _ => 0,
@@ -64,7 +65,7 @@ mod imp {
             }
             // The oldest are the nearest to the chat.
             let mut chats: Vec<_> = super::children(widget)
-                .map(|c| (c.preferred_size().1, c))
+                .map(|c| (c.preferred_size().0, c))
                 .collect();
             chats.reverse();
             let used: i32 = chats.iter().map(|(s, _)| s.width()).sum();
@@ -86,6 +87,37 @@ mod imp {
     }
 }
 
+mod place {
+    use super::*;
+
+    #[derive(Default)]
+    pub struct Place;
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for Place {
+        const NAME: &'static str = "StrimsMiniChatPlace";
+        type Type = super::Place;
+        type ParentType = gtk::Box;
+    }
+
+    impl ObjectImpl for Place {}
+
+    impl WidgetImpl for Place {
+        /// Presses beside the chats go to what is under the bar.
+        fn contains(&self, _x: f64, _y: f64) -> bool {
+            false
+        }
+    }
+
+    impl BoxImpl for Place {}
+}
+
+glib::wrapper! {
+    pub struct Place(ObjectSubclass<place::Place>)
+        @extends gtk::Box, gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget, gtk::Orientable;
+}
+
 glib::wrapper! {
     pub struct Row(ObjectSubclass<imp::Row>) @extends gtk::LayoutManager;
 }
@@ -99,15 +131,21 @@ fn children(widget: &gtk::Widget) -> impl Iterator<Item = gtk::Widget> {
 pub struct Bar {
     root: gtk::Box,
     row: Row,
+    /// Hiding the bar leaves its chats.
+    kept: Rc<Cell<bool>>,
 }
 
 impl Bar {
     pub fn new() -> Bar {
-        let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        let root: gtk::Box = glib::Object::new::<Place>().upcast();
         root.set_overflow(gtk::Overflow::Hidden);
         let row: Row = glib::Object::new();
         root.set_layout_manager(Some(row.clone()));
-        Bar { root, row }
+        Bar {
+            root,
+            row,
+            kept: Rc::default(),
+        }
     }
 
     pub fn widget(&self) -> &gtk::Box {
@@ -127,8 +165,18 @@ impl Bar {
         self.root.queue_allocate();
     }
 
+    /// While `kept` a hidden bar has the room it had.
+    pub fn set_kept(&self, kept: bool) {
+        self.kept.set(kept);
+        if let Some(f) = self.row.imp().width.borrow().as_ref().filter(|_| !kept)
+            && !self.root.is_mapped()
+        {
+            f(0);
+        }
+    }
+
     /// Calls `f` as the number of mini chats there is room for changes:
-    /// none while the bar is hidden.
+    /// none while the bar is hidden, unless it is kept.
     pub fn on_capacity(&self, f: impl Fn(usize) + 'static) {
         let last = Cell::new(0);
         let f = Rc::new(f);
@@ -145,11 +193,20 @@ impl Bar {
         });
         self.root.connect_map({
             let measured = measured.clone();
-            move |root| measured(root.width())
+            move |root| {
+                // Without a width it is yet to be placed, which says.
+                if root.width() > 0 {
+                    measured(root.width());
+                }
+            }
         });
         self.root.connect_unmap({
-            let measured = measured.clone();
-            move |_| measured(0)
+            let (measured, kept) = (measured.clone(), self.kept.clone());
+            move |_| {
+                if !kept.get() {
+                    measured(0);
+                }
+            }
         });
         let width = &self.row.imp().width;
         width.replace(Some(Box::new(move |width| measured(width))));

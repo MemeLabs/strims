@@ -49,7 +49,8 @@ pub struct Panel(Rc<Inner>);
 struct Inner {
     ctx: Ctx,
     root: gtk::Box,
-    /// The menu, over the gems and the current thread.
+    header: gtk::Box,
+    /// The menu, over the current thread.
     split: adw::OverlaySplitView,
     gems: gtk::Box,
     stack: gtk::Stack,
@@ -91,12 +92,8 @@ impl Panel {
             &gtk::Box::new(gtk::Orientation::Vertical, 0),
             Some("nothing"),
         );
-        let threads = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        threads.append(&header);
-        threads.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        threads.append(&stack);
         let split = adw::OverlaySplitView::builder()
-            .content(&threads)
+            .content(&stack)
             .collapsed(true)
             .show_sidebar(false)
             .enable_show_gesture(false)
@@ -105,6 +102,8 @@ impl Panel {
             .sidebar_width_fraction(1.0)
             .vexpand(true)
             .build();
+        root.append(&header);
+        root.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         root.append(&split);
         split
             .bind_property("show-sidebar", &menu_button, "active")
@@ -115,6 +114,7 @@ impl Panel {
         let panel = Panel(Rc::new(Inner {
             ctx: ctx.clone(),
             root,
+            header,
             split,
             gems,
             stack,
@@ -170,9 +170,20 @@ impl Panel {
         &self.0.root
     }
 
+    /// The row of the gems and the menu's button, for the window's own buttons.
+    pub fn header(&self) -> &gtk::Box {
+        &self.0.header
+    }
+
     /// The mini chats' bar, for the bottom of the window's content.
     pub fn mini_bar(&self) -> &gtk::Box {
         self.0.bar.widget()
+    }
+
+    /// Whether the mini chats stay while their bar is hidden, as under a full
+    /// screen picture; else they go back to the pane.
+    pub fn set_mini_kept(&self, kept: bool) {
+        self.0.bar.set_kept(kept);
     }
 
     fn whispers(&self) -> &Store<WhisperThreads> {
