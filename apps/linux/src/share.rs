@@ -49,11 +49,13 @@ pub fn embed(text: &str) -> Option<Embed> {
             }
             _ => return None,
         },
-        ("youtube.com" | "www.youtube.com" | "m.youtube.com", path) => match path {
-            ["watch"] => (EmbedService::YouTube, param("v")?, true),
-            ["embed" | "live", id] => (EmbedService::YouTube, *id, true),
-            _ => return None,
-        },
+        ("youtube.com" | "www.youtube.com" | "m.youtube.com" | "music.youtube.com", path) => {
+            match path {
+                ["watch"] => (EmbedService::YouTube, param("v")?, true),
+                ["embed" | "live", id] => (EmbedService::YouTube, *id, true),
+                _ => return None,
+            }
+        }
         ("youtu.be", [id]) => (EmbedService::YouTube, *id, true),
         ("angelthump.com" | "www.angelthump.com", [id] | ["embed", id]) => {
             (EmbedService::AngelThump, *id, false)
@@ -166,6 +168,12 @@ mod tests {
                 "YouTube video",
                 "DDTGlyJVNVI",
                 Some("42"),
+            ),
+            (
+                "https://music.youtube.com/watch?v=DDTGlyJVNVI",
+                "YouTube video",
+                "DDTGlyJVNVI",
+                None,
             ),
             (
                 "youtube.com/embed/DDTGlyJVNVI",
