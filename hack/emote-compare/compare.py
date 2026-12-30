@@ -68,6 +68,22 @@ SEEK = """(async () => {
 })()"""
 
 
+# Each SVG asset as a PNG of its natural size, which apps decode their own way.
+SVGS = """(async () => {
+  const out = {};
+  for (const [name, svg] of Object.entries(%s)) {
+    const img = new Image();
+    img.src = "data:image/svg+xml;base64," + svg;
+    await img.decode();
+    const canvas = document.createElement("canvas");
+    [canvas.width, canvas.height] = [img.naturalWidth, img.naturalHeight];
+    canvas.getContext("2d").drawImage(img, 0, 0);
+    out[name] = canvas.toDataURL("image/png").split(",")[1];
+  }
+  return JSON.stringify(out);
+})()"""
+
+
 def shoot(page, url, times, scales, out, ready=READY, cells=CELLS):
     """`url`'s page at each time and scale, as out/<scale>x-<time>ms.png, and
     out/cells.json."""
@@ -108,6 +124,8 @@ def main():
         check.build()
     web = OUT / "web"
     web.mkdir(parents=True, exist_ok=True)
+    for old in web.glob("*x-*ms.png"):
+        old.unlink()
     with tempfile.TemporaryDirectory(dir=OUT) as work:
         server, log, base = check.start_server(args.port, Path(work))
         try:
@@ -116,6 +134,10 @@ def main():
                 shoot(browser.page, base + STORY, args.times, args.scales, web)
                 bundle = browser.page.eval("document.getElementById('asset-bundle').dataset.base64")
                 (web / "bundle.binpb").write_bytes(base64.b64decode(bundle))
+                svgs = {f.name: base64.b64encode(f.read_bytes()).decode()
+                        for f in (ROOT / "assets" / "chat" / "modifiers").glob("*.svg")}
+                for name, png in json.loads(check.evaluate(browser.page, SVGS % json.dumps(svgs))).items():
+                    (web / f"{name}.png").write_bytes(base64.b64decode(png))
             finally:
                 browser.close()
         finally:

@@ -1,0 +1,176 @@
+// Copyright 2026 Strims contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+
+use super::*;
+use crate::style::Value;
+use crate::value::{Body, Filter, Len, Transform};
+
+fn read(css: &str) -> Result<Sheet, SheetError> {
+    let image = crate::Image::from_rgba(1, 1, vec![0; 4]).unwrap();
+    Sheet::scoped(css, &"m".into(), &[("a.png".to_owned(), image)].into())
+}
+
+fn path(classes: &[&str]) -> Vec<Element> {
+    classes
+        .iter()
+        .map(|c| Element {
+            classes: c.split(' ').map(Into::into).collect(),
+            hover: false,
+        })
+        .collect()
+}
+
+fn values(css: &str) -> Vec<Value> {
+    let sheet = read(&format!(".this {{ {css} }}")).unwrap();
+    let decls = sheet.rules[0].decls.iter();
+    decls
+        .filter_map(|d| match &d.body {
+            Body::Set(v) => Some(v.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn sheets_the_web_refuses_are_refused() {
+    for css in [
+        "body { color: red }",
+        ".this, .other { color: red }",
+        "* { color: red }",
+        "#chat .this { color: red }",
+        ":hover.this { color: red }",
+        ".this:not(.other) { color: red }",
+        "@keyframes a { from { top: 0 } to { top: 1px } }",
+    ] {
+        assert_eq!(read(css).unwrap_err(), SheetError::Selector, "{css}");
+    }
+    for css in [
+        ".this { position: fixed }",
+        ".this { POSITION: sticky }",
+        ".this { position: static }",
+        ".this { --p: fixed; position: var(--p) }",
+    ] {
+        assert_eq!(read(css).unwrap_err(), SheetError::Position, "{css}");
+    }
+    for css in [
+        ".this { background: url(https://example.com/a.png) }",
+        ".this { background: url('b.png') }",
+        ".this { background-image: image-set('b.png' 1x) }",
+        ".this { --i: url(b.png) }",
+        "@keyframes a { 0% { background-image: url(b.png) } }",
+    ] {
+        assert!(matches!(read(css), Err(SheetError::Asset(_))), "{css}");
+    }
+}
+
+#[test]
+fn sheets_are_bounded() {
+    assert_eq!(
+        read(&" ".repeat(MAX_CSS_BYTES + 1)).unwrap_err(),
+        SheetError::TooLong
+    );
+    assert_eq!(
+        read(&".this{}".repeat(MAX_RULES + 1)).unwrap_err(),
+        SheetError::TooComplex
+    );
+    assert_eq!(
+        read(&format!(".this {{ width: {}", "calc(".repeat(1000))).unwrap_err(),
+        SheetError::TooComplex
+    );
+    assert_eq!(
+        read(&"a ".repeat(MAX_TOKENS)).unwrap_err(),
+        SheetError::TooComplex
+    );
+}
+
+#[test]
+fn selectors_match_and_weigh_as_in_css() {
+    let select = |css: &str| {
+        read(&format!("{css} {{}}"))
+            .unwrap()
+            .rules
+            .remove(0)
+            .selectors
+            .remove(0)
+    };
+    let tree = path(&["m root", "x", "chat__emote y"]);
+    for (css, hit, specificity) in [
+        (".this .y", true, (1, 2, 0)),
+        (".this > .y", false, (1, 2, 0)),
+        (".this > .x > .y", true, (1, 3, 0)),
+        (".this.root .y", true, (1, 3, 0)),
+        (".this .y.z", false, (1, 3, 0)),
+        (".this .y:hover", false, (1, 3, 0)),
+        (".this .y::after", true, (1, 2, 1)),
+        (".this", false, (1, 1, 0)),
+    ] {
+        let s = select(css);
+        assert_eq!(
+            (s.matches(&tree), s.specificity),
+            (hit, specificity),
+            "{css}"
+        );
+    }
+}
+
+#[test]
+fn what_is_not_drawn_is_named() {
+    let sheet = read(
+        "@media print { .this { top: 0 } } .this::marker { top: 0 } @charset 'x';
+         .this { width: 3em; float: left; --ok: 1; pointer-events: none; filter: url(a.png); left: 1px }",
+    )
+    .unwrap();
+    assert_eq!(
+        sheet.unsupported,
+        ["@charset", "@media", "filter", "float", "selector", "width"]
+    );
+    assert_eq!(sheet.rules.len(), 1);
+}
+
+#[test]
+fn values_are_read() {
+    let len = |px, pct| Len { px, pct };
+    assert_eq!(
+        values("left: calc(100% - 2 * (3px + 1px))"),
+        [Value::Left(Some(len(-8.0, 1.0)))]
+    );
+    assert_eq!(
+        values("left: max(2px, 5px, 1px)"),
+        [Value::Left(Some(len(5.0, 0.0)))]
+    );
+    assert_eq!(values("left: max(50%, 5px)"), []);
+    assert_eq!(values("left: calc(1px / 0)"), []);
+    assert_eq!(values("left: 1e30px"), []);
+    assert_eq!(
+        values("transform: translate(10%, 2px) rotate(0.25turn) scale(2)"),
+        [Value::Transform(vec![
+            Transform::Translate(len(0.0, 0.1), len(2.0, 0.0), 0.0),
+            Transform::RotateZ(90.0),
+            Transform::Scale(2.0, 2.0, 1.0),
+        ])]
+    );
+    assert_eq!(values("transform: rotate(1deg, 2deg)"), []);
+    assert_eq!(
+        values("filter: blur(2px) contrast(50%)"),
+        [Value::Filter(vec![
+            Filter::Blur(2.0),
+            Filter::Contrast(0.5)
+        ])]
+    );
+    assert_eq!(values("filter: blur(1000px)"), []);
+    assert_eq!(
+        values("clip-path: polygon(0 0, 100% 0, 50% 10%, 50% 100%)"),
+        []
+    );
+}
+
+#[test]
+fn an_animation_shorthand_sorts_its_words() {
+    let all = values("animation: spin linear 0.8s 3 reverse, 2s 100ms infinite other");
+    assert!(all.contains(&Value::AnimationName(vec!["spin".into(), "other".into()])));
+    assert!(all.contains(&Value::AnimationDuration(vec![800.0, 2000.0])));
+    assert!(all.contains(&Value::AnimationDelay(vec![0.0, 100.0])));
+    assert!(all.contains(&Value::AnimationCount(vec![3.0, f32::INFINITY])));
+}

@@ -1,0 +1,793 @@
+[
+  {
+    "assets": {},
+    "css": [
+      ".this { transform: scaleX(-1); }"
+    ],
+    "extra_wraps": 0,
+    "name": "mirror",
+    "priority": 0
+  },
+  {
+    "assets": {},
+    "css": [
+      ".this { transform: scaleX(0.5) scaleY(0.5); transform-origin: 50% calc(var(--height) - 11px); } ",
+      ".this { margin-left: -10px; margin-right: -10px; }",
+      ".this.chat__emote_container--root { margin-left: -7px; margin-right: -7px; }"
+    ],
+    "extra_wraps": 0,
+    "name": "smol",
+    "priority": 0
+  },
+  {
+    "assets": {},
+    "css": [
+      ".this { transform: scaleY(-1); transform-origin: 50% calc(var(--height) - 11px); }"
+    ],
+    "extra_wraps": 0,
+    "name": "flip",
+    "priority": 0
+  },
+  {
+    "assets": {
+      "rain-static.png": [
+        64,
+        64
+      ],
+      "rain.png": [
+        64,
+        64
+      ]
+    },
+    "css": [
+      "",
+      ".this::before, .this::after {",
+      "  content: \"\"; position: absolute; left: -2px; right: -2px; bottom: 0; height: 36px; z-index: 1;",
+      "  pointer-events: none;",
+      "  background-image: url(\"rain-static.png\");",
+      "  animation: rain 6s 1;",
+      "}",
+      ".this::after { background-position: 32px 32px; }",
+      ".this:hover::before, .this.chat__emote_container--animate_forever::before, .this:hover::after, .this.chat__emote_container--animate_forever::after { animation-iteration-count: infinite; }",
+      "@keyframes rain {",
+      "  0% { background-image: url(\"rain.png\"); }",
+      "  100% { background-image: url(\"rain.png\"); }",
+      "}"
+    ],
+    "extra_wraps": 0,
+    "name": "rain",
+    "priority": 0
+  },
+  {
+    "assets": {
+      "snow-static.png": [
+        64,
+        64
+      ],
+      "snow.png": [
+        64,
+        64
+      ]
+    },
+    "css": [
+      "",
+      ".this::before, .this::after {",
+      "  content: \"\"; position: absolute; left: -2px; right: -2px; bottom: 0; height: 36px; z-index: 1;",
+      "  pointer-events: none;",
+      "  background-image: url(\"snow-static.png\");",
+      "  animation: snow 6s 1;",
+      "}",
+      ".this::after { background-position: 32px 32px; }",
+      ".this:hover::before, .this.chat__emote_container--animate_forever::before, .this:hover::after, .this.chat__emote_container--animate_forever::after { animation-iteration-count: infinite; }",
+      "@keyframes snow {",
+      "  0% { background-image: url(\"snow.png\"); }",
+      "  100% { background-image: url(\"snow.png\"); }",
+      "}"
+    ],
+    "extra_wraps": 0,
+    "name": "snow",
+    "priority": 0
+  },
+  {
+    "assets": {},
+    "css": [
+      "",
+      ".this { animation: rustle 100ms 7; }",
+      ".this:hover { animation-iteration-count: infinite; }",
+      "@keyframes rustle {",
+      "  0% { transform: translateX(0); }",
+      "  100% { transform: translateX(3px); }",
+      "}"
+    ],
+    "extra_wraps": 0,
+    "name": "rustle",
+    "priority": 0
+  },
+  {
+    "assets": {},
+    "css": [
+      "",
+      ".this { overflow: hidden; }",
+      ".this::before, .this::after {",
+      "  content: \"💰\"; color: #000; font-size: 18px; line-height: 22px; position: absolute; top: -25px; z-index: 2;",
+      "}",
+      ".this::before { left: -3px; animation: worth 0.5s 8; }",
+      ".this::after { right: -3px; animation: worth 0.5s 0.25s 8; }",
+      ".this:hover::before, .this:hover::after { animation-iteration-count: infinite; }",
+      "@keyframes worth { 0% { top: -25px; } 99% { top: 30px; } 100% { top: -25px; } }"
+    ],
+    "extra_wraps": 0,
+    "name": "worth",
+    "priority": 4
+  },
+  {
+    "assets": {
+      "dank.png": [
+        72,
+        30
+      ]
+    },
+    "css": [
+      "",
+      ".this {",
+      "  box-sizing: border-box; min-width: 72px; padding-left: 20px; padding-right: 2px;",
+      "  animation: dank 1s 2;",
+      "}",
+      ".this.chat__emote_container--animated {",
+      "  animation-iteration-count: calc(var(--animation-duration-ms) * var(--animation-iterations) / 1000);",
+      "}",
+      ".this.chat__emote_container:hover { animation-iteration-count: infinite; }",
+      ".this::before {",
+      "  content: \"\"; position: absolute; left: 0; right: 0; bottom: 1px; height: 29px;",
+      "  background: url(\"dank.png\") center no-repeat;",
+      "}",
+      ".this.chat__emote_container--emote_BONK { min-width: 100px; }",
+      ".this.chat__emote_container--emote_AngelThump, .this.chat__emote_container--emote_Abathur, .this.chat__emote_container--emote_BONK, .this.chat__emote_container--emote_HEADSHOT, .this.chat__emote_container--emote_DuckerZ, .this.chat__emote_container--emote_YEE, .this.chat__emote_container--emote_MASTERB8, .this.chat__emote_container--emote_GODWOMAN, .this.chat__emote_container--emote_GODMAN, .this.chat__emote_container--emote_KEKW, .this.chat__emote_container--emote_HACKER, .this.chat__emote_container--emote_RaveDoge, .this.chat__emote_container--emote_PepoSleep, .this.chat__emote_container--emote_NOTMYTEMPO, .this.chat__emote_container--emote_OhKrappa, .this.chat__emote_container--emote_Kreygasm, .this.chat__emote_container--emote_4Head, .this.chat__emote_container--emote_PepoDance, .this.chat__emote_container--emote_PeepoHappy { padding-left: calc(36px - var(--width) / 2); }",
+      ".this.chat__emote_container--emote_RaveDoge::before, .this.chat__emote_container--emote_DuckerZ::before, .this.chat__emote_container--emote_DOIT::before, .this.chat__emote_container--emote_AngelThump::before, .this.chat__emote_container--emote_BONK::before, .this.chat__emote_container--emote_GODWOMAN::before, .this.chat__emote_container--emote_HACKER::before, .this.chat__emote_container--emote_GameOfThrows::before, .this.chat__emote_container--emote_MASTERB8::before, .this.chat__emote_container--emote_HEADSHOT::before, .this.chat__emote_container--emote_Abathur::before { background-size: cover; }",
+      ".this.chat__emote_container--emote_RaveDoge.chat__emote_container { padding-left: calc(36px - var(--width) / 2); padding-right: 18px; }",
+      ".this.chat__emote_container--emote_DuckerZ.chat__emote_container { padding-left: calc(36px - var(--width) / 2); padding-right: 18px; }",
+      ".this.chat__emote_container--emote_DOIT.chat__emote_container { padding-left: 20px; padding-right: 18px; }",
+      ".this.chat__emote_container--emote_AngelThump.chat__emote_container { padding-left: calc(50px - var(--width) / 2); padding-right: 2px; }",
+      ".this.chat__emote_container--emote_BONK.chat__emote_container { padding-left: calc(48px - var(--width) / 2); padding-right: 2px; }",
+      ".this.chat__emote_container--emote_GODWOMAN.chat__emote_container { padding-left: calc(47px - var(--width) / 2); padding-right: 17px; }",
+      ".this.chat__emote_container--emote_HACKER.chat__emote_container { padding-left: calc(45px - var(--width) / 2); padding-right: 22px; }",
+      ".this.chat__emote_container--emote_GameOfThrows.chat__emote_container { padding-left: 20px; padding-right: 22px; }",
+      ".this.chat__emote_container--emote_MASTERB8.chat__emote_container { padding-left: calc(36px - var(--width) / 2); padding-right: 22px; }",
+      ".this.chat__emote_container--emote_HEADSHOT.chat__emote_container { padding-left: calc(55px - var(--width) / 2); padding-right: 2px; }",
+      ".this.chat__emote_container--emote_Abathur.chat__emote_container { padding-left: calc(65px - var(--width) / 2); padding-right: 2px; }",
+      "@keyframes dank { 0%, 100% { filter: hue-rotate(0deg); } 50% { filter: hue-rotate(360deg); } }"
+    ],
+    "extra_wraps": 0,
+    "name": "dank",
+    "priority": 3
+  },
+  {
+    "assets": {},
+    "css": [
+      "",
+      "",
+      ".this { animation: rustle 100ms 7; }",
+      ".this:hover { animation-iteration-count: infinite; }",
+      "@keyframes rustle {",
+      "  0% { transform: translateX(0); }",
+      "  100% { transform: translateX(3px); }",
+      "}",
+      "",
+      ".this .chat__emote, .this .chat__emote_container--meme { filter: drop-shadow(0px 0px 3px rgba(255, 255, 255, 0.7)); }",
+      ".this .chat__emote.chat__emote--animated.chat__emote { filter: none; }",
+      ".this .chat__emote::after {",
+      "  content: \"\"; position: absolute; top: 0; bottom: 0; left: 0; right: 0;",
+      "  background-image: inherit; background-position: inherit; background-repeat: no-repeat;",
+      "  filter: opacity(0.1) drop-shadow(0px 0px 0px red) drop-shadow(0px 0px 0px red)",
+      "    drop-shadow(0px 0px 0px red) drop-shadow(0px 0px 0px red);",
+      "  mix-blend-mode: color-dodge;",
+      "}"
+    ],
+    "extra_wraps": 0,
+    "name": "hyper",
+    "priority": 0
+  },
+  {
+    "assets": {},
+    "css": [
+      "",
+      ".this { overflow: hidden; }",
+      ".this::before, .this::after {",
+      "  content: \"💗\"; color: #000; font-size: 18px; line-height: 22px;",
+      "  position: absolute; bottom: 10px; z-index: 2; visibility: hidden;",
+      "}",
+      ".this::before { left: -3px; animation: particle 0.8s -0.2s 6; }",
+      ".this::after { right: -7px; animation: particle 0.8s -0.4s 6; }",
+      ".this:hover::before, .this:hover::after { animation-iteration-count: infinite; }",
+      "@keyframes particle {",
+      "  0%, 2% { opacity: 0; }",
+      "  0% { visibility: visible; transform: scale(0); bottom: -30%; }",
+      "  50% { opacity: 1; transform: scale(0.6); }",
+      "  100% { transform: scale(0.6); bottom: 50%; opacity: 0; }",
+      "}"
+    ],
+    "extra_wraps": 0,
+    "name": "love",
+    "priority": 4
+  },
+  {
+    "assets": {},
+    "css": [
+      "",
+      ".this { animation: spin linear 0.8s 3; transform-origin: 50% calc(var(--height) - 16px); }",
+      ".this:hover { animation-iteration-count: infinite; }",
+      "@keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }"
+    ],
+    "extra_wraps": 0,
+    "name": "spin",
+    "priority": 0
+  },
+  {
+    "assets": {},
+    "css": [
+      ".this { transform: scaleX(1.5) scaleY(0.8); transform-origin: 50% calc(var(--height) - 11px); } ",
+      ".this { margin-left: 15px; margin-right: 15px; }",
+      ".this.chat__emote_container--root { margin-left: 18px; margin-right: 18px; }"
+    ],
+    "extra_wraps": 0,
+    "name": "wide",
+    "priority": 0
+  },
+  {
+    "assets": {
+      "virus.png": [
+        32,
+        32
+      ],
+      "virus_left.png": [
+        32,
+        32
+      ],
+      "virus_mask.png": [
+        32,
+        32
+      ],
+      "virus_mask_left.png": [
+        32,
+        32
+      ]
+    },
+    "css": [
+      "",
+      ".this { margin-left: 5px; }",
+      ".this.chat__emote_container--root { margin-left: 8px; }",
+      ".this::after {",
+      "  content: \"\"; position: absolute; left: calc(50% - 21px); bottom: 0; width: 32px; height: 32px;",
+      "  z-index: 1; pointer-events: none; background-image: url(\"virus.png\");",
+      "}",
+      "",
+      ".this .chat__emote, .this .chat__emote_container--meme { mask-image: url(\"virus_mask.png\"); mask-position: calc(50% - 5px) 0px; mask-repeat: no-repeat; }",
+      ".this .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_4Head::after, .this.chat__emote_container--emote_ASLAN::after, .this.chat__emote_container--emote_AYAYA::after, .this.chat__emote_container--emote_BabyRage::after, .this.chat__emote_container--emote_billyWeird::after, .this.chat__emote_container--emote_cmonBruh::after, .this.chat__emote_container--emote_COGGERS::after, .this.chat__emote_container--emote_ComfyMoobers::after, .this.chat__emote_container--emote_DAFUK::after, .this.chat__emote_container--emote_DuckerZ::after, .this.chat__emote_container--emote_FerretLOL::after, .this.chat__emote_container--emote_GODMAN::after, .this.chat__emote_container--emote_haHAA::after, .this.chat__emote_container--emote_ITSRAWWW::after, .this.chat__emote_container--emote_LUL::after, .this.chat__emote_container--emote_MiyanoBird::after, .this.chat__emote_container--emote_MiyanoComfy::after, .this.chat__emote_container--emote_MiyanoHype::after, .this.chat__emote_container--emote_MiyanoSip::after, .this.chat__emote_container--emote_MLADY::after, .this.chat__emote_container--emote_NOM::after, .this.chat__emote_container--emote_NotLikeThis::after, .this.chat__emote_container--emote_OMEGALUL::after, .this.chat__emote_container--emote_PIKOHH::after, .this.chat__emote_container--emote_POGGERS::after, .this.chat__emote_container--emote_SHOCK::after, .this.chat__emote_container--emote_SLEEPY::after, .this.chat__emote_container--emote_SpookerZ::after, .this.chat__emote_container--emote_SPY::after, .this.chat__emote_container--emote_SUGOI::after, .this.chat__emote_container--emote_UWOTM8::after, .this.chat__emote_container--emote_VroomVroom::after, .this.chat__emote_container--emote_WhoahDude::after, .this.chat__emote_container--emote_4U::after, .this.chat__emote_container--emote_BERN::after, .this.chat__emote_container--emote_BOGGED::after, .this.chat__emote_container--emote_Facepalm::after, .this.chat__emote_container--emote_GandalfFace::after, .this.chat__emote_container--emote_NOBULLY::after, .this.chat__emote_container--emote_OhKrappa::after, .this.chat__emote_container--emote_OsKrappa::after, .this.chat__emote_container--emote_POGOI::after, .this.chat__emote_container--emote_POTATO::after, .this.chat__emote_container--emote_SadBenis::after, .this.chat__emote_container--emote_SHRUG::after, .this.chat__emote_container--emote_SMUG::after, .this.chat__emote_container--emote_SWEATY::after, .this.chat__emote_container--emote_TIMID::after, .this.chat__emote_container--emote_YEE::after {",
+      "  background-image: url(\"virus_left.png\");",
+      "}",
+      ".this.chat__emote_container--emote_4U::after, .this.chat__emote_container--emote_BERN::after, .this.chat__emote_container--emote_BOGGED::after, .this.chat__emote_container--emote_Facepalm::after, .this.chat__emote_container--emote_GandalfFace::after, .this.chat__emote_container--emote_NOBULLY::after, .this.chat__emote_container--emote_OhKrappa::after, .this.chat__emote_container--emote_OsKrappa::after, .this.chat__emote_container--emote_POGOI::after, .this.chat__emote_container--emote_POTATO::after, .this.chat__emote_container--emote_SadBenis::after, .this.chat__emote_container--emote_SHRUG::after, .this.chat__emote_container--emote_SMUG::after, .this.chat__emote_container--emote_SWEATY::after, .this.chat__emote_container--emote_TIMID::after, .this.chat__emote_container--emote_YEE::after, .this.chat__emote_container--emote_WAG::after { left: calc(50% - 13px); }",
+      "",
+      ".this.chat__emote_container--emote_4Head .chat__emote, .this.chat__emote_container--emote_4Head .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% - 4px) 0px; }",
+      ".this.chat__emote_container--emote_4Head .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_ASLAN .chat__emote, .this.chat__emote_container--emote_ASLAN .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% - 4px) 0px; }",
+      ".this.chat__emote_container--emote_ASLAN .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_AYAYA .chat__emote, .this.chat__emote_container--emote_AYAYA .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% - 4px) 0px; }",
+      ".this.chat__emote_container--emote_AYAYA .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_BabyRage .chat__emote, .this.chat__emote_container--emote_BabyRage .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% - 4px) 0px; }",
+      ".this.chat__emote_container--emote_BabyRage .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_billyWeird .chat__emote, .this.chat__emote_container--emote_billyWeird .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% - 4px) 0px; }",
+      ".this.chat__emote_container--emote_billyWeird .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_cmonBruh .chat__emote, .this.chat__emote_container--emote_cmonBruh .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% - 4px) 0px; }",
+      ".this.chat__emote_container--emote_cmonBruh .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_COGGERS .chat__emote, .this.chat__emote_container--emote_COGGERS .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% - 4px) 0px; }",
+      ".this.chat__emote_container--emote_COGGERS .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_ComfyMoobers .chat__emote, .this.chat__emote_container--emote_ComfyMoobers .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% - 4px) 0px; }",
+      ".this.chat__emote_container--emote_ComfyMoobers .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_DAFUK .chat__emote, .this.chat__emote_container--emote_DAFUK .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% - 4px) 0px; }",
+      ".this.chat__emote_container--emote_DAFUK .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_DuckerZ .chat__emote, .this.chat__emote_container--emote_DuckerZ .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% - 4px) 0px; }",
+      ".this.chat__emote_container--emote_DuckerZ .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_FerretLOL .chat__emote, .this.chat__emote_container--emote_FerretLOL .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% - 4px) 0px; }",
+      ".this.chat__emote_container--emote_FerretLOL .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_GODMAN .chat__emote, .this.chat__emote_container--emote_GODMAN .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% - 4px) 0px; }",
+      ".this.chat__emote_container--emote_GODMAN .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_haHAA .chat__emote, .this.chat__emote_container--emote_haHAA .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% - 4px) 0px; }",
+      ".this.chat__emote_container--emote_haHAA .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_ITSRAWWW .chat__emote, .this.chat__emote_container--emote_ITSRAWWW .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% - 4px) 0px; }",
+      ".this.chat__emote_container--emote_ITSRAWWW .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_LUL .chat__emote, .this.chat__emote_container--emote_LUL .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% - 4px) 0px; }",
+      ".this.chat__emote_container--emote_LUL .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_MiyanoBird .chat__emote, .this.chat__emote_container--emote_MiyanoBird .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% - 4px) 0px; }",
+      ".this.chat__emote_container--emote_MiyanoBird .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_MiyanoComfy .chat__emote, .this.chat__emote_container--emote_MiyanoComfy .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% - 4px) 0px; }",
+      ".this.chat__emote_container--emote_MiyanoComfy .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_MiyanoHype .chat__emote, .this.chat__emote_container--emote_MiyanoHype .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% - 4px) 0px; }",
+      ".this.chat__emote_container--emote_MiyanoHype .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_MiyanoSip .chat__emote, .this.chat__emote_container--emote_MiyanoSip .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% - 4px) 0px; }",
+      ".this.chat__emote_container--emote_MiyanoSip .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_MLADY .chat__emote, .this.chat__emote_container--emote_MLADY .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% - 4px) 0px; }",
+      ".this.chat__emote_container--emote_MLADY .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_NOM .chat__emote, .this.chat__emote_container--emote_NOM .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% - 4px) 0px; }",
+      ".this.chat__emote_container--emote_NOM .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_NotLikeThis .chat__emote, .this.chat__emote_container--emote_NotLikeThis .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% - 4px) 0px; }",
+      ".this.chat__emote_container--emote_NotLikeThis .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_OMEGALUL .chat__emote, .this.chat__emote_container--emote_OMEGALUL .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% - 4px) 0px; }",
+      ".this.chat__emote_container--emote_OMEGALUL .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_PIKOHH .chat__emote, .this.chat__emote_container--emote_PIKOHH .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% - 4px) 0px; }",
+      ".this.chat__emote_container--emote_PIKOHH .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_POGGERS .chat__emote, .this.chat__emote_container--emote_POGGERS .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% - 4px) 0px; }",
+      ".this.chat__emote_container--emote_POGGERS .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_SHOCK .chat__emote, .this.chat__emote_container--emote_SHOCK .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% - 4px) 0px; }",
+      ".this.chat__emote_container--emote_SHOCK .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_SLEEPY .chat__emote, .this.chat__emote_container--emote_SLEEPY .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% - 4px) 0px; }",
+      ".this.chat__emote_container--emote_SLEEPY .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_SpookerZ .chat__emote, .this.chat__emote_container--emote_SpookerZ .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% - 4px) 0px; }",
+      ".this.chat__emote_container--emote_SpookerZ .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_SPY .chat__emote, .this.chat__emote_container--emote_SPY .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% - 4px) 0px; }",
+      ".this.chat__emote_container--emote_SPY .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_SUGOI .chat__emote, .this.chat__emote_container--emote_SUGOI .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% - 4px) 0px; }",
+      ".this.chat__emote_container--emote_SUGOI .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_UWOTM8 .chat__emote, .this.chat__emote_container--emote_UWOTM8 .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% - 4px) 0px; }",
+      ".this.chat__emote_container--emote_UWOTM8 .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_VroomVroom .chat__emote, .this.chat__emote_container--emote_VroomVroom .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% - 4px) 0px; }",
+      ".this.chat__emote_container--emote_VroomVroom .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_WhoahDude .chat__emote, .this.chat__emote_container--emote_WhoahDude .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% - 4px) 0px; }",
+      ".this.chat__emote_container--emote_WhoahDude .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      "",
+      ".this.chat__emote_container--emote_4U .chat__emote, .this.chat__emote_container--emote_4U .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% + 4px) 0px; }",
+      ".this.chat__emote_container--emote_4U .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_BERN .chat__emote, .this.chat__emote_container--emote_BERN .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% + 4px) 0px; }",
+      ".this.chat__emote_container--emote_BERN .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_BOGGED .chat__emote, .this.chat__emote_container--emote_BOGGED .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% + 4px) 0px; }",
+      ".this.chat__emote_container--emote_BOGGED .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_Facepalm .chat__emote, .this.chat__emote_container--emote_Facepalm .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% + 4px) 0px; }",
+      ".this.chat__emote_container--emote_Facepalm .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_GandalfFace .chat__emote, .this.chat__emote_container--emote_GandalfFace .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% + 4px) 0px; }",
+      ".this.chat__emote_container--emote_GandalfFace .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_NOBULLY .chat__emote, .this.chat__emote_container--emote_NOBULLY .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% + 4px) 0px; }",
+      ".this.chat__emote_container--emote_NOBULLY .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_OhKrappa .chat__emote, .this.chat__emote_container--emote_OhKrappa .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% + 4px) 0px; }",
+      ".this.chat__emote_container--emote_OhKrappa .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_OsKrappa .chat__emote, .this.chat__emote_container--emote_OsKrappa .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% + 4px) 0px; }",
+      ".this.chat__emote_container--emote_OsKrappa .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_POGOI .chat__emote, .this.chat__emote_container--emote_POGOI .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% + 4px) 0px; }",
+      ".this.chat__emote_container--emote_POGOI .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_POTATO .chat__emote, .this.chat__emote_container--emote_POTATO .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% + 4px) 0px; }",
+      ".this.chat__emote_container--emote_POTATO .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_SadBenis .chat__emote, .this.chat__emote_container--emote_SadBenis .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% + 4px) 0px; }",
+      ".this.chat__emote_container--emote_SadBenis .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_SHRUG .chat__emote, .this.chat__emote_container--emote_SHRUG .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% + 4px) 0px; }",
+      ".this.chat__emote_container--emote_SHRUG .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_SMUG .chat__emote, .this.chat__emote_container--emote_SMUG .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% + 4px) 0px; }",
+      ".this.chat__emote_container--emote_SMUG .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_SWEATY .chat__emote, .this.chat__emote_container--emote_SWEATY .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% + 4px) 0px; }",
+      ".this.chat__emote_container--emote_SWEATY .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_TIMID .chat__emote, .this.chat__emote_container--emote_TIMID .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% + 4px) 0px; }",
+      ".this.chat__emote_container--emote_TIMID .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      ".this.chat__emote_container--emote_YEE .chat__emote, .this.chat__emote_container--emote_YEE .chat__emote_container--meme { mask-image: url(\"virus_mask_left.png\"); mask-position: calc(50% + 4px) 0px; }",
+      ".this.chat__emote_container--emote_YEE .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }",
+      "",
+      ".this.chat__emote_container--emote_WAG .chat__emote, .this.chat__emote_container--emote_WAG .chat__emote_container--meme { mask-position: calc(50% + 4px) 0px; }",
+      ".this.chat__emote_container--emote_WAG .chat__emote.chat__emote--animated.chat__emote { mask-image: none; }"
+    ],
+    "extra_wraps": 0,
+    "name": "virus",
+    "priority": 2
+  },
+  {
+    "assets": {
+      "banned.png": [
+        32,
+        32
+      ]
+    },
+    "css": [
+      ".this::after {",
+      "  content: \"\"; position: absolute; left: calc(50% - 16px); bottom: 0; width: 32px; height: 32px;",
+      "  z-index: 1; pointer-events: none; background-image: url(\"banned.png\");",
+      "}"
+    ],
+    "extra_wraps": 0,
+    "name": "banned",
+    "priority": 1
+  },
+  {
+    "assets": {},
+    "css": [
+      "",
+      ".this .chat__emote, .this .chat__emote_container--meme { animation: lag 4s 2; }",
+      ".this .chat__emote.chat__emote--animated { animation: none; }",
+      "@keyframes lag {",
+      "  0% { mask-image: linear-gradient(to top, transparent 100%, black 0%); }",
+      "  12% { mask-image: linear-gradient(to top, transparent 87.5%, black 0%); }",
+      "  25% { mask-image: linear-gradient(to top, transparent 75%, black 0%); }",
+      "  37% { mask-image: linear-gradient(to top, transparent 62.5%, black 0%); }",
+      "  50% { mask-image: linear-gradient(to top, transparent 50%, black 0%); }",
+      "  62% { mask-image: linear-gradient(to top, transparent 37.5%, black 0%); }",
+      "  75% { mask-image: linear-gradient(to top, transparent 25%, black 0%); }",
+      "  87% { mask-image: linear-gradient(to top, transparent 12.5%, black 0%); }",
+      "  100% { mask-image: linear-gradient(to top, transparent 0%, black 0%); }",
+      "}"
+    ],
+    "extra_wraps": 0,
+    "name": "lag",
+    "priority": 0
+  },
+  {
+    "assets": {},
+    "css": [
+      ".this .chat__emote--animated { animation: none; }"
+    ],
+    "extra_wraps": 0,
+    "name": "pause",
+    "priority": 0
+  },
+  {
+    "assets": {},
+    "css": [
+      ".this .chat__emote--animated { animation-duration: calc(var(--animation-duration-ms) * 2ms); }",
+      ".this .chat__emote_container.chat__emote_container--slide__extra_1 { animation-duration: 12s; }",
+      ".this .chat__emote_container.chat__emote_container--peek__extra_1 { animation-duration: 12s; }"
+    ],
+    "extra_wraps": 0,
+    "name": "slow",
+    "priority": 0
+  },
+  {
+    "assets": {},
+    "css": [
+      ".this .chat__emote--animated { ",
+      "  animation-duration: calc(var(--animation-duration-ms) * 0.5ms);",
+      "  animation-iteration-count: calc(",
+      "    var(--animation-iterations) * 2 + var(--animation-end-on-frame) / var(--animation-frame-count)",
+      "  ); }",
+      "",
+      ".this .chat__emote--animated:hover, .this .chat__emote--animated.chat__emote--animate_forever {",
+      "  animation-iteration-count: infinite;",
+      "}",
+      ".this .chat__emote_container.chat__emote_container--slide__extra_1 { animation-duration: 3s; }",
+      ".this .chat__emote_container.chat__emote_container--peek__extra_1 { animation-duration: 3s; }"
+    ],
+    "extra_wraps": 0,
+    "name": "fast",
+    "priority": 0
+  },
+  {
+    "assets": {},
+    "css": [
+      ".this .chat__emote--animated { animation-direction: var(--animation-reverse-direction); }",
+      ".this .chat__emote_container.chat__emote_container--slide__extra_1 { animation-direction: reverse; }",
+      ".this .chat__emote_container.chat__emote_container--peek__extra_1 { animation-direction: reverse; }"
+    ],
+    "extra_wraps": 0,
+    "name": "reverse",
+    "priority": 0
+  },
+  {
+    "assets": {
+      "jam.svg": [
+        110,
+        110
+      ]
+    },
+    "css": [
+      "",
+      "",
+      ".this { overflow: hidden; }",
+      ".this::before, .this::after {",
+      "  content: \"\"; width: 22px; height: 22px; background: url(\"jam.svg\") 0 0 / cover;",
+      "  position: absolute; bottom: 10px; z-index: 2; visibility: hidden;",
+      "}",
+      ".this::before { left: -3px; animation: particle 0.8s -0.2s 6; }",
+      ".this::after { right: -7px; animation: particle 0.8s -0.4s 6; }",
+      ".this:hover::before, .this:hover::after { animation-iteration-count: infinite; }",
+      "@keyframes particle {",
+      "  0%, 2% { opacity: 0; }",
+      "  0% { visibility: visible; transform: scale(0); bottom: -30%; }",
+      "  50% { opacity: 1; transform: scale(0.6); }",
+      "  100% { transform: scale(0.6); bottom: 50%; opacity: 0; }",
+      "}",
+      ".this { animation: jam 500ms 7; }",
+      ".this:hover { animation-iteration-count: infinite; }",
+      "@keyframes jam { 0% { transform: translateY(0); } 100% { transform: translateY(2px); } }"
+    ],
+    "extra_wraps": 0,
+    "name": "jam",
+    "priority": 4
+  },
+  {
+    "assets": {},
+    "css": [
+      ".this::before {",
+      "  content: \"\"; position: absolute; left: -2px; right: -2px; bottom: 0; height: 22px;",
+      "  z-index: 0; pointer-events: none;",
+      "  background: linear-gradient(to bottom, rgba(255, 0, 0, 0.8) 16%, rgba(255, 165, 0, 0.8) 16% 33%,",
+      "    rgba(255, 255, 0, 0.8) 33% 50%, rgba(0, 255, 0, 0.8) 50% 66%, rgba(0, 0, 255, 0.8) 66% 83%,",
+      "    rgba(75, 0, 130, 0.8) 83%);",
+      "}"
+    ],
+    "extra_wraps": 0,
+    "name": "pride",
+    "priority": 0
+  },
+  {
+    "assets": {
+      "angel-1x.png": [
+        65,
+        27
+      ],
+      "angel-2x.png": [
+        130,
+        54
+      ],
+      "angel-4x.png": [
+        260,
+        108
+      ]
+    },
+    "css": [
+      "",
+      ".this { padding: 0 42px; animation: bounce 1.5s linear 4.43; }",
+      ".this::before, .this::after {",
+      "  content: \"\"; position: absolute; top: calc(var(--height) - 32px); width: 65px; height: 27px;",
+      "  background-image: image-set(url(\"angel-4x.png\") 4x, url(\"angel-2x.png\") 2x, url(\"angel-1x.png\") 1x);",
+      "  animation-duration: 1.5s; animation-timing-function: linear; animation-iteration-count: 4.43;",
+      "  transform-origin: right center; transform-style: flat;",
+      "}",
+      ".this::before {",
+      "  left: -10px; animation-name: wing-l;",
+      "  transform: scaleX(0.92) translateZ(-100px) rotateZ(0deg) rotateY(24deg) rotateX(0deg);",
+      "}",
+      ".this::after {",
+      "  right: 55px; animation-name: wing-r;",
+      "  transform: scaleX(-0.92) translateZ(-100px) rotateZ(0deg) rotateY(24deg) rotateX(0deg);",
+      "}",
+      ".this:hover, .this.chat__emote_container--animate_forever, .this:hover::before, .this.chat__emote_container--animate_forever::before, .this:hover::after, .this.chat__emote_container--animate_forever::after { animation-iteration-count: infinite; }",
+      "@keyframes wing-l {",
+      "  0% { transform: scaleX(0.9) translateZ(-100px) rotateZ(40deg) rotateY(50deg) rotateX(60deg); }",
+      "  25% { transform: scaleX(1.1) translateZ(-100px) rotateZ(25deg) rotateY(35deg) rotateX(50deg); }",
+      "  50% { transform: scaleX(0.85) translateZ(-100px) rotateZ(-15deg) rotateY(20deg) rotateX(-20deg); }",
+      "  75% { transform: scaleX(0.6) translateZ(-100px) rotateZ(10deg) rotateY(10deg) rotateX(35deg); }",
+      "  100% { transform: scaleX(0.9) translateZ(-100px) rotateZ(40deg) rotateY(50deg) rotateX(65deg); }",
+      "}",
+      "@keyframes wing-r {",
+      "  0% { transform: scaleX(-0.9) translateZ(-100px) rotateZ(40deg) rotateY(50deg) rotateX(60deg); }",
+      "  25% { transform: scaleX(-1.1) translateZ(-100px) rotateZ(25deg) rotateY(35deg) rotateX(50deg); }",
+      "  50% { transform: scaleX(-0.85) translateZ(-100px) rotateZ(-15deg) rotateY(20deg) rotateX(-20deg); }",
+      "  75% { transform: scaleX(-0.6) translateZ(-100px) rotateZ(10deg) rotateY(10deg) rotateX(35deg); }",
+      "  100% { transform: scaleX(-0.9) translateZ(-100px) rotateZ(40deg) rotateY(50deg) rotateX(65deg); }",
+      "}",
+      "@keyframes bounce {",
+      "  0% { transform: translateY(2px); }",
+      "  50% { transform: translateY(-2px); }",
+      "  100% { transform: translateY(2px); }",
+      "}"
+    ],
+    "extra_wraps": 0,
+    "name": "angel",
+    "priority": 0
+  },
+  {
+    "assets": {},
+    "css": [
+      "",
+      ".this { isolation: isolate; }",
+      ".this::before {",
+      "  content: \"\"; position: absolute; top: 0; left: 0; width: var(--width); height: var(--height);",
+      "  background:",
+      "    radial-gradient(farthest-corner at center, rgb(255, 255, 255) 1%, rgb(2, 2, 2) 33%) no-repeat,",
+      "    linear-gradient(45deg, hsl(44, 82%, 47%) 0%, hsl(49, 82%, 60%) 30%, hsl(58, 91%, 64%) 61%,",
+      "      hsl(57, 90%, 69%) 100%);",
+      "  background-size: 400% 400%, 100% 100%;",
+      "  background-position: 1000px 0px, 0px 0px;",
+      "  background-blend-mode: screen, normal;",
+      "  filter: blur(2px);",
+      "  transform: scale(1.1);",
+      "  mask-image: var(--background-image); mask-repeat: no-repeat;",
+      "  mask-size: var(--width) var(--height);",
+      "  animation: glimmer 5s linear infinite;",
+      "}",
+      ".this.chat__emote_container--animated::before {",
+      "  mask-size: var(--animation-spritesheet-width) var(--height);",
+      "  mask-position: calc(-1 * max(var(--animation-end-on-frame) - 1, 0) * var(--width)) 0px;",
+      "}",
+      ".this .chat__emote {",
+      "  animation: none; mix-blend-mode: color-burn;",
+      "  filter: contrast(125%) grayscale(100%) brightness(0.75);",
+      "}",
+      "@keyframes glimmer {",
+      "  0% {",
+      "    background-position:",
+      "      calc(var(--width) * -1.5 - 50px) calc(var(--height) * -1.5 + 50px), 0px 0px;",
+      "  }",
+      "  20% {",
+      "    background-position:",
+      "      calc(var(--width) * -1.5 + 50px) calc(var(--height) * -1.5 - 50px), 0px 0px;",
+      "  }",
+      "  20.01%, 100% { background-position: 1000px 0px, 0px 0px; }",
+      "}"
+    ],
+    "extra_wraps": 0,
+    "name": "gold",
+    "priority": 1000
+  },
+  {
+    "assets": {},
+    "css": [
+      "",
+      "",
+      ".this { margin-left: -2px; margin-right: -2px; }",
+      ".this.chat__emote_container--root { margin-left: 1px; margin-right: 1px; }",
+      ".this { padding: 0 2px; clip-path: polygon(0 -100%, 100% -100%, 100% 200%, 0 200%); }",
+      ".this .chat__emote_container--slide__extra_1 { margin: 0 -2px; padding: 0 2px; animation: slide 6s linear 1.5; }",
+      ".this:hover .chat__emote_container--slide__extra_1,",
+      ".this .chat__emote_container--slide__extra_1.chat__emote_container--animate_forever { animation-iteration-count: infinite; }",
+      "@keyframes slide { 0% { transform: translate(-110%, 0); } 100% { transform: translate(110%, 0); } }"
+    ],
+    "extra_wraps": 1,
+    "name": "slide",
+    "priority": 0
+  },
+  {
+    "assets": {},
+    "css": [
+      "",
+      "",
+      ".this { margin-left: -2px; margin-right: -2px; }",
+      ".this.chat__emote_container--root { margin-left: 1px; margin-right: 1px; }",
+      ".this { padding: 0 2px; clip-path: polygon(0 -100%, 100% -100%, 100% 200%, 0 200%); }",
+      ".this .chat__emote_container--peek__extra_1 { margin: 0 -2px; padding: 0 2px; animation: peek 6s ease-in-out 1.5; }",
+      ".this:hover .chat__emote_container--peek__extra_1,",
+      ".this .chat__emote_container--peek__extra_1.chat__emote_container--animate_forever { animation-iteration-count: infinite; }",
+      "@keyframes peek { 0% { transform: translate(-110%, 0); } 50% { transform: translate(0%, 0); }",
+      "  100% { transform: translate(-110%, 0); } }"
+    ],
+    "extra_wraps": 1,
+    "name": "peek",
+    "priority": 0
+  },
+  {
+    "assets": {},
+    "css": [
+      ".this { filter: blur(1px); }"
+    ],
+    "extra_wraps": 0,
+    "name": "blur",
+    "priority": 0
+  },
+  {
+    "assets": {},
+    "css": [
+      ".this { filter: grayscale(100%); }"
+    ],
+    "extra_wraps": 0,
+    "name": "gray",
+    "priority": 0
+  },
+  {
+    "assets": {
+      "noise.svg": [
+        600,
+        600
+      ],
+      "rain-static.png": [
+        64,
+        64
+      ],
+      "rain.png": [
+        64,
+        64
+      ]
+    },
+    "css": [
+      "",
+      "",
+      ".this::before, .this::after {",
+      "  content: \"\"; position: absolute; left: 0px; right: 0px; bottom: 0; height: 36px; z-index: 1;",
+      "  pointer-events: none;",
+      "  background-image: url(\"rain-static.png\");",
+      "  animation: rain 6s 1;",
+      "}",
+      ".this::after { background-position: 32px 32px; }",
+      ".this:hover::before, .this.chat__emote_container--animate_forever::before, .this:hover::after, .this.chat__emote_container--animate_forever::after { animation-iteration-count: infinite; }",
+      "@keyframes rain {",
+      "  0% { background-image: url(\"rain.png\"); }",
+      "  100% { background-image: url(\"rain.png\"); }",
+      "}",
+      ".this {",
+      "  margin-top: calc(var(--height) - 36px); padding: calc(36px - var(--height)) 2px 0;",
+      "  filter: grayscale(100%) contrast(2.2);",
+      "  mask-image: url(\"noise.svg\"); mask-size: 300px 300px;",
+      "  animation: jitter 3s linear 2, lightning 6s linear;",
+      "}",
+      "",
+      ".this { margin-left: -2px; margin-right: -2px; }",
+      ".this.chat__emote_container--root { margin-left: 1px; margin-right: 1px; }",
+      ".this:hover, .this.chat__emote_container--animate_forever { animation-iteration-count: infinite; }",
+      "@keyframes jitter {",
+      "  1.3889% { mask-position: 29px -94px; }",
+      "  2.7778% { mask-position: 14px 63px; }",
+      "  4.1667% { mask-position: 59px 17px; }",
+      "  5.5556% { mask-position: -61px -5px; }",
+      "  6.9445% { mask-position: 9px 69px; }",
+      "  8.3334% { mask-position: -71px 93px; }",
+      "  9.7223% { mask-position: -47px -49px; }",
+      "  11.1112% { mask-position: -13px -39px; }",
+      "  12.5001% { mask-position: -69px -94px; }",
+      "  13.889% { mask-position: 77px 5px; }",
+      "  15.2779% { mask-position: -72px -85px; }",
+      "  16.6668% { mask-position: -80px 13px; }",
+      "  18.0557% { mask-position: -37px 72px; }",
+      "  19.4446% { mask-position: -30px -80px; }",
+      "  20.8335% { mask-position: 25px -47px; }",
+      "  22.2224% { mask-position: 87px 48px; }",
+      "  23.6113% { mask-position: -87px 6px; }",
+      "  25.0002% { mask-position: -36px -67px; }",
+      "  26.3891% { mask-position: 24px -41px; }",
+      "  27.778% { mask-position: 73px -5px; }",
+      "  29.1669% { mask-position: 38px 38px; }",
+      "  30.5558% { mask-position: -47px 43px; }",
+      "  31.9447% { mask-position: -52px -43px; }",
+      "  33.3336% { mask-position: -71px -68px; }",
+      "  34.7225% { mask-position: 39px 40px; }",
+      "  36.1114% { mask-position: 83px -16px; }",
+      "  37.5003% { mask-position: 55px 1px; }",
+      "  38.8892% { mask-position: -44px -35px; }",
+      "  40.2781% { mask-position: -24px 97px; }",
+      "  41.667% { mask-position: -71px -57px; }",
+      "  43.0559% { mask-position: 6px 11px; }",
+      "  44.4448% { mask-position: 45px -59px; }",
+      "  45.8337% { mask-position: 72px -41px; }",
+      "  47.2226% { mask-position: 2px -59px; }",
+      "  48.6115% { mask-position: -61px -56px; }",
+      "  50.0004% { mask-position: 24px 96px; }",
+      "  51.3893% { mask-position: 30px -67px; }",
+      "  52.7782% { mask-position: 23px -44px; }",
+      "  54.1671% { mask-position: -31px -36px; }",
+      "  55.556% { mask-position: -51px -10px; }",
+      "  56.9449% { mask-position: 91px -96px; }",
+      "  58.3338% { mask-position: 53px -30px; }",
+      "  59.7227% { mask-position: 92px 24px; }",
+      "  61.1116% { mask-position: -53px -83px; }",
+      "  62.5005% { mask-position: 50px 98px; }",
+      "  63.8894% { mask-position: 81px -94px; }",
+      "  65.2783% { mask-position: -52px -38px; }",
+      "  66.6672% { mask-position: -46px 19px; }",
+      "  68.0561% { mask-position: -19px -98px; }",
+      "  69.445% { mask-position: 52px -7px; }",
+      "  70.8339% { mask-position: 1px 57px; }",
+      "  72.2228% { mask-position: 41px 47px; }",
+      "  73.6117% { mask-position: 31px -40px; }",
+      "  75.0006% { mask-position: -8px -59px; }",
+      "  76.3895% { mask-position: -88px 35px; }",
+      "  77.7784% { mask-position: -25px 75px; }",
+      "  79.1673% { mask-position: -1px 73px; }",
+      "  80.5562% { mask-position: -75px -28px; }",
+      "  81.9451% { mask-position: 13px 87px; }",
+      "  83.334% { mask-position: -52px -79px; }",
+      "  84.7229% { mask-position: -14px 18px; }",
+      "  86.1118% { mask-position: 32px 45px; }",
+      "  87.5007% { mask-position: -80px -44px; }",
+      "  88.8896% { mask-position: -31px -48px; }",
+      "  90.2785% { mask-position: -64px -40px; }",
+      "  91.6674% { mask-position: -40px 43px; }",
+      "  93.0563% { mask-position: 35px 22px; }",
+      "  94.4452% { mask-position: 96px -46px; }",
+      "  95.8341% { mask-position: -46px -88px; }",
+      "  97.223% { mask-position: 8px -10px; }",
+      "  98.6119% { mask-position: -95px -87px; }",
+      "}",
+      "@keyframes lightning {",
+      "  0%, 3% { filter: grayscale(100%) contrast(2.2) brightness(1); }",
+      "  4% { filter: grayscale(100%) contrast(1.4) brightness(20); }",
+      "  6%, 9% { filter: grayscale(100%) contrast(2.2) brightness(1); }",
+      "  10% { filter: grayscale(100%) contrast(1.4) brightness(3); }",
+      "  12%, 100% { filter: grayscale(100%) contrast(2.2) brightness(1); }",
+      "}"
+    ],
+    "extra_wraps": 0,
+    "name": "noir",
+    "priority": 0
+  }
+]

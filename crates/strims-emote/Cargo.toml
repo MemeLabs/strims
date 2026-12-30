@@ -1,0 +1,24 @@
+[package]
+name = "strims-emote"
+description = "Draws chat emotes and their CSS modifiers for the native apps"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+strims-base.workspace = true
+cssparser = { version = "0.38", default-features = false }
+thiserror.workspace = true
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
+
+[dev-dependencies]
+strims-proto.workspace = true
+proptest.workspace = true
+prost.workspace = true
+png = "0.18"
+serde_json.workspace = true
+ttf-parser = "0.25"

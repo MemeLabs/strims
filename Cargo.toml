@@ -24,6 +24,7 @@ members = [
   "crates/strims-network",
   "crates/strims-directory",
   "crates/strims-chat",
+  "crates/strims-emote",
   "crates/strims-video",
   "crates/strims-player",
   "crates/strims-debug",
@@ -87,6 +88,7 @@ strims-transfer = { path = "crates/strims-transfer" }
 strims-network = { path = "crates/strims-network" }
 strims-directory = { path = "crates/strims-directory" }
 strims-chat = { path = "crates/strims-chat" }
+strims-emote = { path = "crates/strims-emote" }
 strims-video = { path = "crates/strims-video" }
 strims-debug = { path = "crates/strims-debug" }
 strims-session = { path = "crates/strims-session" }

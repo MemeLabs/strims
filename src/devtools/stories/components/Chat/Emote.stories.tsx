@@ -255,6 +255,12 @@ const Tester: React.FC = () => {
   );
 };
 
+// Rain and snow are animated images, which no capture setting holds still.
+const weatherMask = (cell: string) => ({
+  reason: "rain, snow and noir play animated PNGs",
+  mask: ["rain", "snow", "noir"].map((m) => `${cell}:has(.chat__emote_container--${m})`),
+});
+
 const stories: Story[] = [
   {
     name: "All",
@@ -270,12 +276,18 @@ const stories: Story[] = [
   {
     name: "Modifiers",
     component: () => <EmoteGrid cells={modifierCells("FeelsGoodMan")} />,
+    visual: weatherMask(".chat_story_grid__cell"),
   },
   {
     name: "Animated modifiers",
     component: () => <EmoteGrid cells={modifierCells("PeepoRun")} />,
+    visual: weatherMask(".chat_story_grid__cell"),
   },
-  { name: "Native reference", component: NativeReference },
+  {
+    name: "Native reference",
+    component: NativeReference,
+    visual: weatherMask(".chat_story_reference__cell"),
+  },
   {
     name: "Modifiers hidden",
     component: () => (

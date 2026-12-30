@@ -1,0 +1,31 @@
+.chat__emote--root, .chat__emote_container--root { margin: 0 3px; line-height: 0; }
+.chat__emote {
+  overflow: hidden;
+  color: transparent;
+  font-size: 0;
+  height: var(--height);
+  width: var(--width);
+  background-repeat: no-repeat;
+  z-index: 1;
+}
+.chat__emote_container--meme { height: var(--height); width: var(--width); overflow: hidden; }
+.chat__emote_container--meme .chat__emote {
+  top: 0;
+  left: 0;
+  position: absolute;
+  width: var(--animation-spritesheet-width);
+  transform: translateX(calc(-1 * max(var(--animation-end-on-frame) - 1, 0) * var(--width)));
+  animation-name: sprite-animation;
+  animation-duration: calc(var(--animation-duration-ms) * 1ms);
+  animation-timing-function: steps(var(--animation-frame-count));
+  animation-direction: var(--animation-direction);
+  animation-iteration-count: calc(
+    var(--animation-iterations) + var(--animation-end-on-frame) / var(--animation-frame-count)
+  );
+}
+.chat__emote_container--meme .chat__emote--animate_forever { animation-iteration-count: var(--animation-max-iterations); }
+.chat__emote_container--meme .chat__emote:hover { animation-iteration-count: infinite; }
+@keyframes sprite-animation {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(calc(-1 * var(--animation-spritesheet-width))); }
+}
