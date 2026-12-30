@@ -1,13 +1,14 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The chat settings. Each change is saved as it is made, and shows here
-//! once the node has it, as one from another device does.
+//! The chat settings. Each change is saved as it is made, and undone if the
+//! node refuses it.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use adw::prelude::*;
+use gtk::glib;
 use strims_proto::chat::v1::SetUiConfigRequest;
 use strims_proto::chat::v1::UiConfig;
 use strims_proto::chat::v1::chat_frontend_methods::SetUiConfig;
@@ -121,17 +122,26 @@ const GROUPS: &[(&str, &[(&str, Get, Set)])] = &[
     ),
 ];
 
-/// Changes the chat settings here and on the node.
+/// Changes the chat settings here and on the node, one save at a time.
 pub fn save(ctx: &Ctx, change: impl FnOnce(&mut UiConfig)) {
-    // Kept at once, for a second change before the node answers.
-    let config = ctx.chat.update(|s| {
-        change(&mut s.config);
-        s.config.clone()
+    let mut next = ctx.chat.update(|s| s.change(change));
+    if next.is_none() {
+        return;
+    }
+    let ctx = ctx.clone();
+    glib::spawn_future_local(async move {
+        while let Some(config) = next {
+            let req = SetUiConfigRequest {
+                ui_config: Some(config.clone()),
+            };
+            let failed = "Couldn't save the chat settings";
+            let res = ctx.call_or_toast::<SetUiConfig>(req, failed).await;
+            next = ctx.chat.update(|s| {
+                s.saved(res.map(|_| config));
+                s.next_save()
+            });
+        }
     });
-    let req = SetUiConfigRequest {
-        ui_config: Some(config),
-    };
-    ctx.send::<SetUiConfig>(req, "Couldn't save the chat settings");
 }
 
 pub fn build(ctx: &Ctx) -> gtk::Widget {

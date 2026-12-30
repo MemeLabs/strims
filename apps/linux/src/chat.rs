@@ -48,6 +48,11 @@ pub struct Settings {
     pub highlights: BTreeMap<Vec<u8>, UiConfigHighlight>,
     pub tags: BTreeMap<Vec<u8>, UiConfigTag>,
     pub ignores: BTreeMap<Vec<u8>, UiConfigIgnore>,
+    /// The config the node has.
+    stored: UiConfig,
+    /// A change is on its way to the node, and one made since waits.
+    saving: bool,
+    unsaved: bool,
 }
 
 impl Default for Settings {
@@ -57,6 +62,9 @@ impl Default for Settings {
             highlights: BTreeMap::new(),
             tags: BTreeMap::new(),
             ignores: BTreeMap::new(),
+            stored: default_config(),
+            saving: false,
+            unsaved: false,
         }
     }
 }
@@ -65,7 +73,13 @@ impl Settings {
     pub fn apply(&mut self, event: watch_ui_config_response::Config) {
         use watch_ui_config_response::Config;
         match event {
-            Config::UiConfig(c) => self.config = c,
+            Config::UiConfig(c) => {
+                self.stored = c;
+                // It may be older than what is being saved.
+                if !self.saving {
+                    self.config = self.stored.clone();
+                }
+            }
             Config::UiConfigHighlight(h) => {
                 self.highlights.insert(h.peer_key.clone(), h);
             }
@@ -84,6 +98,30 @@ impl Settings {
             Config::UiConfigIgnoreDelete(i) => {
                 self.ignores.remove(&i.peer_key);
             }
+        }
+    }
+
+    /// Changes the config, and returns it to be saved; `None` if one is being
+    /// saved, which this one is to follow.
+    pub fn change(&mut self, f: impl FnOnce(&mut UiConfig)) -> Option<UiConfig> {
+        f(&mut self.config);
+        self.unsaved = true;
+        if self.saving { None } else { self.next_save() }
+    }
+
+    /// The config to save next; `None` once all changes are.
+    pub fn next_save(&mut self) -> Option<UiConfig> {
+        self.saving = std::mem::take(&mut self.unsaved);
+        self.saving.then(|| self.config.clone())
+    }
+
+    /// The node has `config`, or for `None` refused it: the changes in it go,
+    /// unless a later one is still to be saved with them.
+    pub fn saved(&mut self, config: Option<UiConfig>) {
+        match config {
+            Some(c) => self.stored = c,
+            None if !self.unsaved => self.config = self.stored.clone(),
+            None => {}
         }
     }
 
@@ -455,6 +493,35 @@ mod tests {
         assert_eq!(of("p", true), [""; 0]);
         assert!(of("/uni", true).contains(&"/unignore".to_owned()));
         assert_eq!(of("/uni", false), [""; 0]);
+    }
+
+    #[test]
+    fn saves_keep_later_changes_and_undo_refused_ones() {
+        use watch_ui_config_response::Config;
+        let lines = |n| UiConfig {
+            max_lines: n,
+            ..default_config()
+        };
+        let mut s = Settings::default();
+        assert_eq!(s.change(|c| c.max_lines = 64), Some(lines(64)));
+        assert_eq!(s.change(|c| c.max_lines = 96), None, "one save at a time");
+        s.apply(Config::UiConfig(lines(64)));
+        assert_eq!(s.config, lines(96), "the first save's echo is old");
+        s.saved(Some(lines(64)));
+        assert_eq!(s.next_save(), Some(lines(96)));
+        s.saved(None);
+        assert_eq!((s.next_save(), &s.config), (None, &lines(64)));
+
+        // A refused change goes with the next.
+        assert_eq!(s.change(|c| c.max_lines = 128), Some(lines(128)));
+        s.change(|c| c.highlight = false);
+        s.saved(None);
+        let next = s.next_save().unwrap_or_default();
+        assert_eq!((next.max_lines, next.highlight), (128, false));
+        s.saved(Some(next));
+        assert_eq!(s.next_save(), None);
+        s.apply(Config::UiConfig(lines(256)));
+        assert_eq!(s.config, lines(256), "another device's");
     }
 
     #[test]
