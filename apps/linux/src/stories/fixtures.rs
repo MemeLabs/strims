@@ -525,6 +525,14 @@ pub enum World {
     Broken,
 }
 
+/// [`api`], telling `heard` of each call's method and request.
+pub fn api_heard(world: World, heard: impl Fn(&str, &[u8]) + 'static) -> Api {
+    Api::mock(move |method, req| {
+        heard(method, req);
+        answer(world, method)
+    })
+}
+
 /// The mock's API: enough of a node's answers for every view.
 pub fn api(world: World) -> Api {
     Api::mock(move |method, _| answer(world, method))
@@ -572,6 +580,26 @@ fn answer(world: World, method: &str) -> Reply {
             let mut all = if full { items() } else { Vec::new() };
             all.extend(rooms().into_iter().filter(|_| full));
             Reply::value(&listings(all))
+        }
+        "network.v1.directory.DirectoryFrontend.GetListings" => {
+            let network = |id, name: &str, listings| NetworkListings {
+                network: Some(directory::Network {
+                    id,
+                    name: name.into(),
+                    key: network_key(id),
+                }),
+                listings,
+            };
+            let on = |other| {
+                let items = items().into_iter().filter(|_| full);
+                items.filter(|i| (i.id == 2) == other).collect()
+            };
+            Reply::value(&directory::FrontendGetListingsResponse {
+                listings: vec![
+                    network(1, "Test Network", on(false)),
+                    network(5, "Speedrun Club", on(true)),
+                ],
+            })
         }
         "network.v1.directory.DirectoryFrontend.Join" => {
             Reply::value(&directory::FrontendJoinResponse { id: 1 })

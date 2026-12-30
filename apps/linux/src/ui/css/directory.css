@@ -6,3 +6,6 @@
 }
 .stat { color: var(--strims-orange); }
 .tile .count { background: #007e00; color: white; border-radius: 4px; padding: 1px 5px; }
+.search-results > contents { padding: 6px; }
+.search-results list { background: none; }
+.search-results row { padding: 6px 8px; border-radius: 6px; }

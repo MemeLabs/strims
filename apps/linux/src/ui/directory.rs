@@ -14,7 +14,7 @@ use strims_proto::network::v1::directory::{
 };
 
 use super::{Ctx, Go, images, line, spawn_for};
-use crate::listings::{Listings, format_count, matches};
+use crate::listings::{Listings, format_count};
 use crate::store::Store;
 
 /// A tile's width, and its picture's height at 16:9.
@@ -25,7 +25,6 @@ const TILE: (i32, i32) = (256, 144);
 pub struct Filter {
     /// One network's listings; `None` shows all.
     pub network: Option<Vec<u8>>,
-    pub query: String,
 }
 
 type Id = (u64, u64);
@@ -122,9 +121,7 @@ pub fn build(ctx: &Ctx, filter: &Store<Filter>) -> gtk::Widget {
             let on: Vec<_> = listings
                 .watchable()
                 .into_iter()
-                .filter(|(n, i)| {
-                    filter.network.as_ref().is_none_or(|k| *k == n.key) && matches(i, &filter.query)
-                })
+                .filter(|(n, _)| filter.network.as_ref().is_none_or(|k| *k == n.key))
                 .collect();
             let ids: Vec<Id> = on.iter().map(|(n, i)| (n.id, i.id)).collect();
             let mut tiles = tiles.borrow_mut();
@@ -152,13 +149,6 @@ pub fn build(ctx: &Ctx, filter: &Store<Filter>) -> gtk::Widget {
                 (true, true) => "welcome",
                 (true, false) => "quiet",
             };
-            if !filter.query.is_empty() {
-                quiet.set_title("Nothing Found");
-                quiet.set_description(Some("No stream matches the search"));
-            } else {
-                quiet.set_title("Nothing On");
-                quiet.set_description(Some("Streams on your networks show here"));
-            }
             stack.set_visible_child_name(page);
         }
     });
@@ -250,12 +240,12 @@ impl Tile {
 
     fn show(&self, item: &NetworkListingsItem) {
         let snippet = item.snippet.clone().unwrap_or_default();
-        let title = match snippet.title.as_str() {
-            "" => "Untitled",
-            title => title,
-        };
-        for (label, text) in [(&self.title, title), (&self.channel, &snippet.channel_name)] {
+        for (label, text) in [
+            (&self.title, snippet.title.trim()),
+            (&self.channel, &snippet.channel_name),
+        ] {
             label.set_label(text);
+            label.set_visible(!text.is_empty());
             label.set_tooltip_text(Some(text));
         }
         let noun = match (snippet.live, snippet.user_count) {
@@ -270,7 +260,6 @@ impl Tile {
         self.count.set_label(&format_count(item.user_count.into()));
         self.count
             .set_tooltip_text(Some("Watching from this network"));
-        self.count.set_visible(item.user_count > 0);
         let images = [snippet.thumbnail, snippet.channel_logo];
         if self.images.borrow().as_ref() != Some(&images) {
             let [thumbnail, logo] = &images;

@@ -7,7 +7,9 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use strims_proto::network::v1::directory::frontend_watch_listings_response::{Event, event};
-use strims_proto::network::v1::directory::{Network, NetworkListingsItem, listing};
+use strims_proto::network::v1::directory::{
+    Network, NetworkListings, NetworkListingsItem, listing,
+};
 
 /// The listings by network id, then listing id.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -21,15 +23,9 @@ impl Listings {
         for e in events {
             match e.event {
                 Some(event::Event::Change(c)) => {
-                    let Some(listings) = c.listings else { continue };
-                    let Some(network) = listings.network else {
-                        continue;
-                    };
-                    let (_, items) = self
-                        .networks
-                        .entry(network.id)
-                        .or_insert_with(|| (network, BTreeMap::new()));
-                    items.extend(listings.listings.into_iter().map(|l| (l.id, l)));
+                    if let Some(listings) = c.listings {
+                        self.add(listings);
+                    }
                 }
                 Some(event::Event::Unpublish(u)) => {
                     if let Some((_, items)) = self.networks.get_mut(&u.network_id) {
@@ -49,6 +45,18 @@ impl Listings {
                 None => {}
             }
         }
+    }
+
+    /// Adds a network's listings, over those of the same ids.
+    pub fn add(&mut self, listings: NetworkListings) {
+        let Some(network) = listings.network else {
+            return;
+        };
+        let (_, items) = self
+            .networks
+            .entry(network.id)
+            .or_insert_with(|| (network, BTreeMap::new()));
+        items.extend(listings.listings.into_iter().map(|l| (l.id, l)));
     }
 
     /// The streams and embeds, the most watched first.
@@ -101,31 +109,45 @@ impl Room {
     }
 }
 
-/// Whether a search for `query` finds the item: its title, channel or a
-/// tag holds the query, in any case.
+/// Whether a search for `query` finds the item: its title or channel holds
+/// the query, in any case.
 pub fn matches(item: &NetworkListingsItem, query: &str) -> bool {
     let query = query.trim().to_lowercase();
-    item.snippet.as_ref().is_some_and(|s| {
-        [&s.title, &s.channel_name, &s.description]
-            .into_iter()
-            .chain(&s.tags)
-            .any(|t| t.to_lowercase().contains(&query))
-    })
+    !query.is_empty()
+        && item.snippet.as_ref().is_some_and(|s| {
+            [&s.title, &s.channel_name]
+                .into_iter()
+                .any(|t| t.to_lowercase().contains(&query))
+        })
 }
 
-/// `n` as the tiles show it: 999, 1.2K, 3M.
+/// `n` as the tiles show it, rounded to a tenth: 999, 1.3K, 3M, 1,200B.
 pub fn format_count(n: u64) -> String {
     let (unit, suffix) = match n {
         0..1_000 => return n.to_string(),
         1_000..1_000_000 => (1_000, "K"),
-        _ => (1_000_000, "M"),
+        1_000_000..1_000_000_000 => (1_000_000, "M"),
+        _ => (1_000_000_000, "B"),
     };
-    let tenths = n * 10 / unit;
-    if tenths.is_multiple_of(10) {
-        format!("{}{suffix}", tenths / 10)
-    } else {
-        format!("{}.{}{suffix}", tenths / 10, tenths % 10)
+    let tenths = n.saturating_add(unit / 20) / (unit / 10);
+    let mut out = grouped(tenths / 10);
+    if !tenths.is_multiple_of(10) {
+        out.push_str(&format!(".{}", tenths % 10));
     }
+    out + suffix
+}
+
+/// `n` with commas between its thousands.
+fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -133,7 +155,7 @@ mod tests {
     use strims_proto::network::v1::directory::frontend_watch_listings_response::{
         Change, Unpublish, UserCountChange,
     };
-    use strims_proto::network::v1::directory::{Listing, NetworkListings};
+    use strims_proto::network::v1::directory::{Listing, ListingSnippet};
 
     use super::*;
 
@@ -198,15 +220,43 @@ mod tests {
     }
 
     #[test]
-    fn counts_shorten() {
+    fn counts_round_to_a_tenth() {
         for (n, s) in [
             (0, "0"),
             (999, "999"),
-            (1000, "1K"),
-            (1234, "1.2K"),
+            (1_000, "1K"),
+            (1_049, "1K"),
+            (1_250, "1.3K"),
             (2_500_000, "2.5M"),
+            (999_999, "1,000K"),
+            (999_949, "999.9K"),
+            (1_250_000_000, "1.3B"),
+            (1_234_500_000_000, "1,234.5B"),
+            (u64::MAX, "18,446,744,073.7B"),
         ] {
             assert_eq!(format_count(n), s);
+        }
+    }
+
+    #[test]
+    fn a_search_finds_titles_and_channels() {
+        let mut found = item(1, 0, media());
+        assert!(!matches(&found, "undefined"));
+        found.snippet = Some(ListingSnippet {
+            title: "Ferret (cam)".into(),
+            channel_name: "Émile".into(),
+            description: "hidden".into(),
+            ..Default::default()
+        });
+        for (query, is) in [
+            ("ferret", true),
+            (" (CAM) ", true),
+            ("émile", true),
+            ("hidden", false),
+            ("", false),
+            (" ", false),
+        ] {
+            assert_eq!(matches(&found, query), is, "{query}");
         }
     }
 }

@@ -188,10 +188,6 @@ impl Shell {
             let ctx = inner.ctx.clone();
             move |_| ctx.go(Go::Directory(None))
         });
-        inner.search.on_query({
-            let with = with.clone();
-            move || with(&|s| s.show_directory())
-        });
         inner.ctx.on_go({
             let with = with.clone();
             move |to| with(&|s| s.go(to.clone()))

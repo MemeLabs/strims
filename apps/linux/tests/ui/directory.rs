@@ -1,24 +1,288 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use prost::Message as _;
+use strims_linux::stories::fixtures::{self, World};
+use strims_linux::ui::shell::Shell;
+use strims_linux::ui::{Ctx, Go};
+use strims_proto::network::v1::directory::FrontendPublishRequest;
+use strims_proto::network::v1::directory::listing::Content;
+
 use super::*;
 
-pub const TESTS: &[Test] = &[("search_filters_the_directory", search_filters_the_directory)];
+pub const TESTS: &[Test] = &[
+    (
+        "tiles_show_a_count_of_0_and_no_empty_lines",
+        tiles_show_a_count_of_0_and_no_empty_lines,
+    ),
+    (
+        "search_drops_down_over_the_page",
+        search_drops_down_over_the_page,
+    ),
+    ("search_is_worked_by_keys", search_is_worked_by_keys),
+    ("search_adds_a_pasted_url", search_adds_a_pasted_url),
+    (
+        "a_stream_that_cant_be_added_isnt_opened",
+        a_stream_that_cant_be_added_isnt_opened,
+    ),
+];
 
-fn search_filters_the_directory(app: &adw::Application) {
-    let window = story(app, "Layout/Directory");
-    let shown = |title: &str| {
-        find::<gtk::Label>(&window, &|l| l.label() == title && l.is_mapped()).is_some()
+fn shows(root: &impl IsA<gtk::Widget>, text: &str) -> bool {
+    find::<gtk::Label>(root, &|l| l.label() == text && l.is_mapped()).is_some()
+}
+
+type Calls = Rc<RefCell<Vec<FrontendPublishRequest>>>;
+
+/// The results that show, a row's lines each.
+fn results(entry: &gtk::SearchEntry) -> Vec<String> {
+    let Some(list) = find::<gtk::ListBox>(entry, &|l| l.is_mapped()) else {
+        return Vec::new();
     };
-    until("streams", || {
-        (shown("Ferret cam") && shown("Cooking dumplings")).then_some(())
+    (0..)
+        .map_while(|i| list.row_at_index(i))
+        .map(|row| {
+            let lines = RefCell::new(Vec::new());
+            find::<gtk::Label>(&row, &|l| {
+                lines.borrow_mut().push(l.label().to_string());
+                false
+            });
+            lines.take().join(" / ")
+        })
+        .collect()
+}
+
+fn selected(entry: &gtk::SearchEntry) -> Option<i32> {
+    let list = find::<gtk::ListBox>(entry, &|l| l.is_mapped())?;
+    list.selected_row().map(|r| r.index())
+}
+
+fn in_entry(entry: &gtk::SearchEntry) -> bool {
+    entry.state_flags().contains(gtk::StateFlags::FOCUS_WITHIN)
+}
+
+/// Presses a key as a keyboard does.
+fn press(key: &str) {
+    let done = Command::new("xdotool").args(["key", key]).status();
+    assert!(done.unwrap().success(), "{key}");
+}
+
+/// Clicks the display where `widget`'s bottom is, `below` it.
+fn click_below(widget: &impl IsA<gtk::Widget>, below: f64) {
+    let native = widget.native().unwrap();
+    let at = gtk::graphene::Point::new(
+        widget.width() as f32 / 2.0,
+        widget.height() as f32 + below as f32,
+    );
+    let at = widget.compute_point(&native, &at).unwrap();
+    let (dx, dy) = native.surface_transform();
+    let (x, y) = (f64::from(at.x()) + dx, f64::from(at.y()) + dy);
+    let done = Command::new("xdotool")
+        .args(["mousemove", &x.round().to_string(), &y.round().to_string()])
+        .args(["click", "1"])
+        .status();
+    assert!(done.unwrap().success());
+}
+
+fn search(shell: &Shell, root: &impl IsA<gtk::Widget>, query: &str) -> gtk::SearchEntry {
+    let entry = get::<gtk::SearchEntry>(root, "search", |_| true);
+    shell.focus_search();
+    entry.set_text(query);
+    entry
+}
+
+fn a_shell(app: &adw::Application, world: World) -> (adw::ApplicationWindow, Ctx, Shell, Calls) {
+    let calls = Calls::default();
+    let toasts = adw::ToastOverlay::new();
+    let api = fixtures::api_heard(world, {
+        let calls = calls.clone();
+        move |method, req| {
+            if method.ends_with("DirectoryFrontend.Publish") {
+                let req = FrontendPublishRequest::decode(req).unwrap();
+                calls.borrow_mut().push(req);
+            }
+        }
     });
-    let search = get::<gtk::SearchEntry>(&window, "search", |_| true);
-    search.set_text("ferret");
-    until("one is left", || {
-        (shown("Ferret cam") && !shown("Cooking dumplings")).then_some(())
+    let prefs = strims_linux::store::Store::new(Prefs::default());
+    let key = fixtures::OWN_KEY.to_vec();
+    let ctx = Ctx::new(api, "slug".into(), key, prefs, &toasts);
+    let shell = Shell::new(&ctx);
+    toasts.set_child(Some(shell.widget()));
+    let window = adw::ApplicationWindow::builder()
+        .application(app)
+        .content(&toasts)
+        .default_width(1372)
+        .default_height(900)
+        .build();
+    window.present();
+    until("the window shows", || window.is_mapped().then_some(()));
+    until("networks", || {
+        (!ctx.networks.get().is_empty()).then_some(())
     });
-    search.set_text("");
-    until("all are back", || shown("Cooking dumplings").then_some(()));
+    (window, ctx, shell, calls)
+}
+
+fn tiles_show_a_count_of_0_and_no_empty_lines(app: &adw::Application) {
+    let window = story(app, "Layout/Directory");
+    let channel = get::<gtk::Label>(&window, "the untitled stream", |l| l.label() == "nothumb");
+    let tile = channel.ancestor(gtk::FlowBoxChild::static_type()).unwrap();
+    assert!(shows(&tile, "0"));
+    assert!(!shows(&tile, ""));
+    assert!(!shows(&tile, "Untitled"));
+    assert!(find::<gtk::Label>(&tile, &|l| l.is_mapped() && l.label().contains("view")).is_none());
+    window.destroy();
+}
+
+fn search_drops_down_over_the_page(app: &adw::Application) {
+    let (window, ctx, shell, _) = a_shell(app, World::Full);
+    until("streams", || shows(&window, "Ferret cam").then_some(()));
+    let entry = search(&shell, &window, "SPEED");
+    until("another network's stream", || {
+        (results(&entry) == ["Any% practice, then races / speedy_g · Speedrun Club"]).then_some(())
+    });
+    entry.set_text("ferretlol");
+    until("a channel's stream", || {
+        (results(&entry) == ["Ferret cam / ferretlol · Test Network"]).then_some(())
+    });
+    // The page behind stays as it is.
+    assert!(shows(&window, "Cooking dumplings"));
+    entry.set_text("e");
+    until("many", || (results(&entry).len() > 5).then_some(()));
+    entry.set_text("no such stream");
+    until("none", || results(&entry).is_empty().then_some(()));
+
+    ctx.go(Go::Directory(Some(fixtures::network_key(2))));
+    until("a network with nothing on", || {
+        shows(&window, "Nothing On").then_some(())
+    });
+    entry.set_text("ferret");
+    until("every network is searched", || {
+        (results(&entry).len() == 1).then_some(())
+    });
+    assert!(shows(&window, "Nothing On"));
+
+    click_below(&entry, 600.0);
+    until("a click elsewhere closes it", || {
+        (results(&entry).is_empty() && !in_entry(&entry)).then_some(())
+    });
+    shell.focus_search();
+    until("it opens again", || {
+        (results(&entry).len() == 1).then_some(())
+    });
+    settle(300);
+    // On the row under the entry, which it leaves clear.
+    click_below(&entry, 30.0);
+    until("a clicked result plays", || {
+        shell.player().is_open().then_some(())
+    });
+    assert!(results(&entry).is_empty());
+    window.destroy();
+}
+
+fn search_is_worked_by_keys(app: &adw::Application) {
+    let (window, _ctx, shell, calls) = a_shell(app, World::Full);
+    let entry = search(&shell, &window, "a");
+    let count = until("results", || {
+        i32::try_from(results(&entry).len()).ok().filter(|n| *n > 2)
+    });
+    assert_eq!(selected(&entry), None);
+    for (key, at) in [
+        ("Down", 0),
+        ("Down", 1),
+        ("Tab", 2),
+        ("Up", 1),
+        ("shift+Tab", 0),
+        ("Up", count - 1),
+        ("Down", 0),
+    ] {
+        press(key);
+        until(key, || (selected(&entry) == Some(at)).then_some(()));
+        assert!(in_entry(&entry), "{key} moved the focus");
+    }
+
+    press("Escape");
+    until("it closes", || results(&entry).is_empty().then_some(()));
+    assert!(!in_entry(&entry));
+    assert_eq!(entry.text(), "a");
+    shell.focus_search();
+    until("it opens again", || {
+        (!results(&entry).is_empty()).then_some(())
+    });
+
+    entry.set_text("ferret");
+    until("one", || (results(&entry).len() == 1).then_some(()));
+    press("Return");
+    until("it plays", || shell.player().is_open().then_some(()));
+    assert_eq!(entry.text(), "");
+    assert!(results(&entry).is_empty());
+    assert!(calls.borrow().is_empty());
+    window.destroy();
+}
+
+fn search_adds_a_pasted_url(app: &adw::Application) {
+    let (window, ctx, shell, calls) = a_shell(app, World::Full);
+    ctx.go(Go::Directory(Some(fixtures::network_key(2))));
+    let entry = search(&shell, &window, "https://www.twitch.tv/videos/123?t=1h");
+    let found = until("the networks", || {
+        Some(results(&entry)).filter(|r| r.len() == 6)
+    });
+    // The directory's network first, then the user's order.
+    assert_eq!(found[0], "Add Twitch video / to Strims");
+    assert_eq!(found[1], "Add Twitch video / to Test Network");
+    press("Return");
+    until("it opens", || shell.player().is_open().then_some(()));
+    until("the site's name", || {
+        shows(&window, "This stream is on www.twitch.tv").then_some(())
+    });
+    assert_eq!(entry.text(), "");
+
+    entry.set_text("https://youtu.be/DDTGlyJVNVI");
+    until("the networks", || {
+        (results(&entry).len() == 6).then_some(())
+    });
+    let list = get::<gtk::ListBox>(&entry, "the results", |_| true);
+    list.emit_by_name::<()>("row-activated", &[&list.row_at_index(1).unwrap()]);
+    until("the other one opens", || {
+        shows(&window, "This stream is on www.youtube.com").then_some(())
+    });
+
+    let calls = calls.borrow();
+    let added: Vec<_> = calls
+        .iter()
+        .map(|c| {
+            let listing = c.listing.clone().unwrap();
+            let Some(Content::Embed(e)) = listing.content else {
+                panic!("not an embed")
+            };
+            (
+                c.network_key.clone(),
+                e.id,
+                e.query_params.get("t").cloned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        added,
+        [
+            (fixtures::network_key(2), "123".into(), Some("1h".into())),
+            (fixtures::network_key(1), "DDTGlyJVNVI".into(), None),
+        ]
+    );
+    window.destroy();
+}
+
+fn a_stream_that_cant_be_added_isnt_opened(app: &adw::Application) {
+    let (window, _ctx, shell, calls) = a_shell(app, World::Broken);
+    let entry = search(&shell, &window, "twitch.tv/psrngafk");
+    until("the networks", || {
+        (results(&entry).len() == 6).then_some(())
+    });
+    entry.emit_activate();
+    until("why", || {
+        find::<gtk::Label>(&window, &|l| {
+            l.is_mapped() && l.label().starts_with("Can't add the stream: ")
+        })
+    });
+    assert_eq!(calls.borrow().len(), 1);
+    assert!(!shell.player().is_open());
     window.destroy();
 }
