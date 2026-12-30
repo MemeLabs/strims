@@ -30,7 +30,8 @@ sealed interface Link {
 
 /** The app's own form of the web UI's links: strims://host/path is https://host/path. */
 private const val SCHEME = "strims"
-private const val MAX_LENGTH = 8192
+/** The longest a link may be. */
+const val MAX_LINK_LENGTH = 8192
 private const val MAX_KEY_BYTES = 64
 
 private val embedId = Regex("""[\w-]{1,30}""")
@@ -49,7 +50,7 @@ private val services =
 
 /** The link [text] is, by the web UI's routes; null for any other. */
 fun parseLink(text: String): Link? {
-  if (text.length > MAX_LENGTH) return null
+  if (text.length > MAX_LINK_LENGTH) return null
   val scheme = text.substringBefore("://", "").lowercase()
   val rest = text.substringAfter("://")
   val noHost = rest.startsWith('/')

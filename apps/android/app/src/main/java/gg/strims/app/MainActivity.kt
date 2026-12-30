@@ -17,6 +17,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -35,6 +36,8 @@ import gg.strims.app.session.DirectoryItem
 import gg.strims.app.session.Link
 import gg.strims.app.session.LinkTarget
 import gg.strims.app.session.ListingsMap
+import gg.strims.app.session.MAX_LINK_LENGTH
+import gg.strims.app.session.NetworkActions
 import gg.strims.app.session.NetworkController
 import gg.strims.app.session.NetworksState
 import gg.strims.app.session.Session
@@ -104,7 +107,8 @@ class AppModel(app: android.app.Application, private val saved: SavedStateHandle
   val link: StateFlow<String?> = saved.getStateFlow(LINK, null)
 
   fun openLink(url: String?) {
-    saved[LINK] = url
+    // Android ends an app that saves too much. One cut short is still too long to open.
+    saved[LINK] = url?.take(MAX_LINK_LENGTH + 1)
   }
 
   private val device = deviceNetworks(app).stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -215,6 +219,7 @@ private fun App(model: AppModel) {
     val chat by model.chat.state.collectAsState()
     val networks by model.networks.state.collectAsState()
     var adding by rememberSaveable { mutableStateOf(false) }
+    var linksOpened by remember { mutableIntStateOf(0) }
     val drawer = rememberDrawerState()
     val chatShown = drawer.open && !drawer.covered
     LaunchedEffect(chatShown) { model.chat.setShown(chatShown) }
@@ -240,6 +245,7 @@ private fun App(model: AppModel) {
             ?.let { Network(it.id, it.name, it.key) } ?: Network(),
         settings = { open, onClose ->
           val left = ChatOnLeft(chatOnLeft, model::setChatOnLeft)
+          LaunchedEffect(linksOpened) { if (linksOpened > 0) onClose() }
           SettingsOverlay(open, session.frontend, model.viewModelScope, left, onClose)
         },
       )
@@ -254,10 +260,12 @@ private fun App(model: AppModel) {
       )
     }
     session.frontend?.let { frontend ->
-      OpenLink(model, session.profile?.name.orEmpty(), networks) {
+      OpenLink(model, session.profile?.name.orEmpty(), networks) { stream ->
+        // Nothing is to cover what the link opened.
         adding = false
-        model.player.open(frontend, it)
-        drawer.open = true
+        linksOpened++
+        if (stream != null) model.player.open(frontend, stream)
+        drawer.open = stream != null
       }
     }
     return
@@ -284,6 +292,7 @@ private fun App(model: AppModel) {
             model.launch {
               if (!signIn(it)) {
                 fill(it.name, it.server_address)
+                pairingToken = null
                 page = Landing.Login
               }
             }
@@ -334,9 +343,12 @@ private fun App(model: AppModel) {
   }
 }
 
-/** Opens the link the app was asked to, if any. Only a stream its network lists opens unasked. */
+/**
+ * Opens the link the app was asked to, if any. Only a stream its network lists opens unasked. [onOpen] is given the
+ * stream to open, or null once a network is selected.
+ */
 @Composable
-private fun OpenLink(model: AppModel, profileName: String, networks: NetworksState, onStream: (DirectoryItem) -> Unit) {
+private fun OpenLink(model: AppModel, profileName: String, networks: NetworksState, onOpen: (DirectoryItem?) -> Unit) {
   val url by model.link.collectAsState()
   val link = remember(url) { url?.let(::parseLink) }
   var unlisted by remember(url) { mutableStateOf<DirectoryItem?>(null) }
@@ -356,10 +368,13 @@ private fun OpenLink(model: AppModel, profileName: String, networks: NetworksSta
     when (target) {
       LinkTarget.NotMember ->
         model.toasts.show(Phrase(R.string.directory_linkNotMember), status = Notification.Status.STATUS_ERROR)
-      is LinkTarget.Directory -> model.networks.select(target.networkId)
+      is LinkTarget.Directory -> {
+        model.networks.select(target.networkId)
+        onOpen(null)
+      }
       is LinkTarget.Stream ->
         if (target.listed) {
-          onStream(target.item)
+          onOpen(target.item)
         } else {
           unlisted = target.item
           return@LaunchedEffect
@@ -368,14 +383,21 @@ private fun OpenLink(model: AppModel, profileName: String, networks: NetworksSta
     done()
   }
   if (link is Link.Invite) {
-    InviteLinkDialog(link, profileName, networks, model.networks, model.viewModelScope, onClose = done)
+    val actions =
+      object : NetworkActions by model.networks {
+        override fun select(id: Long?) {
+          model.networks.select(id)
+          onOpen(null)
+        }
+      }
+    InviteLinkDialog(link, profileName, networks, actions, model.viewModelScope, onClose = done)
   }
   unlisted?.let { item ->
     UnlistedStreamDialog(
       item.network.name,
       onOpen = {
         done()
-        onStream(item)
+        onOpen(item)
       },
       onClose = done,
     )

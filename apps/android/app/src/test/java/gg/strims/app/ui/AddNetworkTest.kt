@@ -52,7 +52,7 @@ class AddNetworkTest {
 
       override suspend fun create(name: String, icon: Image?): Long {
         calls += "create"
-        return answer.await()
+        return answer.await().also { calls += "created" }
       }
 
       override suspend fun join(invite: Invite, servers: List<BootstrapClient>, alias: String): Long {
@@ -85,8 +85,7 @@ class AddNetworkTest {
   fun `a network is made though its dialog closes, and isn't jumped to`() {
     close(Toasts(scope))
     compose.runOnIdle { answer.complete(1) }
-    assertEquals(listOf("create"), calls)
-    assertEquals(true, answer.isCompleted)
+    assertEquals(listOf("create", "created"), calls)
   }
 
   @Test

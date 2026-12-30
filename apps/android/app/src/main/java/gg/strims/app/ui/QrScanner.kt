@@ -21,10 +21,12 @@ import android.os.SystemClock
 import android.util.Size
 import android.view.Surface
 import android.view.TextureView
+import android.widget.FrameLayout
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -36,8 +38,10 @@ import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.LifecycleStartEffect
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
 import com.google.zxing.PlanarYUVLuminanceSource
@@ -51,7 +55,7 @@ private const val SCAN_INTERVAL_MS = 100
 
 /**
  * The rear camera's picture, whose middle square is read for a QR code until [onScan] is given one's text.
- * [onError] is called if there's no camera to use, or it's taken away. Needs the permission to use it.
+ * The camera is let go in the background. [onError] is called if there's no camera to use, or it's taken away. Needs the permission to use it.
  */
 @Composable
 fun QrScanner(onScan: (String) -> Unit, onError: () -> Unit) {
@@ -75,16 +79,23 @@ fun QrScanner(onScan: (String) -> Unit, onError: () -> Unit) {
       }
     }
   ) {
+    val context = LocalContext.current
+    val frame = remember(context) { FrameLayout(context) }
+    LifecycleStartEffect(frame) {
+      // A view keeps its surface in the background, and with it the camera.
+      val view = TextureView(context)
+      view.surfaceTextureListener = QrCamera(context, view, { scan(it) }, { fail() })
+      frame.addView(view)
+      onStopOrDispose { frame.removeView(view) }
+    }
     val configuration = LocalConfiguration.current
     AndroidView(
-      { context ->
-        TextureView(context).also { it.surfaceTextureListener = QrCamera(context, it, { t -> scan(t) }, { fail() }) }
-      },
+      { frame },
       Modifier.size(PICTURE),
-      update = { view ->
+      update = {
         // Read, for the picture to be turned with the screen.
         configuration.orientation
-        (view.surfaceTextureListener as QrCamera).turn()
+        ((it.getChildAt(0) as? TextureView)?.surfaceTextureListener as? QrCamera)?.turn()
       },
     )
   }

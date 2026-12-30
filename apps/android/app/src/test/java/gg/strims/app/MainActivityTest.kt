@@ -5,8 +5,13 @@ package gg.strims.app
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.ViewModelProvider
@@ -14,8 +19,10 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import gg.strims.app.rpc.SvcTest
 import gg.strims.app.ui.ProfileFormValues
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -27,8 +34,13 @@ import org.robolectric.annotation.Config
 class MainActivityTest : SvcTest() {
   @get:Rule val compose = createEmptyComposeRule()
 
-  private fun await(text: String) =
-    compose.waitUntil(20_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+  private fun await(condition: () -> Boolean) =
+    compose.waitUntil(20_000) {
+      compose.waitForIdle()
+      condition()
+    }
+
+  private fun await(text: String) = await { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
 
   @Test
   fun `a link opened before signing in is opened after it, once`() {
@@ -51,6 +63,30 @@ class MainActivityTest : SvcTest() {
       assertNull(model.link.value)
       model.openLink("https://strims.example/nothing")
       await("The app can't open this link.")
+      model.launch { signOut() }
+    }
+  }
+
+  @Test
+  fun `a link to a network is opened over the settings`() {
+    ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+      lateinit var model: AppModel
+      scenario.onActivity { model = ViewModelProvider(it)[AppModel::class.java] }
+      model.launch { signUp(ProfileFormValues("tester", "hunter2", "ws://127.0.0.1:$port/api", false)) }
+      await { model.session.state.value.frontend != null }
+      val id = runBlocking { model.networks.create("net", null) }
+      await { model.networks.state.value.networks[id] != null }
+      val button = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)
+      compose.onNode(hasContentDescription("Settings") and button).performClick()
+      compose.waitForIdle()
+      compose.onNodeWithContentDescription("Close settings").assertExists()
+      val key = model.networks.state.value.networks.getValue(id).key.base64Url()
+      model.openLink("strims:///directory/$key")
+      await { model.networks.state.value.selected == id }
+      compose.waitForIdle()
+      compose.onNodeWithContentDescription("Close settings").assertDoesNotExist()
+      model.openLink("strims://" + "x".repeat(1_000_000))
+      assertTrue(model.link.value.orEmpty().length < 10_000)
       model.launch { signOut() }
     }
   }
