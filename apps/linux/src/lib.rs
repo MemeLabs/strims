@@ -12,6 +12,7 @@
 //! - [`listings`], [`networks`], [`chat`], [`command`], [`embed`], [`format`],
 //!   [`metrics`], [`rate`] and [`share`] are the state behind the views, free of
 //!   GTK.
+//! - [`links`] is the app's links and the pages gone through.
 //! - [`media`] plays a swarm's stream.
 //! - [`ui`] is the views.
 //! - [`picture`] compares the storybook's pictures.
@@ -26,6 +27,7 @@ pub mod chat;
 pub mod command;
 pub mod embed;
 pub mod format;
+pub mod links;
 pub mod listings;
 pub mod logins;
 pub mod media;
