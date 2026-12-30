@@ -118,7 +118,12 @@ class EgressSourceTest {
       await("a second of it to be taken") { taken == n + 1 }
       shadowOf(Looper.getMainLooper()).idleFor(1_000, TimeUnit.MILLISECONDS)
     }
-    await("its latest") { player.bufferedPosition > (n - 26) * 40 }
+    // A second that comes while the memory is full is dropped, and the next once there is room isn't.
+    await("the latest") {
+      val held = player.bufferedPosition > (n - 26) * 40
+      if (!held && taken == n + 1) repeat(25) { send(frame(n++, 400_000)) }
+      held
+    }
     assertTrue(control.getAllocator(PlayerId.UNSET).totalBytesAllocated < 68_000_000)
   }
 
