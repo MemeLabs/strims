@@ -72,8 +72,9 @@ deployment tooling, which is written in Go.
 ## linux app
 
 `apps/linux` is a native GTK 4 app with the node in its process. On Ubuntu
-26.04 it builds with `libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev
-libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev` and plays streams with
+26.04 it builds with `build-essential pkg-config libgtk-4-dev libadwaita-1-dev
+libwebkitgtk-6.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev` and
+plays streams with
 `gstreamer1.0-gtk4 gstreamer1.0-plugins-good gstreamer1.0-libav`:
 
 ```sh
