@@ -128,10 +128,11 @@ val stories: Map<String, @Composable () -> Unit> =
     "chat_emotes" to
       { Main(PlayerState(), DrawerState(open = true), chat = chatStory(), panels = ChatPanels(emotes = true)) },
     *sessionStories.toList().toTypedArray(),
+    *shellStories.toList().toTypedArray(),
   )
 
 @Composable
-private fun Main(
+internal fun Main(
   state: PlayerState,
   drawer: DrawerState,
   controls: Boolean = false,
@@ -209,7 +210,7 @@ private val renditions =
     Rendition("magnet:?xt=480", "", "avc1.64001e", 854, 480, 30.0),
   )
 
-private val watching: PlayerState
+internal val watching: PlayerState
   get() =
     PlayerState(
       listings[0],

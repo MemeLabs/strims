@@ -4,6 +4,7 @@
 package gg.strims.app.ui
 
 import android.content.pm.ActivityInfo
+import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.core.LinearEasing
@@ -17,10 +18,13 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
@@ -30,9 +34,11 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
@@ -44,7 +50,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -52,14 +67,23 @@ import androidx.media3.common.Player
 import gg.strims.app.player.PlayerState
 import gg.strims.app.session.DirectoryItem
 import gg.strims.network.v1.directory.Network
+import kotlinx.coroutines.delay
 
 private val FOOTER_SIZE = 48.dp
 private val CHAT_WIDTH = 260.dp
+private val WIDE_CHAT_WIDTH = 420.dp
+private val WIDE_LAYOUT = 1200.dp
 private const val LANDSCAPE_RATIO = 1.2f
+
+/** From this ratio on, as with a phone's keyboard up in landscape, the video has no room for its details. */
+private const val SHALLOW_RATIO = 3f
+private const val PANEL_MS = 200L
 
 /**
  * The networks and the directory, [network]'s or with null every network's, and the drawer over
  * them that holds the player and chat. Streams opened by a link are listed in [embedNetwork].
+ * With a hardware keyboard, alt+y calls [onSwapSides], alt+r hides the chat beside a video and
+ * alt+c the video beside chat.
  */
 @Composable
 fun MainLayout(
@@ -82,6 +106,7 @@ fun MainLayout(
   initialSearch: String? = null,
   settings: @Composable (open: Boolean, onClose: () -> Unit) -> Unit = { _, _ -> },
   initialSettings: Boolean = false,
+  onSwapSides: () -> Unit = {},
 ) {
   val chatOnLeft = LocalChatOnLeft.current
   val hasVideo = state.source != null
@@ -92,7 +117,14 @@ fun MainLayout(
   if (fullscreen || embedFullscreen.showing) Fullscreen(landscape = state.aspectRatio > 1)
   var searching by rememberSaveable { mutableStateOf(initialSearch != null) }
   var settingsOpen by rememberSaveable { mutableStateOf(initialSettings) }
-  val covered = fullscreen || embedFullscreen.showing || searching || settingsOpen
+  var searchPulled by remember { mutableStateOf(false) }
+  // The video at the height of the screen, its details scrolled off below.
+  var fullHeight by rememberSaveable { mutableStateOf(false) }
+  var chatHidden by rememberSaveable { mutableStateOf(false) }
+  var chatAlone by rememberSaveable { mutableStateOf(false) }
+  val showVideo = hasVideo && !chatAlone
+  val showChat = !showVideo || !chatHidden
+  val covered = fullscreen || embedFullscreen.showing || searching || settingsOpen || !showChat
   SideEffect { drawer.covered = covered }
   BackHandler(network != null, onHome)
   BackHandler(searching) { searching = false }
@@ -108,7 +140,6 @@ fun MainLayout(
       toggleFullscreen = { fullscreen = !fullscreen },
       close = {
         fullscreen = false
-        drawer.open = false
         onClose()
       },
     )
@@ -137,14 +168,22 @@ fun MainLayout(
   // One chat too, which keeps its drafts and its place as the screen turns.
   val currentChat by rememberUpdatedState(chat)
   val movedChat = remember(drawer) { movableContentOf<Modifier> { currentChat(drawer, it) } }
-  val placed: @Composable (Modifier) -> Unit = { if (hasVideo && !fullscreen) video(it) }
+  val placed: @Composable (Modifier) -> Unit = { if (showVideo && !fullscreen) video(it) }
+
+  val open = { item: DirectoryItem ->
+    fullHeight = false
+    chatAlone = false
+    onOpen(item)
+    drawer.open = true
+  }
 
   val directory = @Composable {
     Row(Modifier.fillMaxSize()) {
       val networks = @Composable { nav(Modifier.fillMaxHeight().width(NETWORK_NAV_WIDTH)) }
       if (!chatOnLeft) networks()
       val shown = if (network == null) listings else listings.filter { it.network.id == network }
-      Directory(shown, onOpen, drawer, Modifier.weight(1f))
+      val hidden = settled((drawer.open && !drawer.dragging) || (searching && !searchPulled) || settingsOpen)
+      CompositionLocalProvider(LocalImagesLoad provides !hidden) { Directory(shown, open, Modifier.weight(1f)) }
       if (chatOnLeft) networks()
     }
   }
@@ -157,12 +196,38 @@ fun MainLayout(
         (it.item.id == source.item.id || it.item.listing == source.item.listing)
     } ?: source
 
-  Box(Modifier.fillMaxSize().background(if (drawer.shown) Color.Black else Colors.layoutFooter)) {
-    BoxWithConstraints(
-      Modifier.fillMaxSize()
-        .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
-        .clipToBounds()
-    ) {
+  val shortcuts = { event: KeyEvent ->
+    // On many layouts the right alt key types letters of its own.
+    val types = event.metaState and KeyEvent.META_ALT_RIGHT_ON != 0 && event.unicodeChar != 0
+    val pressed = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
+    if (!pressed || !event.isAltPressed || event.isCtrlPressed || types) {
+      false
+    } else {
+      when (event.keyCode) {
+        KeyEvent.KEYCODE_Y -> onSwapSides()
+        KeyEvent.KEYCODE_R -> chatHidden = !chatHidden
+        KeyEvent.KEYCODE_C -> {
+          chatAlone = !chatAlone
+          if (chatAlone) {
+            fullscreen = false
+            drawer.open = true
+          }
+        }
+      }
+      event.keyCode in SHORTCUTS
+    }
+  }
+  UnhandledKeys(shortcuts)
+  val focus = LocalFocusManager.current
+  LaunchedEffect(showChat) { if (!showChat) focus.clearFocus() }
+
+  val safe = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+  Box(
+    Modifier.fillMaxSize()
+      .background(if (drawer.shown) Color.Black else Colors.layoutFooter)
+      .onPreviewKeyEvent { shortcuts(it.nativeKeyEvent) }
+  ) {
+    BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(safe).clipToBounds()) {
       if (maxWidth / maxHeight >= LANDSCAPE_RATIO) {
         val beside = if (chatOnLeft) PaddingValues(end = FOOTER_SIZE) else PaddingValues(start = FOOTER_SIZE)
         Box(Modifier.fillMaxSize().padding(beside)) { directory() }
@@ -175,10 +240,39 @@ fun MainLayout(
             .fillMaxHeight()
             .width(FOOTER_SIZE),
         )
+        val width = maxWidth
+        val height = maxHeight
+        val keyboard = WindowInsets.ime.exclude(safe)
         Drawer(drawer) {
-          Row(Modifier.fillMaxSize()) {
-            if (hasVideo) Stage(current?.takeIf { it.item.snippet != null }, Modifier.weight(1f), placed)
-            movedChat(if (hasVideo) Modifier.width(CHAT_WIDTH) else Modifier.weight(1f))
+          val room: Density.() -> Dp = { height - keyboard.getBottom(this).toDp() }
+          val density = LocalDensity.current
+          // Derived, as the keyboard slides in and out over many frames.
+          val shallow by
+            remember(width, height, keyboard, density) {
+              derivedStateOf { width / density.room() >= SHALLOW_RATIO }
+            }
+          Row(Modifier.fillMaxSize().imePadding()) {
+            val chatWidth = if (shallow || width >= WIDE_LAYOUT) WIDE_CHAT_WIDTH else CHAT_WIDTH
+            val chatModifier =
+              when {
+                !showChat -> Modifier.unplaced().width(chatWidth)
+                showVideo -> Modifier.width(chatWidth)
+                else -> Modifier.weight(1f)
+              }
+            if (chatOnLeft) movedChat(chatModifier)
+            if (showVideo) {
+              Stage(
+                current?.takeIf { it.item.snippet != null && !shallow },
+                state.aspectRatio,
+                if (embed != null) EMBED_BAR_HEIGHT else 0.dp,
+                room,
+                fullHeight,
+                onToggleHeight = { fullHeight = !fullHeight },
+                Modifier.weight(1f),
+                placed,
+              )
+            }
+            if (!chatOnLeft) movedChat(chatModifier)
           }
         }
       } else {
@@ -187,12 +281,11 @@ fun MainLayout(
         Box(Modifier.fillMaxSize().padding(bottom = FOOTER_SIZE)) { directory() }
         Drawer(drawer) {
           Column(Modifier.fillMaxSize()) {
-            if (hasVideo) {
-              Box(Modifier.fillMaxWidth().background(Color.Black), Alignment.Center) {
-                placed(Modifier.fillMaxWidth().height(videoHeight))
-              }
+            if (showVideo) {
+              val size = if (showChat) Modifier.height(videoHeight) else Modifier.weight(1f)
+              Box(size.fillMaxWidth().background(Color.Black)) { placed(Modifier.fillMaxSize()) }
             }
-            movedChat(Modifier.weight(1f))
+            movedChat(if (showChat) Modifier.weight(1f) else Modifier.unplaced())
           }
         }
         val y by animateDpAsState(if (drawer.shown) 60.dp else 0.dp, tween(200, easing = LinearEasing))
@@ -214,11 +307,11 @@ fun MainLayout(
         embedNetwork,
         onOpen = {
           searching = false
-          onOpen(it)
-          drawer.open = true
+          open(it)
         },
         onClose = { searching = false },
         initialSearch.orEmpty(),
+        onPull = { searchPulled = it },
       )
       settings(settingsOpen) { settingsOpen = false }
     }
@@ -230,29 +323,69 @@ fun MainLayout(
 private fun Directory(
   listings: List<DirectoryItem>,
   onOpen: (DirectoryItem) -> Unit,
-  drawer: DrawerState,
   modifier: Modifier,
 ) {
   val peek = DRAWER_PEEK + 10.dp
   val beside = if (LocalChatOnLeft.current) PaddingValues(start = peek) else PaddingValues(end = peek)
   Box(modifier.fillMaxHeight().background(Colors.layoutBody).padding(beside)) {
-    DirectoryGrid(listings) {
-      onOpen(it)
-      drawer.open = true
-    }
+    DirectoryGrid(listings, onOpen)
   }
 }
 
-/** The video beside chat, over its details if the directory has them or, at full height, hiding them below. */
+/** The video beside chat and, if the directory has them, its details under it or, at [full] height, off below. */
 @Composable
-private fun Stage(item: DirectoryItem?, modifier: Modifier, video: @Composable (Modifier) -> Unit) {
-  var full by rememberSaveable { mutableStateOf(false) }
-  BoxWithConstraints(modifier.fillMaxHeight().background(Color.Black)) {
-    val height = if (full || item == null) maxHeight else (maxHeight - VIDEO_META_HEIGHT).coerceAtLeast(0.dp)
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-      video(Modifier.fillMaxWidth().height(height))
-      if (item != null) VideoMeta(item.item) { full = !full }
-    }
+private fun Stage(
+  item: DirectoryItem?,
+  aspectRatio: Float,
+  barHeight: Dp,
+  room: Density.() -> Dp,
+  full: Boolean,
+  onToggleHeight: () -> Unit,
+  modifier: Modifier,
+  video: @Composable (Modifier) -> Unit,
+) =
+  Column(modifier.fillMaxHeight().background(Colors.layoutPlayer).verticalScroll(rememberScrollState())) {
+    // Sized as it's laid out: Compose fails when a BoxWithConstraints around the moved video goes along with it.
+    val size =
+      Modifier.layout { measurable, constraints ->
+        val width = constraints.maxWidth
+        val most = if (item == null || full) room() else room() - VIDEO_META_HEIGHT
+        val height = if (full) most else minOf(width.toDp() / aspectRatio + barHeight, most)
+        val video = measurable.measure(Constraints.fixed(width, height.roundToPx().coerceAtLeast(0)))
+        layout(video.width, video.height) { video.place(0, 0) }
+      }
+    video(size)
+    if (item != null) VideoMeta(item.item, onToggleHeight)
+  }
+
+/** Measured, which keeps its state, but not there. */
+private fun Modifier.unplaced() = layout { measurable, constraints ->
+  measurable.measure(constraints)
+  layout(0, 0) {}
+}
+
+/** [value], true only once it has been so for as long as a panel takes to slide in. */
+@Composable
+private fun settled(value: Boolean): Boolean {
+  var settled by remember { mutableStateOf(false) }
+  LaunchedEffect(value) {
+    if (value) delay(PANEL_MS)
+    settled = value
+  }
+  return value && settled
+}
+
+private val SHORTCUTS = setOf(KeyEvent.KEYCODE_Y, KeyEvent.KEYCODE_R, KeyEvent.KEYCODE_C)
+
+/** Offers [handle] the keys nothing in the window took, as when nothing has the focus. */
+@Composable
+private fun UnhandledKeys(handle: (KeyEvent) -> Boolean) {
+  val view = LocalView.current
+  val currentHandle by rememberUpdatedState(handle)
+  DisposableEffect(view) {
+    val listener = ViewCompat.OnUnhandledKeyEventListenerCompat { _, event -> currentHandle(event) }
+    ViewCompat.addOnUnhandledKeyEventListener(view, listener)
+    onDispose { ViewCompat.removeOnUnhandledKeyEventListener(view, listener) }
   }
 }
 

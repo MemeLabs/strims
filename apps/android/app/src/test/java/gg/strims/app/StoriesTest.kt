@@ -31,7 +31,7 @@ class StoriesTest(private val story: String, private val orientation: String) {
   @OptIn(ExperimentalRoborazziApi::class)
   @Test
   fun looksTheSame() {
-    RuntimeEnvironment.setQualifiers(orientations.getValue(orientation))
+    RuntimeEnvironment.setQualifiers((if (story.startsWith("tablet_")) tablet else phone).getValue(orientation))
     // Pictures load at once, on the thread that asks.
     SingletonImageLoader.setUnsafe {
       ImageLoader.Builder(it).coroutineContext(EmptyCoroutineContext).build()
@@ -47,11 +47,13 @@ class StoriesTest(private val story: String, private val orientation: String) {
   }
 
   companion object {
-    private val orientations =
+    private val phone =
       mapOf("portrait" to "w390dp-h844dp-port-mdpi", "landscape" to "w844dp-h390dp-land-mdpi")
+    private val tablet =
+      mapOf("portrait" to "w800dp-h1280dp-port-mdpi", "landscape" to "w1280dp-h800dp-land-mdpi")
 
     @JvmStatic
     @Parameters(name = "{0} {1}")
-    fun parameters() = stories.keys.flatMap { story -> orientations.keys.map { arrayOf(story, it) } }
+    fun parameters() = stories.keys.flatMap { story -> phone.keys.map { arrayOf(story, it) } }
   }
 }

@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +50,9 @@ fun formatNumber(n: Long): String {
   }
   return NumberFormat.getInstance().format(n)
 }
+
+/** Whether [SnippetImage]s load. Off, each leaves its place empty. */
+internal val LocalImagesLoad = compositionLocalOf { true }
 
 @Composable
 fun DirectoryGrid(listings: List<DirectoryItem>, onOpen: (DirectoryItem) -> Unit) {
@@ -114,6 +118,7 @@ private fun DirectoryTile(item: NetworkListingsItem, onOpen: () -> Unit) {
 
 @Composable
 internal fun SnippetImage(source: ListingSnippetImage?, modifier: Modifier) {
+  if (!LocalImagesLoad.current) return Box(modifier)
   val monkey = painterResource(R.drawable.monkey)
   // Coil loads another array anew, whatever it holds.
   val data = remember(source?.image?.data_) { source?.image?.data_?.toByteArray() }

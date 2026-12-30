@@ -46,6 +46,7 @@ val DRAWER_PEEK = 50.dp
 
 private const val DRAG_THRESHOLD = 200f
 private const val SWIPE_VELOCITY = 500f
+private const val SWIPE_DISTANCE = 50f
 
 /**
  * How much of a drawer [width] wide shows, dragged [drag] from rest: negative
@@ -56,8 +57,8 @@ internal fun drawerReveal(open: Boolean, drag: Float, width: Float, peek: Float)
 
 /** Whether a drawer let go at [drag] dp, moving at [velocity] dp/s, ends open. */
 internal fun drawerSettlesOpen(open: Boolean, drag: Float, velocity: Float): Boolean =
-  if (open) velocity < SWIPE_VELOCITY && drag <= DRAG_THRESHOLD
-  else velocity <= -SWIPE_VELOCITY || drag <= -DRAG_THRESHOLD
+  if (open) drag <= if (velocity >= SWIPE_VELOCITY) SWIPE_DISTANCE else DRAG_THRESHOLD
+  else drag < if (velocity <= -SWIPE_VELOCITY) -SWIPE_DISTANCE else -DRAG_THRESHOLD
 
 @Stable
 class DrawerState(open: Boolean = false) {
@@ -70,6 +71,8 @@ class DrawerState(open: Boolean = false) {
   /** Open, or being pulled open. */
   var shown by mutableStateOf(open)
     internal set
+
+  internal var dragging by mutableStateOf(false)
 }
 
 @Composable
@@ -88,7 +91,6 @@ fun Drawer(state: DrawerState, content: @Composable () -> Unit) {
   val peek = with(density) { DRAWER_PEEK.toPx() }
   var width by remember { mutableFloatStateOf(0f) }
   var drag by remember { mutableFloatStateOf(0f) }
-  var dragging by remember { mutableStateOf(false) }
   val reveal = remember { Animatable(-1f) }
 
   LaunchedEffect(state.open, width) {
@@ -106,15 +108,15 @@ fun Drawer(state: DrawerState, content: @Composable () -> Unit) {
       rememberDraggableState {
         drag += it * outward
         state.shown = state.open || with(density) { drag.toDp() } < (-10).dp
-        scope.launch { if (dragging) reveal.snapTo(drawerReveal(state.open, drag, width, peek)) }
+        scope.launch { if (state.dragging) reveal.snapTo(drawerReveal(state.open, drag, width, peek)) }
       },
       Orientation.Horizontal,
       onDragStarted = {
         drag = 0f
-        dragging = true
+        state.dragging = true
       },
       onDragStopped = { velocity ->
-        dragging = false
+        state.dragging = false
         val open =
           with(density) { drawerSettlesOpen(state.open, drag.toDp().value, velocity.toDp().value * outward) }
         if (open != state.open) {

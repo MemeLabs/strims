@@ -31,6 +31,13 @@ class DrawerTest {
   }
 
   @Test
+  fun aFlickTooShortLeavesTheDrawerAsItIs() {
+    assertFalse(drawerSettlesOpen(open = false, drag = -49f, velocity = -900f))
+    assertTrue(drawerSettlesOpen(open = true, drag = 49f, velocity = 900f))
+    assertFalse(drawerSettlesOpen(open = false, drag = 60f, velocity = -900f))
+  }
+
+  @Test
   fun runtimesReadAsHoursMinutesSeconds() {
     assertEquals("0:00:00", formatRuntime(-5))
     assertEquals("27:01:09", formatRuntime(27 * 3600 + 69))
