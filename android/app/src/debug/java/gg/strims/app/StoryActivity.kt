@@ -22,10 +22,13 @@ import gg.strims.app.ui.MainLayout
 import gg.strims.app.ui.ProfileForm
 import gg.strims.app.ui.chat.ChatPane
 import gg.strims.app.ui.chat.ChatPanels
+import gg.strims.app.ui.chat.MenuTab
 import gg.strims.auth.v1.LinkedProfile
 import gg.strims.network.v1.directory.ListingSnippet
 import gg.strims.network.v1.directory.Network
 import gg.strims.network.v1.directory.NetworkListingsItem
+import gg.strims.ppspp.proto.UIConfig.UserPresenceIndicator.USER_PRESENCE_INDICATOR_ARRAY
+import gg.strims.ppspp.proto.UIConfig.UserPresenceIndicator.USER_PRESENCE_INDICATOR_DOT
 
 /**
  * Shows one screen with fixed data, as the web's storybook does:
@@ -73,6 +76,14 @@ private val stories: Map<String, @Composable () -> Unit> =
       },
     "chat" to { Main(PlayerState(), DrawerState(open = true), chat = chatStory()) },
     "chat_rooms" to { Main(PlayerState(), DrawerState(open = true), chat = chatStory(), panels = ChatPanels(rooms = true)) },
+    "chat_settings" to
+      {
+        val panels = ChatPanels(rooms = true, tab = MenuTab.Settings)
+        Main(PlayerState(), DrawerState(open = true), chat = chatStory(), panels = panels)
+      },
+    "chat_dots" to { Main(PlayerState(), DrawerState(open = true), chat = chatStory(USER_PRESENCE_INDICATOR_DOT)) },
+    "chat_arrays" to
+      { Main(PlayerState(), DrawerState(open = true), chat = chatStory(USER_PRESENCE_INDICATOR_ARRAY)) },
     "chat_emotes" to
       { Main(PlayerState(), DrawerState(open = true), chat = chatStory(), panels = ChatPanels(emotes = true)) },
   )

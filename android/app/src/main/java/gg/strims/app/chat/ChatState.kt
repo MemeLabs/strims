@@ -155,6 +155,12 @@ data class ChatConfig(
       ui.custom_highlight.any { it in message.body }
   }
 
+  /** Whether the message stays lit while only [selected] people's do. */
+  fun focuses(message: Message, selected: Set<ByteString>): Boolean =
+    selected.isEmpty() ||
+      message.peer_key in selected ||
+      (ui.focus_mentioned && message.entities?.nicks.orEmpty().any { it.peer_key in selected })
+
   companion object {
     /** As the web's, until the node's own arrives. */
     val DEFAULT_UI_CONFIG =

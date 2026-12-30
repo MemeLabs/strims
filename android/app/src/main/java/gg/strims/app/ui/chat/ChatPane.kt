@@ -52,7 +52,11 @@ import gg.strims.app.ui.Icons
 import gg.strims.app.ui.Text
 
 /** Which of the chat's panels lie over it. */
-data class ChatPanels(val rooms: Boolean = false, val emotes: Boolean = false)
+data class ChatPanels(
+  val rooms: Boolean = false,
+  val emotes: Boolean = false,
+  val tab: MenuTab = MenuTab.Rooms,
+)
 
 /** Chat's place in the drawer: the open threads, the active one, and the menu to open more. */
 @Composable
@@ -74,7 +78,7 @@ fun ChatPane(
       Row(Modifier.fillMaxWidth().height(51.dp), verticalAlignment = Alignment.CenterVertically) {
         DrawerToggle(drawer)
         RoomCarousel(state, actions, Modifier.weight(1f))
-        IconButton(Icons.menu, "Rooms and whispers") { panels = ChatPanels(rooms = true) }
+        IconButton(Icons.menu, "Rooms, whispers and settings") { panels = ChatPanels(rooms = true) }
       }
       Box(Modifier.fillMaxWidth().height(1.dp).background(Colors.chatHeaderBorder))
       if (thread != null) {
@@ -102,6 +106,7 @@ fun ChatPane(
       rooms,
       actions,
       drawer,
+      initialPanels.tab,
       onClose = { panels = ChatPanels() },
     )
   }

@@ -62,6 +62,7 @@ import gg.strims.app.chat.RoomAssets
 import gg.strims.app.chat.chosenColor
 import gg.strims.app.chat.formatBody
 import gg.strims.app.chat.generatedColor
+import gg.strims.app.chat.generatedDots
 import gg.strims.app.chat.isCombo
 import gg.strims.app.chat.shortenLink
 import gg.strims.app.chat.trimMarks
@@ -82,11 +83,13 @@ class MessageActions(
   val onRepeat: (String) -> Unit,
 )
 
+private val LINE_HEIGHT = 22.4.sp
+
 private val chatTextStyle =
   TextStyle(
     color = Colors.text,
     fontSize = 12.8.sp,
-    lineHeight = 22.4.sp,
+    lineHeight = LINE_HEIGHT,
     // Lines with an emote taller than that grow to hold it.
     lineHeightStyle =
       LineHeightStyle(
@@ -115,6 +118,7 @@ fun ChatMessageView(
       failed -> Colors.chatFailed
       highlighted -> Colors.chatHighlight
       message.peer_key == self -> Colors.chatSent
+      config.ui.tagged_visibility && message.peer_key in config.tags -> Colors.chatTagged
       else -> Color.Transparent
     }
   val tag = config.tags[message.peer_key]?.color?.let(::tagColor)
@@ -221,24 +225,49 @@ private data class Box(
   val range: IntRange,
   val color: Color,
   val radius: Dp,
-  /** The bar along the author's leading edge. */
-  val bar: Color? = null,
+  val indicator: Indicator? = null,
 )
+
+/** What says, before an author's name, which stream they watch. */
+private class Indicator(val style: UserPresenceIndicator, val color: Color, val dots: List<Boolean>) {
+  /** Its width on a line this tall. */
+  val aspect =
+    when (style) {
+      UserPresenceIndicator.USER_PRESENCE_INDICATOR_DISABLED -> 0f
+      UserPresenceIndicator.USER_PRESENCE_INDICATOR_BAR -> 0.15f
+      UserPresenceIndicator.USER_PRESENCE_INDICATOR_DOT -> 0.85f
+      UserPresenceIndicator.USER_PRESENCE_INDICATOR_ARRAY -> 1f
+    }
+}
+
+private fun DrawScope.drawIndicator(indicator: Indicator, at: Offset, height: Float) {
+  when (indicator.style) {
+    UserPresenceIndicator.USER_PRESENCE_INDICATOR_DISABLED -> {}
+    UserPresenceIndicator.USER_PRESENCE_INDICATOR_BAR ->
+      drawRoundRect(indicator.color, at, Size(height * indicator.aspect, height), CornerRadius(1.dp.toPx()))
+    UserPresenceIndicator.USER_PRESENCE_INDICATOR_DOT ->
+      drawCircle(indicator.color, height * 0.3f, at + Offset(height / 2, height / 2))
+    UserPresenceIndicator.USER_PRESENCE_INDICATOR_ARRAY ->
+      indicator.dots.forEachIndexed { i, lit ->
+        val step = height / 3
+        val center = at + Offset((i / 3 + 0.5f) * step, (i % 3 + 0.5f) * step)
+        drawCircle(if (lit) indicator.color else Colors.chatPresence, step * 0.35f, center)
+      }
+  }
+}
 
 private fun DrawScope.drawBox(layout: TextLayoutResult, box: Box) {
   if (box.range.last >= layout.layoutInput.text.length) return
   val first = layout.getLineForOffset(box.range.first)
   val last = layout.getLineForOffset(box.range.last)
-  val height = 22.4.sp.toPx()
+  val height = LINE_HEIGHT.toPx()
   for (line in first..last) {
     val left = if (line == first) layout.getBoundingBox(box.range.first).left else layout.getLineLeft(line)
     val right = if (line == last) layout.getBoundingBox(box.range.last).right else layout.getLineRight(line)
     val center = (layout.getLineTop(line) + layout.getLineBottom(line)) / 2
     val rect = Rect(left, center - height / 2, right, center + height / 2)
     drawRoundRect(box.color, rect.topLeft, rect.size, CornerRadius(box.radius.toPx()))
-    if (box.bar != null) {
-      drawRoundRect(box.bar, rect.topLeft, Size(3.dp.toPx(), rect.height), CornerRadius(1.dp.toPx()))
-    }
+    if (box.indicator != null && line == first) drawIndicator(box.indicator, rect.topLeft, rect.height)
   }
 }
 
@@ -292,12 +321,16 @@ private class MessageRenderer(
     return RenderedMessage(text.toAnnotatedString(), inline, boxes, users)
   }
 
-  private fun presence(): Color? {
-    if (config.ui.user_presence_indicator != UserPresenceIndicator.USER_PRESENCE_INDICATOR_BAR) return null
-    val ref = message.viewed_listing ?: return Colors.chatPresence
-    ref.chosenColor?.let { return Color(it or 0xFF000000.toInt()) }
-    val (hue, saturation, lightness) = ref.listing.generatedColor()
-    return Color.hsl(hue.toFloat() % 360, saturation / 100f, lightness / 100f)
+  private fun presence(): Indicator {
+    val ref = message.viewed_listing
+    val color =
+      if (ref == null) Colors.chatPresence
+      else
+        ref.chosenColor?.let { Color(it or 0xFF000000.toInt()) }
+          ?: ref.listing.generatedColor().let { (hue, saturation, lightness) ->
+            Color.hsl(hue.toFloat() % 360, saturation / 100f, lightness / 100f)
+          }
+    return Indicator(config.ui.user_presence_indicator, color, ref?.listing.generatedDots())
   }
 
   private fun author() =
@@ -312,12 +345,12 @@ private class MessageRenderer(
   private fun link(tag: String, onClick: () -> Unit, content: () -> Unit) =
     text.withLink(LinkAnnotation.Clickable(tag) { onClick() }) { content() }
 
-  private fun chip(color: Color, bar: Color? = null, content: () -> Unit) {
+  private fun chip(color: Color, indicator: Indicator? = null, content: () -> Unit) {
     val start = text.length
-    space(if (bar == null) 4.dp else 6.dp)
+    space(if (indicator == null) 4.dp else with(density) { LINE_HEIGHT.toDp() } * indicator.aspect + 3.dp)
     content()
     space(4.dp)
-    boxes += Box(start until text.length, color, 3.dp, bar)
+    boxes += Box(start until text.length, color, 3.dp, indicator)
   }
 
   private fun space(width: Dp) = place(width, 1.dp, "\u00A0") {}
@@ -353,7 +386,8 @@ private class MessageRenderer(
       is Kind.Emote -> emote(kind, children, hidden)
       is Kind.Nick -> {
         val nick = kind.entity
-        user(ChatUser(nick.peer_key, nick.nick), listOf(nick.peer_key, message.peer_key), "@" + children.plainText())
+        val label = if (config.ui.normalize_alias_case) nick.nick else children.plainText()
+        user(ChatUser(nick.peer_key, nick.nick), listOf(nick.peer_key, message.peer_key), "@$label")
       }
       Kind.Emoji -> text.withStyle(SpanStyle(fontSize = 28.sp)) { content() }
       Kind.Tag -> chip(Colors.chatTag, content = content)

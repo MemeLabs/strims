@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -27,13 +28,18 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -42,7 +48,13 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 
 private val inputShape = RoundedCornerShape(4.dp)
 private val inset = Color.Black.copy(alpha = 0.25f)
@@ -59,22 +71,26 @@ fun TextInput(
   modifier: Modifier = Modifier,
   onNext: (() -> Unit)? = null,
   onDone: (() -> Unit)? = null,
+  labelSize: TextUnit = 16.sp,
+  size: TextUnit = 16.sp,
+  minLines: Int = 1,
 ) {
   val interaction = remember { MutableInteractionSource() }
   val focused by interaction.collectIsFocusedAsState()
   val password = keyboard == KeyboardType.Password
   Column(Modifier.fillMaxWidth()) {
     Row {
-      Text(label.uppercase())
+      Text(label.uppercase(), size = labelSize)
       if (required) Text("*", Modifier.padding(start = 3.dp), color = Color.Red)
     }
     BasicTextField(
       value,
       onValueChange,
       modifier.fillMaxWidth().padding(vertical = 4.dp).semantics { contentDescription = label },
-      textStyle = textStyle(color = Colors.inputText),
+      textStyle = textStyle(size, Colors.inputText),
       cursorBrush = SolidColor(Colors.inputText),
-      singleLine = true,
+      singleLine = minLines == 1,
+      minLines = minLines,
       interactionSource = interaction,
       visualTransformation =
         if (password) PasswordVisualTransformation() else VisualTransformation.None,
@@ -83,7 +99,11 @@ fun TextInput(
           KeyboardCapitalization.None,
           false,
           keyboard,
-          if (onDone != null) ImeAction.Done else ImeAction.Next,
+          when {
+            minLines > 1 -> ImeAction.Default
+            onDone != null -> ImeAction.Done
+            else -> ImeAction.Next
+          },
         ),
       keyboardActions = KeyboardActions(onDone = onDone?.let { { it() } }, onNext = onNext?.let { { it() } }),
       decorationBox = { field ->
@@ -93,7 +113,7 @@ fun TextInput(
             .border(1.dp, inset, inputShape)
             .padding(horizontal = 12.8.dp, vertical = 8.dp)
         ) {
-          if (value.isEmpty()) Text(placeholder, color = Colors.inputPlaceholder, maxLines = 1)
+          if (value.isEmpty()) Text(placeholder, size = size, color = Colors.inputPlaceholder, maxLines = 1)
           field()
         }
       },
@@ -119,22 +139,88 @@ fun InputError(message: String) {
 }
 
 @Composable
-fun ToggleInput(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-  val thumb by animateDpAsState(if (checked) 16.dp else 0.dp, tween(250))
-  val shape = RoundedCornerShape(8.dp)
+fun ToggleInput(label: String, checked: Boolean, onChange: (Boolean) -> Unit) =
   Row(
     Modifier.fillMaxWidth().toggleable(checked, null, null, role = Role.Switch, onValueChange = onChange),
     horizontalArrangement = Arrangement.SpaceBetween,
   ) {
     Text(label.uppercase())
-    Box(
-      Modifier.padding(top = 3.2.dp)
-        .size(32.dp, 16.dp)
-        .clip(shape)
-        .background(if (checked) Colors.toggleOn else Colors.toggleOff)
-        .border(1.dp, inset, shape)
-    ) {
-      Box(Modifier.offset(x = thumb).size(16.dp).clip(shape).background(Colors.toggleThumb))
+    Switch(checked)
+  }
+
+/** A toggle's switch, which its row works. */
+@Composable
+fun Switch(checked: Boolean) {
+  val thumb by animateDpAsState(if (checked) 16.dp else 0.dp, tween(250))
+  val shape = RoundedCornerShape(8.dp)
+  Box(
+    Modifier.padding(top = 3.2.dp)
+      .size(32.dp, 16.dp)
+      .clip(shape)
+      .background(if (checked) Colors.toggleOn else Colors.toggleOff)
+      .border(1.dp, inset, shape)
+  ) {
+    Box(Modifier.offset(x = thumb).size(16.dp).clip(shape).background(Colors.toggleThumb))
+  }
+}
+
+/** One of [options], picked from a menu that drops from the field. */
+@Composable
+fun <T> SelectInput(
+  label: String,
+  value: T,
+  options: List<Pair<T, String>>,
+  onChange: (T) -> Unit,
+  size: TextUnit = 16.sp,
+) {
+  var open by remember { mutableStateOf(false) }
+  var field by remember { mutableStateOf(IntSize.Zero) }
+  val selected = options.find { it.first == value }?.second.orEmpty()
+  Column(Modifier.fillMaxWidth()) {
+    Text(label.uppercase(), size = size)
+    Box(Modifier.onSizeChanged { field = it }) {
+      Row(
+        Modifier.fillMaxWidth()
+          .clip(inputShape)
+          .background(Colors.input)
+          .border(1.dp, inset, inputShape)
+          .semantics { contentDescription = label }
+          .clickable(role = Role.DropdownList) { open = true }
+          .padding(horizontal = 10.dp, vertical = 10.dp),
+        Arrangement.SpaceBetween,
+        Alignment.CenterVertically,
+      ) {
+        Text(selected, size = size, color = Colors.inputText)
+        Icon(Icons.chevronDown, Modifier.size(18.dp))
+      }
+      if (open) {
+        Popup(
+          offset = IntOffset(0, field.height),
+          onDismissRequest = { open = false },
+          properties = PopupProperties(focusable = true),
+        ) {
+          Column(
+            Modifier.width(with(LocalDensity.current) { field.width.toDp() })
+              .shadow(6.dp, inputShape)
+              .background(Colors.input, inputShape)
+          ) {
+            for ((option, name) in options) {
+              Text(
+                name,
+                Modifier.fillMaxWidth()
+                  .background(if (option == value) Colors.inputFocus else Colors.input)
+                  .clickable(role = Role.Button) {
+                    open = false
+                    onChange(option)
+                  }
+                  .padding(horizontal = 10.dp, vertical = 12.dp),
+                size,
+                Colors.inputText,
+              )
+            }
+          }
+        }
+      }
     }
   }
 }

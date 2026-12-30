@@ -26,10 +26,12 @@ import gg.strims.ppspp.proto.UIConfig
 import gg.strims.ppspp.proto.UnhighlightRequest
 import gg.strims.ppspp.proto.UnignoreRequest
 import gg.strims.ppspp.proto.UntagRequest
+import gg.strims.ppspp.proto.WatchUIConfigResponse
 import gg.strims.ppspp.proto.WatchWhispersResponse
 import gg.strims.ppspp.proto.WhisperRecord
 import gg.strims.ppspp.proto.WhisperRequest
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -40,6 +42,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okio.ByteString
 
@@ -52,6 +56,9 @@ interface ChatActions {
   fun deleteWhispers(peer: ByteString) {}
 
   fun refreshChatters() {}
+
+  /** Changes the chat's settings, which show at once and are the node's to keep. */
+  fun configure(f: (UIConfig) -> UIConfig) {}
 
   fun activate(topic: Topic) {}
 
@@ -85,6 +92,9 @@ class ChatController(private val scope: CoroutineScope) : ChatActions {
   private var frontend: Frontend? = null
   private val jobs = HashMap<Topic, Job>()
   private val records = HashMap<Topic, Map<Long, WhisperRecord>>()
+  private var savedConfig: UIConfig? = null
+  private val saving = Mutex()
+  private val unsaved = AtomicInteger()
   private var foreground = true
   private var shown = false
 
@@ -99,7 +109,7 @@ class ChatController(private val scope: CoroutineScope) : ChatActions {
     mutableState.value = ChatState(self = profile)
     try {
       coroutineScope {
-        launch { frontend.chat.watchUIConfig().collect { r -> mutableState.update { it.copy(config = it.config + r) } } }
+        launch { frontend.chat.watchUIConfig().collect(::onConfig) }
         launch { frontend.chat.watchWhispers().collect(::onWhisper) }
       }
       awaitCancellation()
@@ -107,6 +117,7 @@ class ChatController(private val scope: CoroutineScope) : ChatActions {
       jobs.values.forEach { it.cancel() }
       jobs.clear()
       records.clear()
+      savedConfig = null
       this.frontend = null
       mutableState.value = ChatState()
     }
@@ -347,8 +358,38 @@ class ChatController(private val scope: CoroutineScope) : ChatActions {
     call(thread.topic) { it.chat.sendMessage(req) }
   }
 
-  private fun configure(topic: Topic, f: (UIConfig) -> UIConfig) =
-    call(topic) { it.chat.setUIConfig(SetUIConfigRequest(f(state.value.config.ui))) }
+  /**
+   * Takes what the node has, but for settings changed here since: what it
+   * says of them until they are saved is out of date.
+   */
+  private fun onConfig(res: WatchUIConfigResponse) {
+    res.ui_config?.let { savedConfig = it }
+    val taken = if (unsaved.get() > 0) res.copy(ui_config = null) else res
+    mutableState.update { it.copy(config = it.config + taken) }
+  }
+
+  override fun configure(f: (UIConfig) -> UIConfig) = configure(state.value.active, f)
+
+  private fun configure(topic: Topic?, f: (UIConfig) -> UIConfig) {
+    if (frontend == null) return
+    unsaved.incrementAndGet()
+    setConfig(f)
+    call(topic) {
+      var saved = false
+      try {
+        saving.withLock { it.chat.setUIConfig(SetUIConfigRequest(state.value.config.ui)) }
+        saved = true
+      } finally {
+        if (unsaved.decrementAndGet() == 0) {
+          val last = savedConfig
+          setConfig { ui -> if (saved) ui.copy(version = last?.version) else last ?: ui }
+        }
+      }
+    }
+  }
+
+  private fun setConfig(f: (UIConfig) -> UIConfig) =
+    mutableState.update { it.copy(config = it.config.copy(ui = f(it.config.ui))) }
 
   override fun dismissNotice(topic: Topic) = edit(topic) { it.copy(notice = null) }
 

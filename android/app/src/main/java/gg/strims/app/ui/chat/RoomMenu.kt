@@ -65,7 +65,13 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import okio.ByteString
 
-/** The rooms and whispers to open, slid over the chat from the right; [locked], it stays. */
+enum class MenuTab(internal val icon: ImageVector) {
+  Rooms(Icons.chat),
+  Whispers(Icons.users),
+  Settings(Icons.settings),
+}
+
+/** The rooms and whispers to open, and settings, slid over the chat from the right; [locked], it stays. */
 @Composable
 fun RoomMenu(
   open: Boolean,
@@ -74,6 +80,7 @@ fun RoomMenu(
   rooms: List<RoomListing>,
   actions: ChatActions,
   drawer: DrawerState,
+  initialTab: MenuTab,
   onClose: () -> Unit,
 ) = BoxWithConstraints(Modifier.fillMaxSize()) {
   val width = if (locked) maxWidth else minOf(maxWidth - 10.dp, 420.dp)
@@ -107,12 +114,11 @@ fun RoomMenu(
         .background(Colors.chatMenu)
         .pointerInput(Unit) {}
     ) {
-      var whispers by rememberSaveable { mutableStateOf(false) }
+      var tab by rememberSaveable { mutableStateOf(initialTab) }
       Row(Modifier.fillMaxWidth().height(51.dp), verticalAlignment = Alignment.CenterVertically) {
         if (locked) DrawerToggle(drawer)
         else IconButton(Icons.drawerClose, "Close rooms", onClick = onClose)
-        Tab(Icons.chat, "Rooms", !whispers) { whispers = false }
-        Tab(Icons.users, "Whispers", whispers) { whispers = true }
+        for (t in MenuTab.entries) Tab(t.icon, t.name, t == tab) { tab = t }
       }
       Box(Modifier.fillMaxWidth().height(1.dp).background(Colors.chatTabBorder))
       Column(
@@ -121,13 +127,16 @@ fun RoomMenu(
           .verticalScroll(rememberScrollState())
           .padding(horizontal = 16.dp, vertical = 9.6.dp)
       ) {
-        if (whispers) Whispers(state, actions, onClose)
-        else {
-          Heading("ROOMS")
-          Rooms(rooms) {
-            actions.openRoom(it)
-            onClose()
+        when (tab) {
+          MenuTab.Rooms -> {
+            Heading("ROOMS")
+            Rooms(rooms) {
+              actions.openRoom(it)
+              onClose()
+            }
           }
+          MenuTab.Whispers -> Whispers(state, actions, onClose)
+          MenuTab.Settings -> ChatSettings(state.config.ui, actions::configure)
         }
       }
     }

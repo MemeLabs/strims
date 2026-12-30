@@ -7,12 +7,14 @@ import android.graphics.BitmapFactory
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import gg.strims.app.chat.ChatConfig
 import gg.strims.app.chat.ChatMessage
 import gg.strims.app.chat.ChatState
 import gg.strims.app.chat.ChatThread
 import gg.strims.app.chat.RoomAssets
 import gg.strims.app.chat.RoomListing
 import gg.strims.app.chat.Topic
+import gg.strims.network.v1.directory.Listing
 import gg.strims.ppspp.proto.AssetBundle
 import gg.strims.ppspp.proto.Emote
 import gg.strims.ppspp.proto.EmoteFileType
@@ -20,6 +22,7 @@ import gg.strims.ppspp.proto.EmoteImage
 import gg.strims.ppspp.proto.EmoteScale
 import gg.strims.ppspp.proto.Message
 import gg.strims.ppspp.proto.Message.Entities
+import gg.strims.ppspp.proto.UIConfig.UserPresenceIndicator
 import okio.ByteString.Companion.encodeUtf8
 import okio.ByteString.Companion.toByteString
 
@@ -47,7 +50,9 @@ private val lines =
   )
 
 @Composable
-fun chatStory(): ChatState {
+fun chatStory(
+  indicator: UserPresenceIndicator = UserPresenceIndicator.USER_PRESENCE_INDICATOR_BAR
+): ChatState {
   val files = LocalContext.current.assets
   return remember {
     val emotes =
@@ -75,7 +80,8 @@ fun chatStory(): ChatState {
         messages = messages,
         assets = RoomAssets() + AssetBundle(emotes = emotes),
       )
-    ChatState(self = self).open(thread)
+    val ui = ChatConfig.DEFAULT_UI_CONFIG.copy(user_presence_indicator = indicator)
+    ChatState(self = self, config = ChatConfig(ui)).open(thread)
   }
 }
 
@@ -86,7 +92,10 @@ private fun message(nick: String, body: String, emotes: Set<String>): Message {
   return Message(
     peer_key = nick.encodeUtf8(),
     nick = nick,
-    body = body.replace("", ""),
+    viewed_listing =
+      Message.DirectoryRef(listing = Listing(embed = Listing.Embed(id = nick)))
+        .takeIf { nick != "soadsoap" },
+    body = body,
     entities =
       Entities(
         emotes = words.filter { it.value in emotes }.map { Entities.Emote(it.bounds(), name = it.value) },

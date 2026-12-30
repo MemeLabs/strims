@@ -91,7 +91,7 @@ fun Messages(
           thread.assets,
           config,
           self,
-          dimmed = thread.selected.isNotEmpty() && item.message.peer_key !in thread.selected,
+          dimmed = !config.focuses(item.message, thread.selected),
           actions,
         )
       }

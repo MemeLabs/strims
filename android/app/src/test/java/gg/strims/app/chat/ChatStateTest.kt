@@ -3,6 +3,8 @@
 
 package gg.strims.app.chat
 
+import gg.strims.app.ui.chat.parseHighlights
+import gg.strims.app.ui.chat.parseMaxLines
 import gg.strims.network.v1.directory.Listing
 import gg.strims.ppspp.proto.AssetBundle
 import gg.strims.ppspp.proto.Emote
@@ -125,6 +127,28 @@ class ChatStateTest {
     val media = Listing.Media(swarm_uri = "magnet:?xt=urn:ppspp:LYMOP3GQGK2ILCE2RHHY5DWQPIULVMZGMZHHSU4XPYDEDZJMKPUQ&x.im=2")
     assertEquals(Hsl(198, 79, 48), Listing(media = media).generatedColor())
     assertEquals(Hsl(324, 49, 49), null.generatedColor())
+    val dots = { l: Listing? -> l.generatedDots().joinToString("") { if (it) "#" else "." } }
+    assertEquals("...#..###", dots(Listing(media = media)))
+    assertEquals(".#.#...##", dots(null))
+  }
+
+  @Test
+  fun focusMayTakeInMentions() {
+    val a = "a".encodeUtf8()
+    val mention = message("a hi", "b").copy(entities = Entities(nicks = listOf(Entities.Nick(peer_key = a))))
+    val config = ChatConfig()
+    assertTrue(config.focuses(mention, emptySet()))
+    assertTrue(config.focuses(message("x"), setOf(a)))
+    assertFalse(config.focuses(mention, setOf(a)))
+    assertTrue(config.copy(ui = config.ui.copy(focus_mentioned = true)).focuses(mention, setOf(a)))
+  }
+
+  @Test
+  fun typedSettingsAreParsed() {
+    assertEquals(listOf("strims", "test user"), parseHighlights(" strims,, test user\nstrims "))
+    assertEquals(250, parseMaxLines("250 "))
+    assertNull(parseMaxLines("0"))
+    assertNull(parseMaxLines("many"))
   }
 
   @Test

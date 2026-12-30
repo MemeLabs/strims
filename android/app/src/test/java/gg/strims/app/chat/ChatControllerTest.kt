@@ -77,6 +77,23 @@ class ChatControllerTest : SvcTest() {
       chat.send(topic, "/ignore nobody")
       chat.await { it.activeThread!!.notice.let { n -> n != null && "/nonsense" !in n } }
 
+      // Each change builds on the last, saved or not, and the node keeps them all.
+      repeat(20) { i ->
+        chat.configure { it.copy(custom_highlight = it.custom_highlight + "word$i", show_time = !it.show_time) }
+      }
+      assertEquals(20, chat.state.value.config.ui.custom_highlight.size)
+      val kept =
+        withTimeout(20.seconds) {
+          frontend.chat.watchUIConfig().first { it.ui_config?.custom_highlight?.size == 20 }.ui_config!!
+        }
+      assertEquals(5, kept.max_lines)
+
+      // What the node refuses is undone.
+      chat.dismissNotice(topic)
+      chat.configure { it.copy(custom_highlight = listOf("x".repeat(5 shl 20))) }
+      chat.await { it.activeThread!!.notice != null }
+      chat.await { it.config.ui.custom_highlight == kept.custom_highlight }
+
       chat.close(topic)
       assertTrue(chat.state.value.topics.isEmpty())
       chat.openRoom(room)
