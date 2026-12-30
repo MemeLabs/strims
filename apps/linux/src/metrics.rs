@@ -535,8 +535,8 @@ pub fn last(series: &Series, end: f64, unit: &str) -> String {
     }
 }
 
-/// `value` to three digits with an SI prefix, before a unit such as `B/s`,
-/// or right before a bare `/s`.
+/// `value` to three digits, or four places, with an SI prefix, before a unit
+/// such as `B/s`, or right before a bare `/s`.
 pub fn format(value: f64, unit: &str) -> String {
     let mut prefixes = ["", "k", "M", "G", "T", "P", "E"].into_iter().peekable();
     let mut v = value;
@@ -546,6 +546,7 @@ pub fn format(value: f64, unit: &str) -> String {
         prefixes.next();
     }
     let decimals = match v.abs() {
+        a if a < 0.0995 => 4,
         a if a < 9.995 => 2,
         a if a < 99.95 => 1,
         _ => 0,
@@ -945,6 +946,24 @@ mod tests {
     }
 
     #[test]
+    fn a_link_that_returns_goes_on_with_its_line() {
+        let a = |read| link(&[0xaa], LinkKind::Tcp, read);
+        let mut h = history([
+            linked(0, vec![a(0)]),
+            linked(1, vec![a(10)]),
+            linked(2, vec![]),
+            // Counted anew: no rate from before it left.
+            linked(3, vec![a(400)]),
+        ]);
+        let read = |h: &History| find(&h.activity(), "Link Read").series.clone();
+        assert_eq!(points(&read(&h)[0]), [(1, 10.0)]);
+        assert_eq!(last(&read(&h)[0], h.end(), "B/s"), "–");
+        h.push(linked(4, vec![a(420)]));
+        assert_eq!(read(&h).len(), 1);
+        assert_eq!(points(&read(&h)[0]), [(1, 10.0), (4, 20.0)]);
+    }
+
+    #[test]
     fn links_to_one_host_over_one_transport_add_up() {
         let rtc = LinkKind::Webrtc;
         let h = history([
@@ -1103,7 +1122,9 @@ mod tests {
         for (value, unit, text) in [
             (0.0, "B/s", "0 B/s"),
             (0.254, "/s", "0.25/s"),
-            (-0.001, "s", "0 s"),
+            (0.0042, "s", "0.0042 s"),
+            (0.002, "", "0.002"),
+            (-0.000_01, "s", "0 s"),
             (358.0, "/s", "358/s"),
             (999.6, "B", "1 kB"),
             (50_900.0, "/s", "50.9k/s"),
