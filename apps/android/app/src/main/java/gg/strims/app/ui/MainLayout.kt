@@ -148,12 +148,13 @@ fun MainLayout(
   val currentState by rememberUpdatedState(state)
   val currentActions by rememberUpdatedState(actions)
   val currentFullscreen by rememberUpdatedState(fullscreen)
+  val heldControls = remember { mutableStateOf(false) }
   val video =
     remember(player) {
       movableContentOf<Modifier> { modifier ->
         val playing = currentState.source?.item?.listing?.embed
         if (playing == null) {
-          VideoPlayer(player, currentState, currentFullscreen, currentActions, modifier, controlsVisible, playerMenu)
+          VideoPlayer(player, currentState, currentFullscreen, currentActions, modifier, controlsVisible, playerMenu, heldControls)
         } else {
           EmbedPlayer(
             playing,
@@ -240,6 +241,7 @@ fun MainLayout(
   Box(
     Modifier.fillMaxSize()
       .background(if (drawer.shown) Color.Black else Colors.layoutFooter)
+      .releasesControls(heldControls)
       .onPreviewKeyEvent { shortcuts(it.nativeKeyEvent) }
   ) {
     BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(safe).clipToBounds()) {
@@ -376,7 +378,7 @@ private fun Stage(
         layout(video.width, video.height) { video.place(0, 0) }
       }
     video(size)
-    if (item != null) VideoMeta(item.item, onToggleHeight)
+    if (item != null) VideoMeta(item.item, full, onToggleHeight)
   }
 
 /** Keeps what is under something else, if [covered], from screen readers, which would read it all the same. */

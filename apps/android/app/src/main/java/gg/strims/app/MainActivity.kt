@@ -142,7 +142,7 @@ class AppModel(app: android.app.Application, private val saved: SavedStateHandle
           coroutineScope {
             launch { chat.run(frontend, session.state.value.profile?.key?.public_) }
             launch { networks.run(frontend) }
-            session.state.value.notifications?.let { launch { toasts.follow(it) } }
+            launch { toasts.follow(frontend.notifications) }
             if (session.state.value.local) launch { followNetworks(device, frontend.webRtc) }
             frontend.directory.watchListings(req).collect { res -> listings.update { it.fold(res.events) } }
           }

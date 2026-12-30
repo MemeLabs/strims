@@ -11,6 +11,7 @@ import gg.strims.network.v1.bootstrap.BootstrapFrontendClient
 import gg.strims.network.v1.directory.DirectoryFrontendClient
 import gg.strims.ppspp.proto.ChatFrontendClient
 import gg.strims.ppspp.proto.ChatServerFrontendClient
+import gg.strims.notification.v1.NotificationFrontendClient
 import gg.strims.profile.v1.ProfileFrontendClient
 import gg.strims.replication.v1.ReplicationFrontendClient
 import gg.strims.video.v1.EgressClient
@@ -34,6 +35,7 @@ class Frontend(rpc: RpcClient) : AutoCloseable by rpc {
   val egress = EgressClient(rpc)
   val hlsEgress = HLSEgressClient(rpc)
   val networks = NetworkFrontendClient(rpc)
+  val notifications = NotificationFrontendClient(rpc)
   val profile = ProfileFrontendClient(rpc)
   val replication = ReplicationFrontendClient(rpc)
   val videoChannels = VideoChannelFrontendClient(rpc)
