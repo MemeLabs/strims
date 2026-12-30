@@ -132,6 +132,7 @@ fun ChatPane(
   var panels by remember { mutableStateOf(initialPanels) }
   val drafts = remember { mutableStateMapOf<Topic, TextFieldValue>() }
   val emotes = remember { EmoteMenuState() }
+  val carousel = remember { CarouselPlace() }
   val keyboard = LocalSoftwareKeyboardController.current
   val thread = state.activeThread
   val layout = layoutSize()
@@ -146,7 +147,7 @@ fun ChatPane(
     Box(Modifier.fillMaxSize().then(closeEmotes)) {
       Column(Modifier.fillMaxSize()) {
         if (!drawer.open || layout.width / layout.height < SHORT_RATIO) {
-          Header(state, actions, drawer) { panels = panels.copy(rooms = true) }
+          Header(state, actions, carousel, drawer) { panels = panels.copy(rooms = true) }
         }
         if (thread != null) {
           key(thread.topic) {
@@ -181,12 +182,14 @@ fun ChatPane(
     if (panels.emotes && thread != null) {
       BackHandler(drawer.open) { panels = panels.copy(emotes = false) }
       val place = placeEmoteMenu(layout, chat)
+      // Not the thread, which every message changes: the menu would compose anew with each.
+      val topic = thread.topic
       val left = LocalChatOnLeft.current && place.width > chat.width
       EmoteMenu(
         emotes,
         thread.assets,
         state.config,
-        onSelect = { drafts[thread.topic] = (drafts[thread.topic] ?: TextFieldValue()).insertWord(it) },
+        onSelect = { drafts[topic] = (drafts[topic] ?: TextFieldValue()).insertWord(it) },
         onSkinTone = { tone -> actions.configure { it.copy(emoji_skin_tone = tone) } },
         onClose = { panels = panels.copy(emotes = false) },
         Modifier.matchParentSize()
@@ -221,12 +224,18 @@ private fun DirectoryRef.item(found: FrontendGetListingResponse, rooms: List<Roo
 }
 
 @Composable
-private fun Header(state: ChatState, actions: ChatActions, drawer: DrawerState, onMenu: () -> Unit) {
+private fun Header(
+  state: ChatState,
+  actions: ChatActions,
+  carousel: CarouselPlace,
+  drawer: DrawerState,
+  onMenu: () -> Unit,
+) {
   Row(Modifier.fillMaxWidth().height(CHAT_HEADER_HEIGHT - 1.dp), verticalAlignment = Alignment.CenterVertically) {
     val menu = @Composable { IconButton(Icons.menu, tr(R.string.chat_rooms_menu), onClick = onMenu) }
     val mirrored = LocalChatOnLeft.current
     if (mirrored) menu() else DrawerToggle(drawer)
-    RoomCarousel(state, actions, Modifier.weight(1f))
+    RoomCarousel(state, actions, carousel, Modifier.weight(1f))
     if (mirrored) DrawerToggle(drawer) else menu()
   }
   Box(Modifier.fillMaxWidth().height(1.dp).background(Colors.chatHeaderBorder))

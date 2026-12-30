@@ -6,9 +6,11 @@ package gg.strims.app.chat
 import gg.strims.app.Phrase
 import gg.strims.app.R
 import gg.strims.app.rpc.Frontend
+import gg.strims.app.rpc.RpcClient
 import gg.strims.app.rpc.RpcException
 import gg.strims.app.rpc.SIGN_IN_TIMEOUT
 import gg.strims.app.rpc.SvcTest
+import gg.strims.app.rpc.Transport
 import gg.strims.auth.v1.SignUpRequest
 import gg.strims.network.v1.CreateServerRequest as CreateNetworkRequest
 import gg.strims.ppspp.proto.CreateEmoteRequest
@@ -26,10 +28,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import okio.ByteString
 import okio.ByteString.Companion.encodeUtf8
 import okio.ByteString.Companion.toByteString
 import org.junit.Assert.assertEquals
@@ -126,6 +130,28 @@ class ChatControllerTest : SvcTest() {
       chat.await { it.activeThread?.open == true }
     }
     scope.cancel()
+  }
+
+  @Test
+  fun `a call that ends with the session says nothing to the next`() = runBlocking {
+    val mute =
+      RpcClient { listener ->
+        listener.onOpen()
+        object : Transport {
+          override fun send(bytes: ByteString) {}
+
+          override fun close() {}
+        }
+      }
+    val chat = ChatController(CoroutineScope(Dispatchers.Unconfined))
+    val failures = mutableListOf<Phrase>()
+    chat.onFailure = failures::add
+    Frontend(mute).use { frontend ->
+      val run = launch(Dispatchers.Unconfined) { chat.run(frontend, null) }
+      chat.deleteWhispers("stranger".encodeUtf8())
+      run.cancelAndJoin()
+    }
+    assertEquals(emptyList<Phrase>(), failures)
   }
 
   private suspend fun createRoom(frontend: Frontend): RoomListing {

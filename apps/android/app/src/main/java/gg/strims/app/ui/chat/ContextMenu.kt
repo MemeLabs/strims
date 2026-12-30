@@ -59,7 +59,8 @@ internal class AtPoint(private val at: Offset?) : PopupPositionProvider {
     )
   }
 
-  private fun fit(at: Int, size: Int, window: Int) = (if (at + size > window) at - size else at).coerceAtLeast(0)
+  private fun fit(at: Int, size: Int, window: Int) =
+    (if (at + size > window) at - size else at).coerceIn(0, (window - size).coerceAtLeast(0))
 }
 
 /** A menu over the window, open where its parent was last touched. */

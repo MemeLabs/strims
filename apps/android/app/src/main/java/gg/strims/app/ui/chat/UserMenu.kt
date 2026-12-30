@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,7 +70,9 @@ internal fun UserMenu(
     f()
   }
   ContextMenu(touch, onClose) {
-    thread.watchedBy(peer)?.let { ref -> WatchedStream(ref, actions) { then { onOpen(ref, it) } } }
+    thread.watchedBy(peer)?.let { ref ->
+      key(ref) { WatchedStream(ref, actions) { then { onOpen(ref, it) } } }
+    }
     Tags(config.tags[peer]?.color) { color -> then { actions.setTag(topic, user.nick, peer, color) } }
     MenuItem(if (highlighted) tr(R.string.chat_user_unhighlight) else tr(R.string.chat_user_highlight)) {
       then { actions.setHighlighted(topic, user.nick, peer, !highlighted) }

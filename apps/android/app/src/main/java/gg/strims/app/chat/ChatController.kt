@@ -490,6 +490,8 @@ class ChatController(private val scope: CoroutineScope) : ChatActions {
         } catch (_: TimeoutCancellationException) {
           Phrase(R.string.chat_noAnswer)
         }
+      // The session it was for is over.
+      if (frontend !== this@ChatController.frontend) return@launch
       val notice =
         failed?.let { (id, name) ->
           Phrase(R.string.common_errorDetail, "what" to Phrase(id, "name" to name), "why" to why)

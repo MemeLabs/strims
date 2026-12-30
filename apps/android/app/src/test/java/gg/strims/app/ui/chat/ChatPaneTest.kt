@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,6 +45,7 @@ import gg.strims.app.chat.RoomListing
 import gg.strims.app.chat.Topic
 import gg.strims.app.session.DirectoryItem
 import gg.strims.app.ui.DrawerState
+import gg.strims.app.ui.LocalChatOnLeft
 import gg.strims.network.v1.directory.FrontendGetListingResponse
 import gg.strims.network.v1.directory.Listing
 import gg.strims.network.v1.directory.ListingSnippet
@@ -55,6 +57,7 @@ import gg.strims.ppspp.proto.EmoteImage
 import gg.strims.ppspp.proto.EmoteScale
 import gg.strims.ppspp.proto.Message
 import gg.strims.ppspp.proto.Message.DirectoryRef
+import kotlinx.coroutines.awaitCancellation
 import okio.ByteString.Companion.encodeUtf8
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -105,25 +108,36 @@ class ChatPaneTest {
 
   private val actions =
     object : ChatActions {
-      override suspend fun getListing(ref: DirectoryRef) =
-        FrontendGetListingResponse(ref.directory_id, listing, ListingSnippet(title = "A stream"), user_count = 1)
+      override suspend fun getListing(ref: DirectoryRef): FrontendGetListingResponse {
+        if (ref.directory_id != 7L) awaitCancellation()
+        return FrontendGetListingResponse(ref.directory_id, listing, ListingSnippet(title = "A stream"), user_count = 1)
+      }
     }
 
-  /** The chat [width] dp wide at the right, beside a video if that leaves room for one. */
-  private fun show(width: Int, panels: ChatPanels = ChatPanels()) = compose.setContent {
+  /** The chat [width] dp wide at the right, or on the [left], beside a video if that leaves room for one. */
+  private fun show(
+    width: Int,
+    panels: ChatPanels = ChatPanels(),
+    drawer: DrawerState = DrawerState(open = true),
+    left: Boolean = false,
+  ) = compose.setContent {
     val outside = remember { OutsideTouches() }
-    CompositionLocalProvider(LocalOutsideTouches provides outside) {
+    CompositionLocalProvider(LocalOutsideTouches provides outside, LocalChatOnLeft provides left) {
       Row(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f).fillMaxHeight().outsideChat(outside).testTag("video").clickable { videoTaps++ })
+        val video = @Composable {
+          Box(Modifier.weight(1f).fillMaxHeight().outsideChat(outside).testTag("video").clickable { videoTaps++ })
+        }
+        if (!left) video()
         ChatPane(
           state.value,
           listOf(RoomListing(3, "Net", network, room.key, "lobby", 1)),
           actions,
-          remember { DrawerState(open = true) },
+          drawer,
           Modifier.width(width.dp),
           panels,
           onOpen = { opened = it },
         )
+        if (left) video()
       }
     }
   }
@@ -160,6 +174,16 @@ class ChatPaneTest {
     described("Kappa").performClick()
     described("Keepo").performClick()
     compose.onNodeWithText("Kappa Keepo ").assertExists()
+    assertEquals(0, videoTaps)
+  }
+
+  @Test
+  fun `the emote menu of a chat on the left lies over the video beside it`() {
+    show(260, ChatPanels(emotes = true), left = true)
+    val close = described("Close emotes").getBoundsInRoot()
+    assertTrue(close.left > 260.dp)
+    described("Close emotes").performTouchInput { click() }
+    described("Kappa").assertDoesNotExist()
     assertEquals(0, videoTaps)
   }
 
@@ -214,6 +238,19 @@ class ChatPaneTest {
   }
 
   @Test
+  fun `someone's menu drops a stream they have left for another`() {
+    show(400)
+    compose.onNodeWithText("hello", substring = true).performTouchInput { longClick(Offset(12f, 12f)) }
+    compose.onNodeWithText("A stream").assertExists()
+    val next = Message(body = "bye", peer_key = "ann".encodeUtf8(), viewed_listing = DirectoryRef(8, network, listing))
+    val thread = state.value.activeThread!!
+    val messages = thread.messages + ChatMessage(2, next)
+    state.value = state.value.copy(threads = mapOf(room to thread.copy(messages = messages)))
+    compose.onNodeWithText("Highlight").assertExists()
+    compose.onNodeWithText("A stream").assertDoesNotExist()
+  }
+
+  @Test
   fun `only a room with something unread can be marked read`() {
     show(400)
     described("lobby").performTouchInput { longClick() }
@@ -238,6 +275,35 @@ class ChatPaneTest {
     // The last room is now before the first, and starts the row.
     val leading = listOf("r11", "r10").first { runCatching { left(it) }.getOrNull() == first }
     state.value = state.value.close(room)
+    compose.waitForIdle()
+    assertEquals(first, left(leading))
+    // Without the first, the next takes its place.
+    state.value = state.value.close(Topic(Topic.Type.Room, leading.drop(1).encodeUtf8()))
+    compose.waitForIdle()
+    assertEquals(first, left(if (leading == "r10") "r11" else "r0"))
+  }
+
+  @Test
+  @Config(qualifiers = "w844dp-h200dp-land-mdpi")
+  fun `icons keep their place while the header is hidden`() {
+    val topics = List(12) { Topic(Topic.Type.Room, "$it".encodeUtf8()) }
+    topics.forEach { state.value = state.value.open(ChatThread(it, network, "r${it.key.utf8()}")) }
+    val drawer = DrawerState()
+    show(400, drawer = drawer)
+    fun left(label: String) = compose.onNodeWithContentDescription(label).getBoundsInRoot().left
+    val first = left("lobby")
+    compose.onAllNodes(isRoot()).onFirst().performTouchInput {
+      down(Offset(600f, 26f))
+      moveBy(Offset(-100f, 0f))
+      repeat(5) { moveBy(Offset(0f, 0f), 100) }
+      up()
+    }
+    compose.waitForIdle()
+    val leading = listOf("r0", "r1").first { left(it) == first }
+    drawer.open = true
+    compose.waitForIdle()
+    described(leading).assertDoesNotExist()
+    drawer.open = false
     compose.waitForIdle()
     assertEquals(first, left(leading))
   }
@@ -270,5 +336,7 @@ class ChatPaneTest {
     assertEquals(IntOffset(30, 40), at(20f, 20f))
     assertEquals(IntOffset(40, 520), at(330f, 700f))
     assertEquals(IntOffset(0, 40), at(200f, 20f))
+    // As when the screen has turned since the touch.
+    assertEquals(IntOffset(100, 600), at(900f, 1200f))
   }
 }

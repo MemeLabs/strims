@@ -72,25 +72,30 @@ private const val LOOPS = 1000
 /** Whether a drag of an icon [dy] dp from rest closes it: a flick up, [velocity] dp/s, let go after [ms]. */
 internal fun flicksAway(dy: Float, velocity: Float, ms: Long): Boolean = dy < -20 && velocity < -500 && ms < 250
 
+/** Where the carousel was last, and with which rooms. */
+class CarouselPlace {
+  internal var last: Pair<LazyListState, List<Topic>>? = null
+}
+
 /** The open threads, by their icons or the first letters of their names, in a loop if they don't all fit. */
 @Composable
-fun RoomCarousel(state: ChatState, actions: ChatActions, modifier: Modifier) =
+fun RoomCarousel(state: ChatState, actions: ChatActions, place: CarouselPlace, modifier: Modifier) =
   BoxWithConstraints(modifier.fillMaxHeight()) {
     val topics = state.topics
     if (topics.isEmpty()) return@BoxWithConstraints
     val shown = (maxWidth / 52.dp).roundToInt().coerceAtLeast(1)
     val slot = (maxWidth - GAP * (shown - 1)) / shown
     val loops = topics.size > shown
-    // The first in view stays so as others open and close.
-    val previous = remember { arrayOfNulls<Pair<LazyListState, List<Topic>>>(1) }
+    // The first in view stays so as others open and close; without it, the next does.
     val list =
-      remember(topics, loops) {
+      remember(place, topics, loops) {
         val first =
-          previous[0]?.let { (list, topics) ->
-            Snapshot.withoutReadObservation { topics[list.firstVisibleItemIndex % topics.size] }
+          place.last?.let { (list, before) ->
+            val i = Snapshot.withoutReadObservation { list.firstVisibleItemIndex } % before.size
+            (before.drop(i) + before.take(i)).firstOrNull { it in topics }
           }
         val start = if (loops) topics.size * (LOOPS / 2) + topics.indexOf(first).coerceAtLeast(0) else 0
-        LazyListState(start).also { previous[0] = it to topics }
+        LazyListState(start).also { place.last = it to topics }
       }
     LazyRow(
       Modifier.fillMaxSize(),
