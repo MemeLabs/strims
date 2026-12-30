@@ -23,6 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -53,7 +54,7 @@ private const val SWIPE_DISTANCE = 50f
  * toward open, positive toward closed.
  */
 internal fun drawerReveal(open: Boolean, drag: Float, width: Float, peek: Float): Float =
-  if (open) width - drag.coerceIn(0f, width - peek) else (-drag).coerceIn(peek, width)
+  if (open) width - drag.coerceIn(0f, (width - peek).coerceAtLeast(0f)) else (-drag).coerceIn(minOf(peek, width), width)
 
 /** Whether a drawer let go at [drag] dp, moving at [velocity] dp/s, ends open. */
 internal fun drawerSettlesOpen(open: Boolean, drag: Float, velocity: Float): Boolean =
@@ -73,6 +74,15 @@ class DrawerState(open: Boolean = false) {
     internal set
 
   internal var dragging by mutableStateOf(false)
+
+  internal var reveals by mutableIntStateOf(0)
+    private set
+
+  /** Opens it on the stream just opened, closing what lies over it. */
+  fun reveal() {
+    open = true
+    reveals++
+  }
 }
 
 @Composable

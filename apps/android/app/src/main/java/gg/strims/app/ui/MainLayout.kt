@@ -127,8 +127,8 @@ fun MainLayout(
   val covered = fullscreen || embedFullscreen.showing || searching || settingsOpen || !showChat
   SideEffect { drawer.covered = covered }
   BackHandler(network != null, onHome)
-  BackHandler(searching) { searching = false }
   BackHandler(drawer.open && !fullscreen) { drawer.open = false }
+  BackHandler(searching) { searching = false }
   BackHandler(fullscreen) { fullscreen = false }
   BackHandler(embedFullscreen.showing, embedFullscreen::exit)
 
@@ -168,13 +168,18 @@ fun MainLayout(
   // One chat too, which keeps its drafts and its place as the screen turns.
   val currentChat by rememberUpdatedState(chat)
   val movedChat = remember(drawer) { movableContentOf<Modifier> { currentChat(drawer, it) } }
-  val placed: @Composable (Modifier) -> Unit = { if (showVideo && !fullscreen) video(it) }
+  val placed: @Composable (Modifier) -> Unit = { if (hasVideo && !fullscreen) video(it) }
 
   val open = { item: DirectoryItem ->
+    onOpen(item)
+    drawer.reveal()
+  }
+  LaunchedEffect(drawer.reveals) {
+    if (drawer.reveals == 0) return@LaunchedEffect
+    searching = false
+    settingsOpen = false
     fullHeight = false
     chatAlone = false
-    onOpen(item)
-    drawer.open = true
   }
 
   val directory = @Composable {
@@ -200,7 +205,7 @@ fun MainLayout(
     // On many layouts the right alt key types letters of its own.
     val types = event.metaState and KeyEvent.META_ALT_RIGHT_ON != 0 && event.unicodeChar != 0
     val pressed = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
-    if (!pressed || !event.isAltPressed || event.isCtrlPressed || types) {
+    if (!pressed || !event.isAltPressed || event.isCtrlPressed || event.isShiftPressed || event.isMetaPressed || types) {
       false
     } else {
       when (event.keyCode) {
@@ -255,12 +260,12 @@ fun MainLayout(
             val chatWidth = if (shallow || width >= WIDE_LAYOUT) WIDE_CHAT_WIDTH else CHAT_WIDTH
             val chatModifier =
               when {
-                !showChat -> Modifier.unplaced().width(chatWidth)
+                !showChat -> Modifier.aside().width(chatWidth)
                 showVideo -> Modifier.width(chatWidth)
                 else -> Modifier.weight(1f)
               }
             if (chatOnLeft) movedChat(chatModifier)
-            if (showVideo) {
+            if (hasVideo) {
               Stage(
                 current?.takeIf { it.item.snippet != null && !shallow },
                 state.aspectRatio,
@@ -268,7 +273,7 @@ fun MainLayout(
                 room,
                 fullHeight,
                 onToggleHeight = { fullHeight = !fullHeight },
-                Modifier.weight(1f),
+                if (showVideo) Modifier.weight(1f) else Modifier.aside(),
                 placed,
               )
             }
@@ -281,11 +286,16 @@ fun MainLayout(
         Box(Modifier.fillMaxSize().padding(bottom = FOOTER_SIZE)) { directory() }
         Drawer(drawer) {
           Column(Modifier.fillMaxSize()) {
-            if (showVideo) {
-              val size = if (showChat) Modifier.height(videoHeight) else Modifier.weight(1f)
+            if (hasVideo) {
+              val size =
+                when {
+                  !showVideo -> Modifier.aside().height(videoHeight)
+                  showChat -> Modifier.height(videoHeight)
+                  else -> Modifier.weight(1f)
+                }
               Box(size.fillMaxWidth().background(Color.Black)) { placed(Modifier.fillMaxSize()) }
             }
-            movedChat(if (showChat) Modifier.weight(1f) else Modifier.unplaced())
+            movedChat(if (showChat) Modifier.weight(1f) else Modifier.aside())
           }
         }
         val y by animateDpAsState(if (drawer.shown) 60.dp else 0.dp, tween(200, easing = LinearEasing))
@@ -305,10 +315,7 @@ fun MainLayout(
         searching,
         listings,
         embedNetwork,
-        onOpen = {
-          searching = false
-          open(it)
-        },
+        open,
         onClose = { searching = false },
         initialSearch.orEmpty(),
         onPull = { searchPulled = it },
@@ -358,10 +365,10 @@ private fun Stage(
     if (item != null) VideoMeta(item.item, onToggleHeight)
   }
 
-/** Measured, which keeps its state, but not there. */
-private fun Modifier.unplaced() = layout { measurable, constraints ->
-  measurable.measure(constraints)
-  layout(0, 0) {}
+/** Off the screen and taking no room, but still running. Views, such as an embed's, only follow what is placed. */
+private fun Modifier.aside() = layout { measurable, constraints ->
+  val placeable = measurable.measure(constraints)
+  layout(0, 0) { placeable.place(2 * constraints.maxWidth, 0) }
 }
 
 /** [value], true only once it has been so for as long as a panel takes to slide in. */

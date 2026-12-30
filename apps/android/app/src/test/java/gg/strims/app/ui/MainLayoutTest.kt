@@ -5,8 +5,13 @@ package gg.strims.app.ui
 
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebView
+import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -18,8 +23,10 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsNotDisplayed
-import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.getBoundsInRoot
@@ -39,16 +46,26 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.intercept.Interceptor
 import gg.strims.app.player.PlayerState
 import gg.strims.app.session.DirectoryItem
+import gg.strims.network.v1.directory.Listing
 import gg.strims.network.v1.directory.ListingSnippet
+import gg.strims.network.v1.directory.ListingSnippetImage
 import gg.strims.network.v1.directory.Network
 import gg.strims.network.v1.directory.NetworkListingsItem
+import gg.strims.type.Image
+import kotlin.coroutines.EmptyCoroutineContext
+import okio.ByteString.Companion.encodeUtf8
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -67,12 +84,15 @@ class MainLayoutTest {
 
   private val listings =
     (1L..30).map { id ->
-      val snippet = ListingSnippet(title = "stream $id", channel_name = "channel $id")
+      val thumbnail = ListingSnippetImage(image = Image(data_ = "$id".encodeUtf8()))
+      val snippet = ListingSnippet(title = "stream $id", channel_name = "channel $id", thumbnail = thumbnail)
       DirectoryItem(Network(id = 1), NetworkListingsItem(id = id, snippet = snippet))
     }
   private val drawer = DrawerState()
   private var player by mutableStateOf(PlayerState())
   private var left by mutableStateOf(false)
+  private var size by mutableStateOf(DpSize.Unspecified)
+  private var chats = 0
   private var signedIn by mutableStateOf(true)
   private lateinit var view: View
   private val opened = mutableListOf<Long>()
@@ -81,27 +101,32 @@ class MainLayoutTest {
     compose.setContent {
       view = LocalView.current
       if (!signedIn) return@setContent
-      CompositionLocalProvider(LocalChatOnLeft provides left) {
-        MainLayout(
-          listings,
-          null,
-          player,
-          onOpen = {
-            opened += it.item.id
-            player = PlayerState(source = it, playing = true)
-          },
-          onTogglePlaying = {},
-          onToggleMuted = {},
-          stream = remember { object : StreamActions {} },
-          onClose = { player = PlayerState() },
-          nav = { Box(it) },
-          network = null,
-          onHome = {},
-          chat = { _, modifier -> Box(modifier.fillMaxHeight().testTag("chat")) },
-          drawer = drawer,
-          controlsVisible = true,
-          onSwapSides = { left = !left },
-        )
+      Box(Modifier.requiredSize(size)) {
+        CompositionLocalProvider(LocalChatOnLeft provides left) {
+          MainLayout(
+            listings,
+            null,
+            player,
+            onOpen = {
+              opened += it.item.id
+              player = PlayerState(source = it, playing = true)
+            },
+            onTogglePlaying = {},
+            onToggleMuted = {},
+            stream = remember { object : StreamActions {} },
+            onClose = { player = PlayerState() },
+            nav = { Box(it) },
+            network = null,
+            onHome = {},
+            chat = { _, modifier ->
+              remember { chats++ }
+              BoxWithConstraints(modifier.fillMaxHeight().testTag("chat")) { Box(Modifier.requiredSize(maxWidth)) }
+            },
+            drawer = drawer,
+            controlsVisible = true,
+            onSwapSides = { left = !left },
+          )
+        }
       }
     }
 
@@ -155,6 +180,22 @@ class MainLayoutTest {
   }
 
   @Test
+  fun `a video of any shape fits, in any room`() {
+    show()
+    play(1)
+    for ((ratio, height) in listOf(0.01f to 715f, 40f to 21.5f)) {
+      player = player.copy(aspectRatio = ratio)
+      compose.waitForIdle()
+      assertEquals(height, video().height.value, 1f)
+    }
+    for (small in listOf(DpSize(300.dp, 100.dp), DpSize(80.dp, 60.dp), DpSize(60.dp, 80.dp), DpSize(1.dp, 1.dp))) {
+      size = small
+      compose.waitForIdle()
+      assertTrue("$small", video().height <= small.height)
+    }
+  }
+
+  @Test
   fun `signing out takes the video along`() {
     show()
     play(1)
@@ -178,7 +219,97 @@ class MainLayoutTest {
     press(KeyEvent.KEYCODE_R)
     press(KeyEvent.KEYCODE_C)
     assertEquals(1280.dp, chat().width)
-    compose.onNodeWithContentDescription("Video").assertDoesNotExist()
+    compose.onNodeWithContentDescription("Video").assertIsNotDisplayed()
+  }
+
+  private fun back() {
+    compose.runOnUiThread { (view.context as ComponentActivity).onBackPressedDispatcher.onBackPressed() }
+    compose.waitForIdle()
+  }
+
+  @Test
+  fun `an embed's page and chat are kept as the layout changes about them`() {
+    val twitch = Listing.Embed(Listing.Embed.Service.DIRECTORY_LISTING_EMBED_SERVICE_TWITCH_STREAM, "strims")
+    player = PlayerState(DirectoryItem(Network(id = 1), NetworkListingsItem(listing = Listing(embed = twitch))))
+    drawer.open = true
+    size = DpSize(1280.dp, 800.dp)
+    show()
+    compose.waitForIdle()
+    val page = web(view.rootView)!!
+    val kept = { what: String ->
+      compose.waitForIdle()
+      assertSame(what, page, web(view.rootView))
+      assertTrue(what, page.isAttachedToWindow)
+      assertEquals(what, 1, chats)
+    }
+    press(KeyEvent.KEYCODE_Y)
+    kept("swapped")
+    size = DpSize(600.dp, 800.dp)
+    kept("turned")
+    for (key in listOf(KeyEvent.KEYCODE_R, KeyEvent.KEYCODE_R, KeyEvent.KEYCODE_C)) {
+      press(key)
+      kept("after key $key upright")
+    }
+    size = DpSize(1280.dp, 800.dp)
+    kept("turned back")
+    assertEquals(1280.dp, chat().width)
+    val at = IntArray(2).also(page::getLocationInWindow)
+    assertTrue("beside chat alone at ${at[0]}", at[0] >= 1280)
+    press(KeyEvent.KEYCODE_C)
+    kept("beside chat")
+    tap("Full screen")
+    kept("full screen")
+    back()
+    kept("out of full screen")
+    drawer.open = false
+    kept("closed")
+  }
+
+  private fun web(view: View): WebView? =
+    view as? WebView ?: (view as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { web(g.getChildAt(it)) } }
+
+  @Test
+  fun `a stream opened from outside shows over search, with its video`() {
+    show()
+    play(1)
+    press(KeyEvent.KEYCODE_C)
+    drawer.open = false
+    compose.waitForIdle()
+    search("stream")
+    press(KeyEvent.KEYCODE_C)
+    press(KeyEvent.KEYCODE_C)
+    back()
+    field().assertDoesNotExist()
+    assertTrue(drawer.open)
+    drawer.open = false
+    compose.waitForIdle()
+    tap("Search")
+    compose.runOnUiThread { drawer.reveal() }
+    compose.waitForIdle()
+    field().assertDoesNotExist()
+    assertEquals(860.dp, video().width)
+  }
+
+  @Test
+  fun `the directory's pictures are dropped under the drawer and load again as it closes`() {
+    var loads = 0
+    SingletonImageLoader.setUnsafe { context ->
+      ImageLoader.Builder(context)
+        .coroutineContext(EmptyCoroutineContext)
+        .components { add(Interceptor { loads++; it.proceed() }) }
+        .build()
+    }
+    show()
+    compose.waitForIdle()
+    val first = loads
+    assertTrue(first > 0)
+    drawer.open = true
+    compose.mainClock.advanceTimeBy(500)
+    compose.waitForIdle()
+    assertEquals(first, loads)
+    drawer.open = false
+    compose.waitForIdle()
+    assertEquals(2 * first, loads)
   }
 
   private fun press(key: Int) {
@@ -245,7 +376,7 @@ class MainLayoutTest {
     show()
     search("stream 1")
     fun type(key: Key) = field().performKeyInput { pressKey(key) }
-    result(1).assertIsNotSelected()
+    result(1).assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
     type(Key.DirectionDown)
     result(1).assertIsSelected()
     type(Key.Tab)

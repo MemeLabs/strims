@@ -287,7 +287,8 @@ private val DirectoryItem.key: String
 private fun Modifier.result(selected: Boolean, onOpen: () -> Unit) =
   fillMaxWidth()
     .background(if (selected) Colors.selectItem else Color.Transparent)
-    .semantics { this.selected = selected }
+    // Told of every result, false makes each a "not selected" to TalkBack.
+    .semantics { if (selected) this.selected = true }
     .clickable(role = Role.Button, onClick = onOpen)
     .padding(10.dp)
 
