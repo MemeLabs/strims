@@ -10,6 +10,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
@@ -58,11 +59,11 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -78,6 +79,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
@@ -122,13 +124,16 @@ fun <T> SelectBox(
   val focus = LocalFocusManager.current
   val selected = options.find { it.first == value }?.second
   val found = if (searchable) options.filter { it.second.matches(query) } else options
-  val close = {
+  val leave = {
     if (menu.open) {
       menu.open = false
       query = ""
-      if (searchable) focus.clearFocus()
       onLeave()
     }
+  }
+  val close = {
+    leave()
+    if (searchable) focus.clearFocus()
   }
   val pick = { i: Int ->
     onChange(found[i].first)
@@ -157,7 +162,7 @@ fun <T> SelectBox(
             .padding(horizontal = 10.dp, vertical = 8.dp)
             .focusRequester(typing)
             .onFocusChanged {
-              if (focused && !it.isFocused) close()
+              if (focused && !it.isFocused) leave()
               focused = it.isFocused
             }
             .semantics { contentDescription = label },
@@ -218,9 +223,12 @@ fun TagBox(
     Row(
       Modifier.fillMaxWidth()
         .field()
-        .clickable(null, null) {
-          menu.tap()
-          typing.requestFocus()
+        // Not clickable, which a screen reader would stop at beside the text field.
+        .pointerInput(menu) {
+          detectTapGestures {
+            menu.tap()
+            typing.requestFocus()
+          }
         }
         .padding(vertical = 2.dp),
       verticalAlignment = Alignment.CenterVertically,
@@ -330,7 +338,7 @@ private fun String.plain() = Normalizer.normalize(this, Normalizer.Form.NFD).rep
 /** Whether [query] is part of this, but for case and accents. */
 private fun String.matches(query: String) = plain().contains(query.trim().plain(), ignoreCase = true)
 
-/** A field's menu, and where the field is. */
+/** A field's menu, and where on the screen the field is. */
 @Stable
 private class MenuState(open: Boolean) {
   var open by mutableStateOf(open)
@@ -349,23 +357,22 @@ private class MenuState(open: Boolean) {
 }
 
 private fun Modifier.menuField(menu: MenuState) =
-  onGloballyPositioned { menu.field = it.boundsInWindow() }
+  onGloballyPositioned { menu.field = Rect(it.positionOnScreen(), it.size.toSize()) }
     .pointerInput(menu) {
       awaitEachGesture {
         menu.pressedAt = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial).uptimeMillis
       }
     }
 
-/** Drops from its anchor, or rises where only above it is room. */
-private class MenuPosition(private val keyboard: Int) : PopupPositionProvider {
+/** Drops from its anchor, or rises where it doesn't fit [below] and there's more room [above]. */
+private class MenuPosition(private val above: Float, private val below: Float) : PopupPositionProvider {
   override fun calculatePosition(
     anchorBounds: IntRect,
     windowSize: IntSize,
     layoutDirection: LayoutDirection,
     popupContentSize: IntSize,
   ): IntOffset {
-    val below = windowSize.height - keyboard - anchorBounds.bottom
-    val rises = popupContentSize.height > below && anchorBounds.top > below
+    val rises = popupContentSize.height > below && above > below
     return IntOffset(anchorBounds.left, if (rises) anchorBounds.top - popupContentSize.height else anchorBounds.bottom)
   }
 }
@@ -383,21 +390,26 @@ private fun OptionMenu(
   onPick: (Int) -> Unit,
 ) {
   val density = LocalDensity.current
+  val view = LocalView.current
   val keyboard = WindowInsets.ime.getBottom(density)
-  val room = maxOf(menu.field.top, LocalWindowInfo.current.containerSize.height - keyboard - menu.field.bottom)
+  // The screen between the system's bars and the keyboard, for a field in a dialog's window too.
+  val screen = remember(view, menu.field, keyboard) { android.graphics.Rect().also(view::getWindowVisibleDisplayFrame) }
+  val above = menu.field.top - screen.top
+  val below = screen.bottom - menu.field.bottom
   if (!focusable) BackHandler(onBack = onDismiss)
   val dismiss = {
     menu.dismissedAt = SystemClock.uptimeMillis()
     onDismiss()
   }
-  Popup(remember(keyboard) { MenuPosition(keyboard) }, dismiss, PopupProperties(focusable = focusable)) {
+  Popup(remember(above, below) { MenuPosition(above, below) }, dismiss, PopupProperties(focusable = focusable)) {
     val list = rememberLazyListState(chosen.coerceAtLeast(0))
+    LaunchedEffect(names, chosen) { list.scrollToItem(chosen.coerceAtLeast(0)) }
     LazyColumn(
       Modifier.width(with(density) { menu.field.width.toDp() })
         .padding(vertical = 4.dp)
         .shadow(6.dp, inputShape)
         .background(Colors.input, inputShape)
-        .heightIn(max = with(density) { room.roundToInt().toDp() - 8.dp }.coerceIn(48.dp, MENU_HEIGHT)),
+        .heightIn(max = with(density) { maxOf(above, below).roundToInt().toDp() - 8.dp }.coerceIn(48.dp, MENU_HEIGHT)),
       list,
     ) {
       if (names.isEmpty()) {

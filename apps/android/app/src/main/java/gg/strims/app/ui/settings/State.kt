@@ -222,10 +222,11 @@ internal class Form(scope: CoroutineScope) : Task(scope) {
     below.minByOrNull { (_, place) -> place.positionInRoot().y }?.key?.anchor?.focus?.requestFocus()
   }
 
-  /** Presses the form's lowest button, the one that sends it. */
+  /** Presses the form's last button, the one that sends it. */
   fun press() {
     val shown = buttons.values.filter { (place) -> place.isAttached }
-    shown.maxByOrNull { (place) -> place.positionInRoot().y }?.second?.invoke()
+    val last = compareBy<Pair<LayoutCoordinates, () -> Unit>>({ it.first.positionInRoot().y }, { it.first.positionInRoot().x })
+    shown.maxWithOrNull(last)?.second?.invoke()
   }
 
   private fun Map<Field<*>, LayoutCoordinates>.shown() = entries.filter { it.value.isAttached }

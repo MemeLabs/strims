@@ -28,6 +28,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -36,6 +37,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -300,14 +302,20 @@ fun Switch(checked: Boolean) {
   }
 }
 
+/** Whether a button is one of a form's. */
+private val LocalSubmits = staticCompositionLocalOf { false }
+
+/** A form's buttons. */
 @Composable
 fun ButtonSet(content: @Composable RowScope.() -> Unit) =
-  Row(
-    Modifier.fillMaxWidth(),
-    Arrangement.spacedBy(16.dp, Alignment.End),
-    Alignment.CenterVertically,
-    content,
-  )
+  CompositionLocalProvider(LocalSubmits provides true) {
+    Row(
+      Modifier.fillMaxWidth(),
+      Arrangement.spacedBy(16.dp, Alignment.End),
+      Alignment.CenterVertically,
+      content,
+    )
+  }
 
 @Composable
 fun PrimaryButton(label: String, onClick: () -> Unit) =
@@ -316,7 +324,7 @@ fun PrimaryButton(label: String, onClick: () -> Unit) =
     Modifier.padding(vertical = 4.dp)
       .clip(inputShape)
       .background(Colors.buttonPrimary)
-      .clickable(role = Role.Button, onClick = submitButton(onClick))
+      .clickable(role = Role.Button, onClick = if (LocalSubmits.current) submitButton(onClick) else onClick)
       .padding(horizontal = 12.8.dp, vertical = 8.dp),
     color = Colors.inputText,
   )

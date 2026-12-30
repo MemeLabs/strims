@@ -19,6 +19,8 @@ import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -33,9 +35,12 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.dp
+import gg.strims.app.Phrase
 import gg.strims.app.R
 import gg.strims.app.ui.LandingPage
+import gg.strims.app.ui.PrimaryButton
 import gg.strims.app.ui.ProfileForm
+import gg.strims.app.ui.TextInput
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
@@ -159,6 +164,36 @@ class FormTest {
   }
 
   @Test
+  fun `the keyboard sends a form that can be cancelled`() {
+    var pressed = ""
+    compose.setContent {
+      FormGroup(form) {
+        TextRow("A", form.field(""))
+        Buttons {
+          Button("Cancel") { pressed = "Cancel" }
+          Button("Send") { pressed = "Send" }
+        }
+      }
+    }
+    text("A").performClick().performImeAction()
+    compose.waitForIdle()
+    assertEquals("Send", pressed)
+  }
+
+  @Test
+  fun `a button that is no form's leaves a wrong field alone`() {
+    compose.setContent {
+      Column {
+        TextInput("Most messages", "x", {}, "", Phrase(R.string.chat_settings_maxMessagesInvalid))
+        PrimaryButton("Try again") {}
+      }
+    }
+    compose.onNodeWithText("Try again").performClick()
+    compose.waitForIdle()
+    text("Most messages").assertIsNotFocused()
+  }
+
+  @Test
   fun `the keyboard doesn't press a disabled button`() {
     val a = form.field("")
     show(enabled = false) { TextRow("A", a) }
@@ -190,6 +225,35 @@ class FormTest {
     compose.onNodeWithText("No options").assertExists()
     text("Network").performImeAction()
     assertEquals(2, network.value)
+  }
+
+  @Test
+  fun `a long list keeps what would be picked in view`() {
+    val network = form.field(150)
+    val many = mutableStateOf(emptyList<Pair<Int, String>>())
+    show { SelectRow("Network", network, many.value, "Select network") }
+    compose.onNodeWithText("Select network").performClick()
+    many.value = (1..200).map { it to "Item $it" }
+    compose.waitForIdle()
+    compose.onNode(hasText("Item 150") and isSelected()).assertIsDisplayed()
+    text("Network").performTextInput("1")
+    compose.waitForIdle()
+    compose.onNode(hasText("Item 1") and isSelected()).assertIsDisplayed()
+  }
+
+  @Test
+  fun `a text tapped while a list is typed in takes the keyboard`() {
+    val network = form.field(3)
+    show {
+      SelectRow("Network", network, options)
+      TextRow("Name", form.field(""))
+    }
+    compose.onNodeWithText("Late night").performClick()
+    text("Network").assertIsFocused()
+    text("Name").performClick()
+    compose.waitForIdle()
+    text("Name").assertIsFocused()
+    compose.onNodeWithText("Lobby").assertDoesNotExist()
   }
 
   @Test
