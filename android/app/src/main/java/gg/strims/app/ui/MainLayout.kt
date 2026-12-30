@@ -68,6 +68,7 @@ fun MainLayout(
   onOpen: (DirectoryItem) -> Unit,
   onTogglePlaying: () -> Unit,
   onToggleMuted: () -> Unit,
+  stream: StreamActions,
   onClose: () -> Unit,
   nav: @Composable (Modifier) -> Unit,
   network: Long?,
@@ -76,6 +77,7 @@ fun MainLayout(
   drawer: DrawerState = rememberDrawerState(),
   embedNetwork: Network = Network(),
   controlsVisible: Boolean = false,
+  playerMenu: PlayerMenu? = null,
   initialSearch: String? = null,
   settings: @Composable (open: Boolean, onClose: () -> Unit) -> Unit = { _, _ -> },
   initialSettings: Boolean = false,
@@ -99,6 +101,7 @@ fun MainLayout(
     PlayerActions(
       togglePlaying = onTogglePlaying,
       toggleMuted = onToggleMuted,
+      stream = stream,
       toggleFullscreen = { fullscreen = !fullscreen },
       close = {
         fullscreen = false
@@ -115,7 +118,7 @@ fun MainLayout(
       movableContentOf<Modifier> { modifier ->
         val playing = currentState.source?.item?.listing?.embed
         if (playing == null) {
-          VideoPlayer(player, currentState, currentFullscreen, currentActions, modifier, controlsVisible)
+          VideoPlayer(player, currentState, currentFullscreen, currentActions, modifier, controlsVisible, playerMenu)
         } else {
           EmbedPlayer(
             playing,

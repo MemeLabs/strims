@@ -15,18 +15,21 @@ abstract class SvcTest {
   private val nodes = mutableListOf<Process>()
   private var port = 0
 
+  /** More of the first node's flags. */
+  protected open val flags = emptyArray<String>()
+
   @Before
   fun start() {
-    port = startNode()
+    port = startNode(*flags)
   }
 
   /** Starts another node, as each runs one profile, and gives its port. */
-  protected fun startNode(): Int {
+  protected fun startNode(vararg args: String): Int {
     val bin = System.getenv("STRIMS_SVC")
     assumeNotNull(bin)
     val port = ServerSocket(0).use { it.localPort }
     nodes +=
-      ProcessBuilder(bin, "--db-memory", "--server", "api=127.0.0.1:$port", "--serve", "api=api")
+      ProcessBuilder(bin, "--db-memory", "--server", "api=127.0.0.1:$port", "--serve", "api=api", *args)
         .redirectErrorStream(true)
         .redirectOutput(File("/dev/null"))
         .start()

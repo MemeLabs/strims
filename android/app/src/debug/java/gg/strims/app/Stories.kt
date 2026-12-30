@@ -6,9 +6,14 @@ package gg.strims.app
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import androidx.media3.common.text.Cue
 import gg.strims.app.chat.ChatActions
 import gg.strims.app.chat.ChatState
+import gg.strims.app.player.CaptionKind
+import gg.strims.app.player.CastDevice
+import gg.strims.app.player.CastState
 import gg.strims.app.player.PlayerState
+import gg.strims.app.player.Rendition
 import gg.strims.app.session.DirectoryItem
 import gg.strims.app.session.Invite
 import gg.strims.app.session.JoinedNetwork
@@ -23,7 +28,9 @@ import gg.strims.app.ui.LinkedProfileList
 import gg.strims.app.ui.Loading
 import gg.strims.app.ui.MainLayout
 import gg.strims.app.ui.NetworkNav
+import gg.strims.app.ui.PlayerMenu
 import gg.strims.app.ui.ProfileForm
+import gg.strims.app.ui.StreamActions
 import gg.strims.app.ui.chat.ChatPane
 import gg.strims.app.ui.chat.ChatPanels
 import gg.strims.app.ui.chat.MenuTab
@@ -76,6 +83,25 @@ val stories: Map<String, @Composable () -> Unit> =
     "network_accept" to { AddNetwork(AddNetworkPage.Accept(invite)) },
     "player" to { Main(PlayerState(source = listings[0], playing = true), DrawerState(open = true), true) },
     "player_buffering" to { Main(PlayerState(source = listings[0]), DrawerState(open = true)) },
+    "player_quality" to { Main(watching, DrawerState(open = true), menu = PlayerMenu.Quality) },
+    "player_captions" to
+      {
+        val cues = listOf(Cue.Builder().setText("Subtitles show\nover the video").build())
+        Main(watching.copy(captions = CaptionKind.Subtitles, cues = cues), DrawerState(open = true), true)
+      },
+    "player_devices" to { Main(watching, DrawerState(open = true), menu = PlayerMenu.Devices) },
+    "player_casting" to
+      {
+        val cast = CastState(device = "Living Room TV", casting = "magnet:?xt=main")
+        val item = listings[0].item.copy(listing = Listing(media = Listing.Media(swarm_uri = "magnet:?xt=main")))
+        val source = listings[0].copy(item = item)
+        Main(PlayerState(source, cast = cast), DrawerState(open = true), true)
+      },
+    "player_cast_error" to
+      {
+        val error = Phrase(R.string.player_castUnreachable, "host" to "127.0.0.1:8082")
+        Main(watching.copy(castError = error), DrawerState(open = true), true)
+      },
     "player_failed" to
       {
         Main(
@@ -112,6 +138,7 @@ private fun Main(
   panels: ChatPanels = ChatPanels(),
   networks: NetworksState = networks(),
   search: String? = null,
+  menu: PlayerMenu? = null,
 ) =
   MainLayout(
     listings,
@@ -120,6 +147,7 @@ private fun Main(
     {},
     {},
     {},
+    object : StreamActions {},
     {},
     nav = { NetworkNav(networks, {}, { _, _ -> }, {}, it) },
     network = networks.selected,
@@ -127,6 +155,7 @@ private fun Main(
     chat = { d, modifier -> ChatPane(chat, storyRooms, NoChatActions, d, modifier, panels) },
     drawer = remember { drawer },
     controlsVisible = controls,
+    playerMenu = menu,
     initialSearch = search,
   )
 
@@ -170,6 +199,25 @@ private val invite: Invite = run {
 }
 
 private object NoChatActions : ChatActions
+
+private val renditions =
+  listOf(
+    Rendition("magnet:?xt=main", "", "avc1.640028", 1920, 1080, 60.0, main = true),
+    Rendition("magnet:?xt=hevc", "", "hvc1.1.6.L123.B0", 1920, 1080, 60.0),
+    Rendition("magnet:?xt=720", "", "avc1.64001f", 1280, 720, 60.0),
+    Rendition("magnet:?xt=480", "", "avc1.64001e", 854, 480, 30.0),
+  )
+
+private val watching: PlayerState
+  get() =
+    PlayerState(
+      listings[0],
+      playing = true,
+      qualities = renditions,
+      quality = "720",
+      captionKinds = CaptionKind.entries,
+      cast = CastState(listOf(CastDevice("1", "Bedroom speaker"), CastDevice("2", "Living Room TV"))),
+    )
 
 private val listings =
   listOf(

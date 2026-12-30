@@ -23,6 +23,7 @@ import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import gg.strims.app.chat.ChatController
+import gg.strims.app.player.GoogleCaster
 import gg.strims.app.player.StreamPlayer
 import gg.strims.app.session.ListingsMap
 import gg.strims.app.session.NetworkController
@@ -60,7 +61,7 @@ import kotlinx.coroutines.launch
 class AppModel(app: android.app.Application) : AndroidViewModel(app) {
   val session = Session(File(app.filesDir, "profiles"))
   val listings = MutableStateFlow<ListingsMap>(emptyMap())
-  val player = StreamPlayer(app, viewModelScope)
+  val player = StreamPlayer(app, viewModelScope, GoogleCaster(app))
   val chat = ChatController(viewModelScope)
   val networks = NetworkController(viewModelScope)
 
@@ -73,6 +74,7 @@ class AppModel(app: android.app.Application) : AndroidViewModel(app) {
   }
 
   init {
+    viewModelScope.launch { listings.collect { player.update(it.shown()) } }
     viewModelScope.launch {
       session.state.map { it.frontend }.distinctUntilChanged().collectLatest { frontend ->
         listings.value = emptyMap()
@@ -154,6 +156,7 @@ private fun App(model: AppModel) {
         onOpen = { item -> session.frontend?.let { model.player.open(it, item) } },
         onTogglePlaying = model.player::togglePlaying,
         onToggleMuted = model.player::toggleMuted,
+        stream = model.player,
         onClose = model.player::close,
         nav = { NetworkNav(networks, model.networks::select, model.networks::move, { adding = true }, it) },
         network = networks.selected,

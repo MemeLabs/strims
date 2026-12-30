@@ -96,10 +96,7 @@ checks it.
 - **Notifications.** Show the node's (`Notification.Watch`, `Dismiss`),
   and a toast when a call the user started fails.
 - **Player.**
-  - A quality menu.
-  - Captions and subtitles.
-  - Casting.
-  - Double tap for full screen.
+  - Check casting with a phone and a receiver; the tests fake both.
   - Host the page embeds play in; the app has a stub. Check YouTube
     playback and start times on a phone, and give Twitch's player the
     400x300 it asks for in portrait.

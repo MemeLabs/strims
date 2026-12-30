@@ -6,5 +6,7 @@
         android:name=".StoryActivity"
         android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode"
         android:exported="true" />
+    <!-- Compose tests draw in it. -->
+    <activity android:name="androidx.activity.ComponentActivity" />
   </application>
 </manifest>

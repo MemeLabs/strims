@@ -13,6 +13,10 @@ import androidx.compose.ui.unit.dp
 
 /** The Feather (MIT), Heroicons (MIT), BoxIcons (MIT) and Material (Apache 2.0) icons the web UI uses. */
 object Icons {
+  private const val CC =
+    "m-8 7H9.5v-.5h-2v3h2V13H11v1c0 .55-.45 1-1 1H7c-.55 0-1-.45-1-1v-4c0-.55.45-1 1-1h3c.55 0 1 .45 1 1z" +
+      "m7 0h-1.5v-.5h-2v3h2V13H18v1c0 .55-.45 1-1 1h-3c-.55 0-1-.45-1-1v-4c0-.55.45-1 1-1h3c.55 0 1 .45 1 1z"
+
   val user = feather("M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M8 7a4 4 0 1 0 8 0a4 4 0 1 0-8 0")
   val list = feather("M8 6L21 6 M8 12L21 12 M8 18L21 18 M3 6L3.01 6 M3 12L3.01 12 M3 18L3.01 18")
   val search = feather("M3 11a8 8 0 1 0 16 0a8 8 0 1 0-16 0 M21 21l-4.35-4.35")
@@ -87,6 +91,27 @@ object Icons {
   val fullscreenExit = material("M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z")
   val pause = material("M6 19h4V5H6v14zm8-14v14h4V5h-4z")
   val play = material("M8 5v14l11-7z")
+  val highQuality =
+    material(
+      "M19 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2m-8 11H9.5v-2h-2v2H6V9h1.5v2.5h2V9" +
+        "H11zm7-1c0 .55-.45 1-1 1h-.75v1.5h-1.5V15H14c-.55 0-1-.45-1-1v-4c0-.55.45-1 1-1h3c.55 0 1 .45 1 1z" +
+        "m-3.5-.5h2v-3h-2z"
+    )
+  val captions = material("M19 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2$CC")
+  val captionsOff =
+    material("M19.5 5.5v13h-15v-13zM19 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2$CC")
+  val cast =
+    material(
+      "M21 3H3c-1.1 0-2 .9-2 2v3h2V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2M1 18v3h3c0-1.66-1.34-3-3-3" +
+        "m0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7m0-4v2a9 9 0 0 1 9 9h2c0-6.08-4.93-11-11-11"
+    )
+  val castConnected =
+    material(
+      "M1 18v3h3c0-1.66-1.34-3-3-3m0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7m18-7H5v1.63c3.96 1.28 7.09 4.41 " +
+        "8.37 8.37H19zM1 10v2a9 9 0 0 1 9 9h2c0-6.08-4.93-11-11-11m20-7H3c-1.1 0-2 .9-2 2v3h2V5h18v14h-7v2h7" +
+        "c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2"
+    )
+  val done = material("M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z")
   val volumeUp =
     material(
       "M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02z" +
