@@ -29,6 +29,126 @@ on it is in `CONVENTIONS.md`.
   - Then measure on a phone, with `compare --bench`'s chat of 40, and set
     `Limits::draw_rate` and `Limits::redraw_interval` from it.
 
+### Linux app
+`apps/linux` follows the web UI's PC stories. In order: the defects, the mini
+chats and the gem menu, then the composer with the emote menu, which share
+the inline drawing of emotes.
+
+- **Defects.**
+  - Send a new whisper over a network its peer is on.
+  - Keep a settings form unusable until it has loaded, and after a failed
+    load: saving the Directory form then blanks the stored Twitch and
+    YouTube credentials.
+  - Entering fullscreen leaves the saved chat visibility alone.
+  - Bring back the header, rail and stream info when the window manager ends
+    fullscreen or the stream is closed in it.
+  - Network pickers start blank and required, and show a stored network that
+    is unset or no longer listed as such; mock streams can have none.
+  - Reserved names show active, on cooldown or free, and offer a release
+    only for names no peer holds.
+  - Saving keeps what a form can't show: an emote's zero loops, a tag colour
+    GTK can't parse, a channel logo given as a URL.
+  - A notification's toast timing out doesn't dismiss it; stored ones don't
+    toast at sign-in; an error doesn't hold up later toasts.
+  - Full-window chat stops the stream, and navigating ends it.
+- **Mini chats.** Chats popped out along the bottom of the content, beside
+  the chat pane: as many as fit, the newest first and the oldest going back
+  to the gems; a header that minimises, with return and close buttons and the
+  unread count; the full thread and composer inside.
+- **Gems and room menu.**
+  - A gem's right click opens a menu: mark as read, open mini chat, close.
+    Middle click doesn't close it.
+  - Whisper threads show whether the peer is online and the last message's
+    time, and are deleted from a right-click menu.
+  - Chatters leaves out peers who have a thread.
+  - The room menu slides over the chat, and an outside click closes it.
+  - Unread badges stop at 100+.
+- **Composer.**
+  - Wrap the text.
+  - Draw emotes, with their modifiers, and emoji inline, each deleted and
+    stepped over as one unit.
+  - Format while typing: greentext, code, spoilers, links, tags, names, /me.
+    Check spelling.
+  - Completion: emoji, tags and `:` search; modifiers after an emote; groups
+    with headings and pictures; from one character; Tab and the arrows cycle
+    candidates in place; the whole word under the cursor is replaced; Tab
+    works with the helper off.
+- **Emote menu.**
+  - One menu for emotes and emoji, searched by name and tag, with category
+    icons and section headings; whispers have it too, with emoji only.
+  - A footer with the hovered item's picture, name and contributor, and a
+    saved skin tone.
+  - Shift+click inserts and keeps it open; a double click sends.
+- **Messages.**
+  - Draw emote modifiers, custom emote styles and the room's style sheets.
+  - Clicking an emote opens its details: picture, code, contributor, link.
+  - Twitch, YouTube and AngelThump links show the service and channel, open
+    in the app, and have an icon that opens the site.
+  - Combos grow with their count, animate hits and mark finished ones; a
+    click anywhere in the message joins.
+  - The user menu shows the stream they watch as a card, and tag colours as
+    swatches.
+  - Tagged links take the tag's colour.
+  - Viewer indicators: bar, dot, array or off.
+  - Failed whispers have an icon; timestamps a full-date tooltip; emotes
+    replay on hover; clicking a mentioned name also selects the author;
+    hidden emotes are dimmed.
+- **Chat settings.** Compact emote spacing, viewer indicator style, include
+  mentions when focused, visibility of tagged users, emote previews in
+  completion, the modifiers switch.
+- **Window and navigation.**
+  - An activity monitor: activity, swarms, player, RTC, snapshots.
+  - Theater mode (Alt+T).
+  - Back and forward history.
+  - Links to directories and streams that can be copied and opened.
+  - Invite links open a preview: who invites, the network, the user's name
+    filled in, the choice of bootstraps.
+  - Translations.
+  - The window title names the page; a narrow window stacks the video over
+    the chat; the chat pane has its own collapse arrow.
+- **Directory and search.**
+  - Search is a dropdown over every network, worked with the arrows and
+    Enter, that leaves the page as it is.
+  - Pasting a Twitch, YouTube or AngelThump URL offers to add it to the
+    network.
+  - Decide whether to load pictures given as URLs, which tells their hosts
+    who is looking; embeds have no others.
+  - Counts round, and a viewer count of 0 shows.
+- **Player.**
+  - Play embeds in the app, from their start time, and publish the ones being
+    watched so they stay listed.
+  - Captions.
+  - Auto quality, with a fallback when a rendition fails.
+  - Picture-in-picture.
+  - A spinner while playback is stalled.
+  - The mini player docks above the chat, or the grid leaves room below it.
+  - Controls stay while the pointer is on them, and embeds have none; the
+    fullscreen icon follows the state; four volume icons and full volume by
+    default; a player height toggle; a listing's update leaves an open
+    quality menu alone.
+- **Rail, notifications and sign-in.**
+  - Adding a network is a prefilled dialog that ends in the new network, and
+    takes any name the service does.
+  - Toasts stack, with an icon, a colour and a separate title.
+  - Pairing scans a QR code and shows the token's profile name.
+  - Reordering by keyboard, with a drop marker; networks without peers greyed
+    out; the tagline and build revision on the landing page.
+- **Settings.**
+  - Create several emotes at once, and enable or disable a selection.
+  - Edit the styles of emotes and modifiers, with their assets.
+  - Mark each bad field, all at once, beside the field.
+  - The pairing token's page shows the token and its QR code.
+  - Enter submits a form; images can be dropped in.
+  - Emote search matches labels and survives a delete; labels and modifiers
+    are suggested.
+  - Creating a network or chat server opens it.
+  - Multi-line channel descriptions; each channel's ingest URL in the list;
+    hostnames in the ingress address.
+  - The mock stream list refreshes.
+  - Pickers search as you type; Save is enabled by a change; SVG and AVIF
+    images; an autoseed rule's swarm ID; Invite and Publish in the network
+    list's menu.
+
 ### Video
 - **Services.**
   - The VideoIngressShare service isn't served; it needs a design
