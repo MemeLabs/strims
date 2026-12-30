@@ -776,12 +776,12 @@ fn player_offers_less_when_small(app: &adw::Application) {
     v.watch(0);
     until("it opens", || v.has("Pause").then_some(()));
     v.ctx.go(Go::Directory(None));
-    v.shell.player().set_mini(true);
     v.shell.player().show_controls();
     until("two ways out", || {
         (v.has("Back to the player") && v.has("Close")).then_some(())
     });
     assert!(!v.has("Pause") && !v.has("Fullscreen") && !v.has("Mute"));
+    v.shell.player().set_mini(false);
     v.shell.player().set_mini(true);
     let back = v.button("Back to the player");
     let buttons = back.parent().unwrap();
@@ -793,11 +793,22 @@ fn player_offers_less_when_small(app: &adw::Application) {
     v.button("Back to the player").emit_clicked();
     let page = v.shell.player().page().clone();
     until("its page is back", || page.is_mapped().then_some(()));
-    v.shell.player().set_mini(false);
     assert!(v.has("Pause"));
     assert!(!v.has("Back to the player"));
 
-    v.shell.player().set_mini(true);
+    v.shell.show_monitor();
+    let monitor = until("the monitor opens", || {
+        let mut all = gtk::Window::list_toplevels().into_iter();
+        let stack =
+            |w: &gtk::Widget| find::<adw::ViewStack>(w, &|s| s.child_by_name("player").is_some());
+        all.find_map(|w| stack(&w))
+    });
+    monitor.set_visible_child_name("player");
+    until("it says how the stream plays", || {
+        find::<gtk::Label>(&monitor, &|l| l.text() == "Stalls").map(|_| ())
+    });
+
+    v.ctx.go(Go::Directory(None));
     v.shell.player().show_controls();
     v.button("Close").emit_clicked();
     until("it stops", || (!v.shell.player().is_open()).then_some(()));

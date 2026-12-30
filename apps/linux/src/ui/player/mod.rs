@@ -631,7 +631,9 @@ impl PlayerView {
     /// Whether the player is the small one over another page: only closing
     /// and expanding it are offered there.
     pub fn set_mini(&self, mini: bool) {
-        self.0.mini.set(mini);
+        if self.0.mini.replace(mini) == mini {
+            return;
+        }
         self.hide_controls();
         self.show_status();
         self.has_controls();

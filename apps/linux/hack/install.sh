@@ -20,9 +20,13 @@ if ! pkg-config --exists gtk4 libadwaita-1 webkitgtk-6.0 gstreamer-app-1.0 2>/de
   exit 1
 fi
 cd "$app"
+STRIMS_REVISION=$(git rev-parse --short=7 HEAD)
+export STRIMS_REVISION
 cargo build --release --bin strims
 install -D "${CARGO_TARGET_DIR:-target}/release/strims" "$prefix/bin/strims"
 install -Dm644 "data/$id.desktop" "$prefix/share/applications/$id.desktop"
+# So that strims:// links open it.
+update-desktop-database "$prefix/share/applications" || true
 for size in 96 128 192 256 512; do
   install -Dm644 "../../assets/icons/icon_${size}x$size.png" \
     "$prefix/share/icons/hicolor/${size}x$size/apps/$id.png"

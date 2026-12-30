@@ -741,6 +741,7 @@ impl Shell {
         }
 
         self.place(a.stage, mode.narrow);
+        inner.player.set_mini(!on_page && a.stage != Stage::Page);
         let split = &inner.split;
         split.set_sidebar_position(if left {
             gtk::PackType::Start
@@ -952,7 +953,9 @@ impl Shell {
     }
 
     pub fn show_monitor(&self) {
-        monitor::show(&self.0.ctx, &self.0.root, Rc::new(Vec::new));
+        let shell = Rc::downgrade(&self.0);
+        let stats = move || shell.upgrade().map_or_else(Vec::new, |s| s.player.stats());
+        monitor::show(&self.0.ctx, &self.0.root, Rc::new(stats));
     }
 
     pub fn focus_search(&self) {

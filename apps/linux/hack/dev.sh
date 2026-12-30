@@ -46,6 +46,6 @@ exec docker run --rm --init \
   -e GDK_BACKEND=x11 -e GSK_RENDERER=cairo -e LIBGL_ALWAYS_SOFTWARE=1 \
   -e GSK_DEBUG=full-redraw \
   -e GTK_A11Y=none -e NO_AT_BRIDGE=1 -e GSETTINGS_BACKEND=memory \
-  -e RUST_LOG -e CARGO_INCREMENTAL \
+  -e RUST_LOG -e CARGO_INCREMENTAL -e STRIMS_REVISION \
   -w "$app" "$image" \
   sh -c 'mkdir -p -m 700 /tmp/runtime && exec xvfb-run -a -s "-screen 0 1600x1100x24" "$@"' sh "$@"
