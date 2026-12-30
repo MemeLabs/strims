@@ -1,18 +1,19 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The header's search: what is on over every network, and adding another
-//! site's stream by its URL.
+//! The header's search: what is on over every network, and other sites'
+//! streams by their URLs.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
-use strims_proto::network::v1::directory::directory_frontend_methods::{GetListings, Publish};
+use strims_proto::network::v1::directory::directory_frontend_methods::GetListings;
 use strims_proto::network::v1::directory::listing::embed::Service;
 use strims_proto::network::v1::directory::{
-    FrontendGetListingsRequest, FrontendPublishRequest, Listing, ListingContentType, listing,
+    FrontendGetListingsRequest, Listing, ListingContentType, listing,
 };
 
 use super::directory::Filter;
@@ -46,6 +47,10 @@ struct Inner {
     active: Cell<bool>,
     /// What was on when they came to it.
     listings: RefCell<Listings>,
+    /// The logos of those that have shown, by network and listing.
+    logos: RefCell<BTreeMap<(u64, u64), Option<gdk::Texture>>>,
+    /// The logo of those without one.
+    monkey: OnceCell<Option<gdk::Texture>>,
     task: RefCell<Option<glib::JoinHandle<()>>>,
     results: RefCell<Vec<Found>>,
 }
@@ -55,8 +60,6 @@ struct Inner {
 struct Found {
     network_key: Vec<u8>,
     listing: Listing,
-    /// It isn't listed there yet.
-    add: bool,
     /// What its row says.
     name: String,
 }
@@ -107,6 +110,8 @@ impl Search {
             list,
             active: Cell::new(false),
             listings: RefCell::default(),
+            logos: RefCell::default(),
+            monkey: OnceCell::new(),
             task: RefCell::default(),
             results: RefCell::default(),
         }));
@@ -232,6 +237,7 @@ impl Search {
                 listings.add(l);
             }
             inner.listings.replace(listings);
+            inner.logos.take();
             Search(inner).refresh();
         });
         self.0.task.replace(Some(task));
@@ -324,30 +330,33 @@ impl Search {
                 results.push(Found {
                     network_key: n.key.clone(),
                     listing: listing.clone(),
-                    add: true,
                     name,
                 });
             }
         } else {
             let listings = inner.listings.borrow();
+            let mut logos = inner.logos.borrow_mut();
             let found = listings
                 .watchable()
                 .into_iter()
                 .filter(|(_, i)| matches(i, &query));
             for (network, item) in found.take(MAX_RESULTS) {
                 let Some(s) = &item.snippet else { continue };
-                let logo = images::snippet(s.channel_logo.as_ref()).or_else(super::monkey);
+                let logo = logos
+                    .entry((network.id, item.id))
+                    .or_insert_with(|| images::snippet(s.channel_logo.as_ref()))
+                    .as_ref()
+                    .or_else(|| inner.monkey.get_or_init(super::monkey).as_ref());
                 let lines: Vec<String> = [s.title.trim(), s.channel_name.trim(), &network.name]
                     .into_iter()
                     .filter(|l| !l.is_empty())
                     .map(str::to_owned)
                     .collect();
                 let name = lines.join(", ");
-                rows.push(row(logo.as_ref(), &["logo"], &lines, &name));
+                rows.push(row(logo, &["logo"], &lines, &name));
                 results.push(Found {
                     network_key: network.key.clone(),
                     listing: item.listing.clone().unwrap_or_default(),
-                    add: false,
                     name,
                 });
             }
@@ -400,23 +409,9 @@ impl Search {
         let Some(found) = found else { return };
         self.0.entry.set_text("");
         self.leave();
-        let ctx = self.0.ctx.clone();
-        let go = Go::Watch {
-            network_key: found.network_key.clone(),
-            listing: found.listing.clone(),
-        };
-        if !found.add {
-            return ctx.go(go);
-        }
-        glib::spawn_future_local(async move {
-            let req = FrontendPublishRequest {
-                network_key: found.network_key,
-                listing: Some(found.listing),
-            };
-            let added = ctx.call_or_toast::<Publish>(req, "Can't add the stream");
-            if added.await.is_some() {
-                ctx.go(go);
-            }
+        self.0.ctx.go(Go::Watch {
+            network_key: found.network_key,
+            listing: found.listing,
         });
     }
 }
@@ -442,7 +437,14 @@ fn row(
     if let Some((first, rest)) = lines.split_first() {
         text.append(&line(first, &["heading"]));
         if !rest.is_empty() {
-            text.append(&line(&rest.join(" · "), &["muted"]));
+            // The line runs from left to right with each isolated, so that
+            // one written from right to left doesn't change their order.
+            let rest: Vec<String> = rest
+                .iter()
+                .map(|l| format!("\u{2068}{l}\u{2069}"))
+                .collect();
+            let rest = format!("\u{200e}{}", rest.join(" · "));
+            text.append(&line(&rest, &["muted"]));
         }
     }
     let content = gtk::Box::new(gtk::Orientation::Horizontal, 10);

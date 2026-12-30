@@ -14,6 +14,10 @@ pub const STORIES: &[Story] = &[
         let (_, s) = shell(w, p, World::Full);
         search(w, &s, "e")
     }),
+    story("Directory/Search Long Titles", WINDOW, |w, p| {
+        let (_, s) = shell(w, p, World::Full);
+        search(w, &s, "marathon")
+    }),
     story("Directory/Add Stream", WINDOW, |w, p| {
         let (ctx, s) = shell(w, p, World::Full);
         ctx.go(Go::Directory(Some(fixtures::network_key(2))));

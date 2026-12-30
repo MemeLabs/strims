@@ -442,6 +442,27 @@ pub fn items() -> Vec<NetworkListingsItem> {
         .collect()
 }
 
+/// Streams that only a search finds: a title of many lines' length, and one
+/// written from right to left.
+fn long_titles() -> impl Iterator<Item = NetworkListingsItem> {
+    let long = "A marathon of everything ".repeat(20);
+    [
+        (101, long, "marathon".to_owned()),
+        (102, "מבשלים כופתאות marathon".to_owned(), "סבתא".to_owned()),
+    ]
+    .into_iter()
+    .map(|(id, title, channel_name)| NetworkListingsItem {
+        id,
+        listing: Some(embed()),
+        snippet: Some(ListingSnippet {
+            title,
+            channel_name,
+            ..Default::default()
+        }),
+        ..Default::default()
+    })
+}
+
 fn listings(listings: Vec<NetworkListingsItem>) -> FrontendWatchListingsResponse {
     FrontendWatchListingsResponse {
         events: vec![ListingsEvent {
@@ -525,14 +546,6 @@ pub enum World {
     Broken,
 }
 
-/// [`api`], telling `heard` of each call's method and request.
-pub fn api_heard(world: World, heard: impl Fn(&str, &[u8]) + 'static) -> Api {
-    Api::mock(move |method, req| {
-        heard(method, req);
-        answer(world, method)
-    })
-}
-
 /// The mock's API: enough of a node's answers for every view.
 pub fn api(world: World) -> Api {
     Api::mock(move |method, _| answer(world, method))
@@ -591,8 +604,9 @@ fn answer(world: World, method: &str) -> Reply {
                 listings,
             };
             let on = |other| {
-                let items = items().into_iter().filter(|_| full);
-                items.filter(|i| (i.id == 2) == other).collect()
+                let items = items().into_iter().chain(long_titles());
+                let items = items.filter(|i| full && (i.id == 2) == other);
+                items.collect()
             };
             Reply::value(&directory::FrontendGetListingsResponse {
                 listings: vec![
