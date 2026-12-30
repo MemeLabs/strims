@@ -132,12 +132,7 @@ impl Search {
         let entry = &self.0.entry;
         entry.connect_changed({
             let with = with.clone();
-            move |_| {
-                with(&|s| {
-                    s.enter();
-                    s.show();
-                });
-            }
+            move |_| with(&|s| s.show())
         });
         entry.connect_activate({
             let with = with.clone();
@@ -237,9 +232,26 @@ impl Search {
                 listings.add(l);
             }
             inner.listings.replace(listings);
-            Search(inner).show();
+            Search(inner).refresh();
         });
         self.0.task.replace(Some(task));
+    }
+
+    /// Shows the results again, keeping the selected one.
+    fn refresh(&self) {
+        let inner = &self.0;
+        let at = |i: i32| usize::try_from(i).ok();
+        let selected = inner.list.selected_row().and_then(|r| at(r.index()));
+        let selected = selected.and_then(|i| inner.results.borrow().get(i).cloned());
+        self.show();
+        let Some(selected) = selected else { return };
+        let same =
+            |f: &Found| (&f.network_key, &f.listing) == (&selected.network_key, &selected.listing);
+        let to = inner.results.borrow().iter().position(same);
+        let row = to
+            .and_then(|i| i32::try_from(i).ok())
+            .and_then(|i| inner.list.row_at_index(i));
+        inner.list.select_row(row.as_ref());
     }
 
     /// Hides the results, as the user has left the entry.
@@ -289,7 +301,7 @@ impl Search {
             .announce(message, gtk::AccessibleAnnouncementPriority::Medium);
     }
 
-    /// Shows the results for the query.
+    /// Shows the results for the query, while the user is in the entry.
     fn show(&self) {
         let inner = &self.0;
         let query = inner.entry.text();
@@ -366,7 +378,10 @@ impl Search {
                 n => format!("{n} results"),
             });
         }
-        // Once the entry is laid out: the popover is placed by its size.
+        // The popover is placed by the entry's size.
+        if inner.entry.width() > 0 {
+            return inner.popover.popup();
+        }
         let weak = Rc::downgrade(inner);
         glib::idle_add_local_once(move || {
             if let Some(i) = weak.upgrade()

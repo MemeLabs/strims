@@ -242,7 +242,7 @@ impl Tile {
         let snippet = item.snippet.clone().unwrap_or_default();
         for (label, text) in [
             (&self.title, snippet.title.trim()),
-            (&self.channel, &snippet.channel_name),
+            (&self.channel, snippet.channel_name.trim()),
         ] {
             label.set_label(text);
             label.set_visible(!text.is_empty());

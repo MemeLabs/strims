@@ -25,6 +25,15 @@ pub const TESTS: &[Test] = &[
         "a_stream_that_cant_be_added_isnt_opened",
         a_stream_that_cant_be_added_isnt_opened,
     ),
+    (
+        "a_search_keeps_its_choice_as_listings_come",
+        a_search_keeps_its_choice_as_listings_come,
+    ),
+    (
+        "a_search_that_is_left_stays_closed",
+        a_search_that_is_left_stays_closed,
+    ),
+    ("a_line_is_one_line", a_line_is_one_line),
 ];
 
 fn shows(root: &impl IsA<gtk::Widget>, text: &str) -> bool {
@@ -235,6 +244,7 @@ fn search_adds_a_pasted_url(app: &adw::Application) {
     });
     assert_eq!(entry.text(), "");
 
+    shell.focus_search();
     entry.set_text("https://youtu.be/DDTGlyJVNVI");
     until("the networks", || {
         (results(&entry).len() == 6).then_some(())
@@ -285,4 +295,55 @@ fn a_stream_that_cant_be_added_isnt_opened(app: &adw::Application) {
     assert_eq!(calls.borrow().len(), 1);
     assert!(!shell.player().is_open());
     window.destroy();
+}
+
+fn a_search_keeps_its_choice_as_listings_come(app: &adw::Application) {
+    let (window, _ctx, shell, calls) = a_shell(app, World::Full);
+    let entry = search(&shell, &window, "youtu.be/DDTGlyJVNVI");
+    until("the networks", || {
+        (results(&entry).len() == 6).then_some(())
+    });
+    settle(300);
+    press("Escape");
+    until("it closes", || results(&entry).is_empty().then_some(()));
+    let list = find::<gtk::ListBox>(&entry, &|_| true).unwrap();
+    shell.focus_search();
+    // Before the listings it asks for on focus are here.
+    list.select_row(list.row_at_index(2).as_ref());
+    settle(300);
+    until("the third is still selected", || {
+        (selected(&entry) == Some(2)).then_some(())
+    });
+    entry.set_text("youtu.be/DDTGlyJVNVI?t=1");
+    until("another query starts over", || {
+        (results(&entry).len() == 6 && selected(&entry).is_none()).then_some(())
+    });
+    assert!(calls.borrow().is_empty());
+    window.destroy();
+}
+
+fn a_search_that_is_left_stays_closed(app: &adw::Application) {
+    let (window, _ctx, shell, _) = a_shell(app, World::Full);
+    let entry = search(&shell, &window, "ferret");
+    until("a result", || (results(&entry).len() == 1).then_some(()));
+    press("Escape");
+    until("it closes", || results(&entry).is_empty().then_some(()));
+    // As its clear button does, which takes no focus.
+    entry.set_text("e");
+    settle(300);
+    assert!(results(&entry).is_empty());
+    shell.focus_search();
+    until("it opens again", || {
+        (results(&entry).len() > 1).then_some(())
+    });
+    window.destroy();
+}
+
+fn a_line_is_one_line(_: &adw::Application) {
+    let height = |text| {
+        ui::line(text, &[])
+            .measure(gtk::Orientation::Vertical, -1)
+            .1
+    };
+    assert_eq!(height("a\nb\r\nc\u{2029}d"), height("a"));
 }

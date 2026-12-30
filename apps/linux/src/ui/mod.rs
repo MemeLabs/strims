@@ -231,6 +231,7 @@ pub fn line(text: &str, classes: &[&str]) -> gtk::Label {
         .tooltip_text(text)
         .css_classes(classes.to_vec())
         .ellipsize(gtk::pango::EllipsizeMode::End)
+        .single_line_mode(true)
         .xalign(0.0)
         .build()
 }
