@@ -87,12 +87,14 @@ messages, which share the inline drawing of emotes, then the rest.
 ### Android app
 What the web UI shows on a phone and the app (`apps/android/`) doesn't, then what
 checks it.
-- **Signing in and joining.** In this order:
-  - log in with a pairing token, scanned or pasted (the app only makes
-    them);
-  - open `/invite/<code>` links and look their codes up (Targets, invite
-    shortlinks);
-  - open links to a stream, a network or an embed.
+- **Links.**
+  - Claim the web UI's host in the manifest, once it has one, with an
+    `assetlinks.json` there; the app opens only `strims://host/path` until
+    then. Make links to share from it.
+  - Serve `/api/invite`, which the app asks for an invite's short code
+    (Targets, invite shortlinks).
+  - Decide whether the app browses and plays public streams without an
+    account, as the web's watch page does.
 - **The phone's own node** (`crates/strims-mobile`), for a profile with no
   server address.
   - Try it on a phone: sign in, join a network, play a stream, then see its
@@ -106,33 +108,41 @@ checks it.
   - Build it for x86_64, for emulators.
 - **Reconnecting.** A connection to a server that drops signs the user
   out; dial again and sign in with the stored credentials.
-- **Notifications.** Show the node's (`Notification.Watch`, `Dismiss`),
-  and a toast when a call the user started fails.
 - **Player.**
+  - Play each codec on a phone, with its sound, for hours: HEVC, AV1 and
+    Opus have only been demuxed or tested by their formats.
   - Check casting with a phone and a receiver; the tests fake both.
   - Host the page embeds play in; the app has a stub. Check YouTube
     playback and start times on a phone, and give Twitch's player the
     400x300 it asks for in portrait.
-- **Chat.**
-  - Draw emote modifiers and emotes' style sheets, which are CSS: choose
-    between a WebView, a subset drawn natively and effects the app names.
-    Until then the app shows their SCSS read-only, for want of a Sass
-    compiler.
-  - Emoji in the emote menu, with skin tones, and in autocomplete.
+- **Chat messages and the composer**, on the Rust libraries they are to
+  share with the other apps.
+  - Draw emote modifiers and emotes' style sheets, which are CSS.
+  - A tap on the newest message, if it's one emote, starts a combo. Combos
+    are no one's: not dimmed, tagged or highlighted; they show the time and
+    the web's animations, and joining one sends its last text.
+  - Links to streams read as `twitch/name` and open in the player. Links in a
+    tagged message are underlined in the tag's colour.
+  - Select and copy a message's text. Mark a failed whisper with an icon a
+    screen reader reads.
   - An emote's details on a tap: large, its code, its contributor.
-  - The stream someone is watching, in their menu.
+  - Compact emote spacing keeps tall emotes from stretching the line.
+  - Format the draft as it's typed, delete an emote whole, keep suggestions
+    while typing, suggest emoji, send with a swipe up.
   - Flair, whispers inside rooms and banned messages, each with its
-    setting.
+    setting, which the web UI has but doesn't act on either.
+- **Settings.** Style sheets are plain CSS only, for want of a Sass
+  compiler and autoprefixer.
 - **Translations.** Have German, Hungarian and Chinese speakers translate
   the keys their languages lack in `assets/locales`, for the web UI and the
   app at once (`src/lib/i18n.test.ts` counts them).
 - **Releases.** Sign the release build, and give the app a launcher icon.
 - **Tests.**
-  - Settings stories over a fake node with canned answers, its errors and
-    empty lists among them.
-  - Tests that tap, type and swipe: back, the drawers, form errors.
-  - A CI job that builds the app and runs `verifyRoborazziDebug`.
+  - On a phone and a tablet: the QR scanner's camera, the keyboard with the
+    menus and forms, cutouts, a password manager, the document picker's file
+    names, a hardware keyboard.
   - A pass with TalkBack.
+  - A CI job that builds the app and runs `verifyRoborazziDebug`.
 
 ### Video
 - **Services.**
