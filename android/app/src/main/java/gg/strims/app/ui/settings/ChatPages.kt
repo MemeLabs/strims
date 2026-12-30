@@ -85,14 +85,16 @@ internal fun ChatServersPage(settings: Settings) {
 @Composable
 internal fun NewChatServerPage(settings: Settings) =
   PageColumn(tr(R.string.settings_chat_create), settings.back(Page.NewChatServer)) {
+    val visit = LocalVisit.current
     ChatServerForm(settings, Server(), tr(R.string.settings_chat_create)) { key, room ->
       val res = settings.frontend.chatServers.createServer(CreateServerRequest(key, room))
-      settings.leave(Page.NewChatServer, Page.EditChatServer(res.server.required().id))
+      settings.leave(visit, Page.EditChatServer(res.server.required().id))
     }
   }
 
 @Composable
 internal fun EditChatServerPage(settings: Settings, page: Page.EditChatServer) {
+  val visit = LocalVisit.current
   val api = settings.frontend.chatServers
   val server = loaded { api.getServer(GetServerRequest(page.id)).server.required() }
   PageColumn(tr(R.string.settings_chat_edit), settings.back(page)) {
@@ -100,7 +102,7 @@ internal fun EditChatServerPage(settings: Settings, page: Page.EditChatServer) {
     server.value?.let { saved ->
       ChatServerForm(settings, saved, tr(R.string.settings_chat_update)) { key, room ->
         api.updateServer(UpdateServerRequest(page.id, key, room))
-        settings.leave(page, Page.ChatServers)
+        settings.leave(visit, Page.ChatServers)
       }
     }
   }
@@ -130,6 +132,7 @@ private fun ChatServerForm(settings: Settings, saved: Server, action: String, sa
 
 @Composable
 internal fun ChatServerIconPage(settings: Settings, page: Page.ChatServerIcon) {
+  val visit = LocalVisit.current
   val api = settings.frontend.chatServers
   // The icon is null until the server has one.
   val saved = loaded { api.getServerIcon(GetServerIconRequest(page.server), IMAGE_TIMEOUT) }
@@ -144,7 +147,7 @@ internal fun ChatServerIconPage(settings: Settings, page: Page.ChatServerIcon) {
           Button(tr(R.string.settings_chat_updateIcon), !form.busy) {
             form.submit {
               api.updateServerIcon(UpdateServerIconRequest(page.server, icon.value), IMAGE_TIMEOUT)
-              settings.leave(page, Page.EditChatServer(page.server))
+              settings.leave(visit, Page.EditChatServer(page.server))
             }
           }
         }
@@ -155,6 +158,7 @@ internal fun ChatServerIconPage(settings: Settings, page: Page.ChatServerIcon) {
 
 @Composable
 internal fun ModifiersPage(settings: Settings, page: Page.Modifiers) {
+  val visit = LocalVisit.current
   val api = settings.frontend.chatServers
   val task = remember { Task(settings.scope) }
   val modifiers = loaded { api.listModifiers(ListModifiersRequest(page.server)).modifiers }
@@ -181,7 +185,7 @@ internal fun ModifiersPage(settings: Settings, page: Page.Modifiers) {
         MenuItem(R.string.settings_modifiers_create) { settings.open(Page.NewModifier(page.server, empty = false)) },
       )
     },
-    onEmpty = { settings.leave(page, Page.NewModifier(page.server, empty = true)) },
+    onEmpty = { settings.leave(visit, Page.NewModifier(page.server, empty = true)) },
     onOpen = { settings.open(Page.EditModifier(page.server, it.id)) },
   ) {
     listOf(it.name)
@@ -241,9 +245,10 @@ private fun ModifierForm(
   action: String,
   save: suspend (EmoteModifier) -> Unit,
 ) {
+  val visit = LocalVisit.current
   val form = remember { Form(settings.scope) }
   val name = remember { form.field(saved.name, required(R.string.common_nameRequired)) }
-  val priority = remember { form.field("${saved.priority}", wholeNumber(0L..UInt.MAX_VALUE.toLong())) }
+  val priority = remember { form.field("${saved.priority.toUInt()}", wholeNumber(0L..UInt.MAX_VALUE.toLong())) }
   val wrappers = remember { form.field("${saved.extra_wrap_count}", wrapperCount) }
   val internal = remember { form.field(saved.internal_) }
   val chance = remember {
@@ -280,7 +285,7 @@ private fun ModifierForm(
               proc_chance = chance.value.toDoubleOrNull() ?: 0.0,
             )
           )
-          settings.leave(page, Page.Modifiers(server))
+          settings.leave(visit, Page.Modifiers(server))
         }
       }
     }
@@ -322,6 +327,7 @@ internal fun StyleSheetRow(sheet: StyleSheet?) {
 
 @Composable
 internal fun TagsPage(settings: Settings, page: Page.Tags) {
+  val visit = LocalVisit.current
   val api = settings.frontend.chatServers
   val task = remember { Task(settings.scope) }
   val tags = loaded { api.listTags(ListTagsRequest(page.server)).tags }
@@ -348,7 +354,7 @@ internal fun TagsPage(settings: Settings, page: Page.Tags) {
         MenuItem(R.string.settings_tags_create) { settings.open(Page.NewTag(page.server, empty = false)) },
       )
     },
-    onEmpty = { settings.leave(page, Page.NewTag(page.server, empty = true)) },
+    onEmpty = { settings.leave(visit, Page.NewTag(page.server, empty = true)) },
     onOpen = { settings.open(Page.EditTag(page.server, it.id)) },
   ) {
     listOf(it.name)
@@ -386,6 +392,7 @@ private fun TagForm(
   action: String,
   save: suspend (Tag) -> Unit,
 ) {
+  val visit = LocalVisit.current
   val form = remember { Form(settings.scope) }
   val name = remember { form.field(saved.name, required(R.string.common_nameRequired)) }
   val color = remember { form.field(saved.color, required(R.string.settings_tags_colorRequired)) }
@@ -398,7 +405,7 @@ private fun TagForm(
       Button(action, !form.busy) {
         form.submit {
           save(saved.copy(name = name.value, color = color.value, sensitive = sensitive.value))
-          settings.leave(page, Page.Tags(server))
+          settings.leave(visit, Page.Tags(server))
         }
       }
     }

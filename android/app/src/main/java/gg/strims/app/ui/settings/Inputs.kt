@@ -201,13 +201,8 @@ internal fun NetworkRow(settings: Settings, label: String, field: Field<ByteStri
 
 /** Words of one's own or of [options]. */
 @Composable
-internal fun TagsRow(label: String, field: Field<List<String>>, options: List<String> = emptyList()) {
-  var text by remember { mutableStateOf("") }
+internal fun TagsRow(label: String, field: Tags, options: List<String> = emptyList()) {
   var focused by remember { mutableStateOf(false) }
-  val add = { tag: String ->
-    if (tag.isNotBlank() && tag.trim() !in field.value) field.value += tag.trim()
-    text = ""
-  }
   LabelRow(label) {
     if (field.value.isNotEmpty()) {
       FlowRow(
@@ -232,22 +227,22 @@ internal fun TagsRow(label: String, field: Field<List<String>>, options: List<St
     }
     TextBox(
       label,
-      text,
-      { if (it.endsWith(",")) add(it.dropLast(1)) else text = it },
+      field.typed,
+      { if (it.endsWith(",")) field.add(it.dropLast(1)) else field.typed = it },
       tr(R.string.common_add),
       Modifier.onFocusChanged {
-        if (focused && !it.isFocused) add(text)
+        if (focused && !it.isFocused) field.add()
         focused = it.isFocused
       },
-      onDone = { add(text) },
+      onDone = { field.add() },
     )
-    val offered = options.filter { it !in field.value && it.contains(text.trim(), ignoreCase = true) }.take(8)
+    val offered = options.filter { it !in field.value && it.contains(field.typed.trim(), ignoreCase = true) }.take(8)
     if (focused && offered.isNotEmpty()) {
       Column(Modifier.fillMaxWidth().background(Colors.input, RoundedCornerShape(4.dp))) {
         for (option in offered) {
           Text(
             option,
-            Modifier.fillMaxWidth().clickable(role = Role.Button) { add(option) }.padding(10.dp, 12.dp),
+            Modifier.fillMaxWidth().clickable(role = Role.Button) { field.add(option) }.padding(10.dp, 12.dp),
             color = Colors.inputText,
           )
         }
@@ -308,9 +303,9 @@ internal val networkRequired: (ByteString?) -> Phrase? = {
   if (it == null) Phrase(R.string.settings_form_networkRequired) else null
 }
 
-/** The whole number a field says; blank is 0. */
+/** The uint32 a field says; blank is 0. */
 internal val Field<String>.number: Int
-  get() = value.trim().toIntOrNull() ?: 0
+  get() = value.trim().toUIntOrNull()?.toInt() ?: 0
 
 internal fun wholeNumber(range: LongRange): (String) -> Phrase? = {
   if (it.isBlank() || it.trim().toLongOrNull() in range) null else Phrase(R.string.settings_form_wholeNumber)

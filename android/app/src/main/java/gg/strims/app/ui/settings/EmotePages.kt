@@ -73,6 +73,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun EmotesPage(settings: Settings, page: Page.Emotes) {
+  val visit = LocalVisit.current
   val api = settings.frontend.chatServers
   val task = remember { Task(settings.scope) }
   val emotes = loaded {
@@ -82,6 +83,11 @@ internal fun EmotesPage(settings: Settings, page: Page.Emotes) {
   var picked by remember { mutableStateOf(emptySet<Long>()) }
   val find = { all: List<Emote> ->
     all.filter { e -> (e.labels + e.name).any { it.contains(query.trim(), ignoreCase = true) } }
+  }
+  val search = { text: String ->
+    query = text
+    // Only what's shown is acted on.
+    picked = picked intersect find(emotes.value.orEmpty()).map { it.id }.toSet()
   }
   val enable = { value: Boolean ->
     task.run(Phrase(if (value) R.string.settings_emotes_enableError else R.string.settings_emotes_disableError)) {
@@ -111,7 +117,7 @@ internal fun EmotesPage(settings: Settings, page: Page.Emotes) {
     },
     controls = {
       Box(Modifier.weight(1f)) {
-        TextBox(tr(R.string.settings_emotes_search), query, { query = it }, tr(R.string.common_search), onDone = {})
+        TextBox(tr(R.string.settings_emotes_search), query, search, tr(R.string.common_search), onDone = {})
       }
       TitleMenu(
         null,
@@ -123,7 +129,7 @@ internal fun EmotesPage(settings: Settings, page: Page.Emotes) {
         MenuItem(R.string.settings_emotes_createSeveral) { settings.open(Page.NewEmotes(page.server)) },
       )
     },
-    onEmpty = { settings.leave(page, Page.NewEmote(page.server, empty = true)) },
+    onEmpty = { settings.leave(visit, Page.NewEmote(page.server, empty = true)) },
     shown = find,
     lead = { emote ->
       if (emote == null) {
@@ -229,6 +235,7 @@ private fun EmoteForm(
   action: String,
   save: suspend (Emote) -> Unit,
 ) {
+  val visit = LocalVisit.current
   val api = settings.frontend.chatServers
   val modifiers = loaded { api.listModifiers(ListModifiersRequest(server), IMAGE_TIMEOUT).modifiers.map { it.name } }
   val labelOptions = loaded { api.listEmoteLabels(ListEmoteLabelsRequest(server)).Labels }
@@ -238,7 +245,7 @@ private fun EmoteForm(
   val sprite = saved.effects.firstNotNullOfOrNull { it.sprite_animation }
 
   val form = remember { Form(settings.scope) }
-  val count = { n: Int? -> form.field("${n ?: 0}", wholeNumber(0L..UInt.MAX_VALUE.toLong())) }
+  val count = { n: Int? -> form.field("${n?.toUInt() ?: 0}", wholeNumber(0L..UInt.MAX_VALUE.toLong())) }
   val name = remember { form.field(saved.name, required(R.string.common_nameRequired)) }
   val image = remember { form.field(savedImage?.toImage(), picture()) }
   val scale = remember { form.field(savedImage?.scale ?: EmoteScale.EMOTE_SCALE_1X) }
@@ -254,9 +261,9 @@ private fun EmoteForm(
   val forever = remember { form.field(sprite?.loop_forever ?: false) }
   val alternate = remember { form.field(sprite?.alternate_direction ?: false) }
   val defaults = remember {
-    form.field(saved.effects.firstNotNullOfOrNull { it.default_modifiers }?.modifiers.orEmpty())
+    form.tags(saved.effects.firstNotNullOfOrNull { it.default_modifiers }?.modifiers.orEmpty())
   }
-  val labels = remember { form.field(saved.labels) }
+  val labels = remember { form.tags(saved.labels) }
   val enable = remember { form.field(saved.enable) }
 
   val effects = {
@@ -319,7 +326,7 @@ private fun EmoteForm(
               enable = enable.value,
             )
           )
-          settings.leave(page, Page.Emotes(server))
+          settings.leave(visit, Page.Emotes(server))
         }
       }
     }
@@ -356,11 +363,12 @@ private class StagedEmote(form: Form, name: String, image: Image) {
 /** Emotes from several pictures at once. Those created leave the page, so a retry makes only the rest. */
 @Composable
 internal fun NewEmotesPage(settings: Settings, page: Page.NewEmotes) {
+  val visit = LocalVisit.current
   val api = settings.frontend.chatServers
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val form = remember { Form(settings.scope) }
-  val labels = remember { form.field(emptyList<String>()) }
+  val labels = remember { form.tags() }
   val labelOptions = loaded { api.listEmoteLabels(ListEmoteLabelsRequest(page.server)).Labels }
   val staged = remember { mutableStateListOf<StagedEmote>() }
   var refused by remember { mutableStateOf<Phrase?>(null) }
@@ -431,7 +439,7 @@ internal fun NewEmotesPage(settings: Settings, page: Page.NewEmotes) {
               )
               drop(emote)
             }
-            settings.leave(page, Page.Emotes(page.server))
+            settings.leave(visit, Page.Emotes(page.server))
           }
         }
       }

@@ -128,6 +128,7 @@ private val aliasProblem: (String) -> Phrase? = {
 
 @Composable
 internal fun NewNetworkPage(settings: Settings) {
+  val visit = LocalVisit.current
   val form = remember { Form(settings.scope) }
   val name = remember {
     form.field("") {
@@ -148,7 +149,7 @@ internal fun NewNetworkPage(settings: Settings) {
           form.submit {
             val req = CreateServerRequest(name = name.value, alias = alias.value)
             val network = settings.frontend.networks.createServer(req).network.required()
-            settings.leave(Page.NewNetwork, Page.EditNetwork(network.id))
+            settings.leave(visit, Page.EditNetwork(network.id))
           }
         }
       }
@@ -158,6 +159,7 @@ internal fun NewNetworkPage(settings: Settings) {
 
 @Composable
 internal fun JoinNetworkPage(settings: Settings) {
+  val visit = LocalVisit.current
   val form = remember { Form(settings.scope) }
   val invite = remember {
     form.field("") {
@@ -177,7 +179,7 @@ internal fun JoinNetworkPage(settings: Settings) {
             settings.frontend.networks.createNetworkFromInvitation(
               CreateNetworkFromInvitationRequest(alias = alias.value, invitation_bytes = parsed.encode(parsed.servers))
             )
-            settings.leave(Page.JoinNetwork, Page.Networks)
+            settings.leave(visit, Page.Networks)
           }
         }
       }
@@ -201,6 +203,7 @@ internal fun EditNetworkPage(settings: Settings, page: Page.EditNetwork) =
     val form = remember { Form(settings.scope) }
     val alias = remember { form.field(network.alias, aliasProblem) }
     FormGroup(form) {
+      val visit = LocalVisit.current
       TextRow(
         tr(R.string.settings_network_alias),
         alias,
@@ -211,7 +214,7 @@ internal fun EditNetworkPage(settings: Settings, page: Page.EditNetwork) =
         Button(tr(R.string.settings_network_update), !form.busy) {
           form.submit {
             settings.frontend.networks.updateAlias(UpdateAliasRequest(network.id, alias.value))
-            settings.leave(page, Page.Networks)
+            settings.leave(visit, Page.Networks)
           }
         }
       }
@@ -228,6 +231,7 @@ internal fun EditNetworkPage(settings: Settings, page: Page.EditNetwork) =
 internal fun NetworkDirectoryPage(settings: Settings, page: Page.NetworkDirectory) =
   NetworkPage(settings, page, page.id) { network ->
     val config = network.server_config ?: return@NetworkPage
+    val visit = LocalVisit.current
     val saved = config.directory?.integrations
     val form = remember { Form(settings.scope) }
     val angelthump = remember { form.field(saved?.angelthump?.enable ?: false) }
@@ -288,7 +292,7 @@ internal fun NetworkDirectoryPage(settings: Settings, page: Page.NetworkDirector
             settings.frontend.networks.updateServerConfig(
               UpdateServerConfigRequest(network.id, config.copy(directory = directory))
             )
-            settings.leave(page, Page.EditNetwork(network.id))
+            settings.leave(visit, Page.EditNetwork(network.id))
           }
         }
       }
@@ -302,13 +306,14 @@ internal fun NetworkIconPage(settings: Settings, page: Page.NetworkIcon) =
     val form = remember { Form(settings.scope) }
     val icon = remember { form.field(config.icon, picture()) }
     FormGroup(form) {
+      val visit = LocalVisit.current
       ImageRow(tr(R.string.settings_form_image), icon)
       Buttons {
         Button(tr(R.string.settings_network_updateIcon), !form.busy) {
           form.submit {
             val req = UpdateServerConfigRequest(network.id, config.copy(icon = icon.value))
             settings.frontend.networks.updateServerConfig(req, IMAGE_TIMEOUT)
-            settings.leave(page, Page.EditNetwork(network.id))
+            settings.leave(visit, Page.EditNetwork(network.id))
           }
         }
       }
@@ -407,6 +412,7 @@ internal fun NetworkAliasesPage(settings: Settings, page: Page.NetworkAliases) {
 
 @Composable
 internal fun NetworkInvitePage(settings: Settings, page: Page.NetworkInvite) {
+  val visit = LocalVisit.current
   val context = LocalContext.current
   val form = remember { Form(settings.scope) }
   val server = remember { form.field(0L) }
@@ -427,7 +433,7 @@ internal fun NetworkInvitePage(settings: Settings, page: Page.NetworkInvite) {
             val res = settings.frontend.networks.createInvitation(CreateInvitationRequest(page.id, server.value))
             val code = res.invitation.required().encodeByteString().base64().trimEnd('=')
             copySecret(context, code, R.string.settings_network_inviteCopied)
-            settings.leave(page, Page.Networks)
+            settings.leave(visit, Page.Networks)
           }
         }
       }

@@ -38,10 +38,12 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -79,20 +81,28 @@ internal class Settings(val frontend: Frontend, val scope: CoroutineScope, initi
   var page by mutableStateOf(initial ?: Page.Profile)
     private set
 
+  /** Counts the pages opened, as one may be opened again. */
+  var visits by mutableIntStateOf(0)
+    private set
+
   var navOpen by mutableStateOf(initial == null)
 
   fun open(page: Page) {
+    if (page != this.page) visits++
     this.page = page
   }
 
-  /** Goes on to [next], unless the reader has left [from]. */
-  fun leave(from: Page, next: Page) {
-    if (page == from) page = next
+  /** Goes on to [next], unless the reader has left the page opened as [visit]. */
+  fun leave(visit: Int, next: Page) {
+    if (visits == visit) open(next)
   }
 
   /** What a title bar's arrow does on [page], if it has one. */
   fun back(page: Page): (() -> Unit)? = page.parent?.let { { open(it) } }
 }
+
+/** The visit of [Settings.visits] a page is shown for. */
+internal val LocalVisit = staticCompositionLocalOf { 0 }
 
 /** Whether the chat drawer opens from the left. */
 class ChatOnLeft(val value: Boolean, val onChange: (Boolean) -> Unit)
@@ -183,7 +193,11 @@ private fun Body(settings: Settings, chatOnLeft: ChatOnLeft) {
         },
       )
   ) {
-    Box(Modifier.fillMaxSize().padding(start = NAV_PEEK)) { key(settings.page) { PageContent(settings, chatOnLeft) } }
+    Box(Modifier.fillMaxSize().padding(start = NAV_PEEK)) {
+      key(settings.visits) {
+        CompositionLocalProvider(LocalVisit provides remember { settings.visits }) { PageContent(settings, chatOnLeft) }
+      }
+    }
     if (settings.navOpen) {
       Box(
         Modifier.fillMaxSize().describedAs(R.string.settings_closeMenu).clickable(null, null) {

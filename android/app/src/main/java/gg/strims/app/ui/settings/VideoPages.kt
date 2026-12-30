@@ -138,6 +138,7 @@ internal fun VideoEgressPage(settings: Settings) {
 
 @Composable
 internal fun VideoChannelsPage(settings: Settings) {
+  val visit = LocalVisit.current
   val api = settings.frontend.videoChannels
   val context = LocalContext.current
   val task = remember { Task(settings.scope) }
@@ -181,7 +182,7 @@ internal fun VideoChannelsPage(settings: Settings) {
         MenuItem(R.string.settings_videoChannel_create) { settings.open(Page.NewVideoChannel(empty = false)) },
       )
     },
-    onEmpty = { settings.leave(Page.VideoChannels, Page.NewVideoChannel(empty = true)) },
+    onEmpty = { settings.leave(visit, Page.NewVideoChannel(empty = true)) },
     onOpen = { settings.open(Page.EditVideoChannel(it.id)) },
   ) {
     listOf(it.directory_listing_snippet?.title.orEmpty(), urls[it.id].orEmpty())
@@ -234,6 +235,7 @@ private fun VideoChannelForm(
   action: String,
   save: suspend (ListingSnippet, ByteString) -> Unit,
 ) {
+  val visit = LocalVisit.current
   val snippet = saved.directory_listing_snippet ?: ListingSnippet()
   val form = remember { Form(settings.scope) }
   val name = remember {
@@ -252,7 +254,7 @@ private fun VideoChannelForm(
     form.field(snippet.description, atMost(500, R.string.settings_videoChannel_descriptionTooLong))
   }
   val color = remember { form.field(snippet.theme_color) }
-  val tags = remember { form.field(snippet.tags) }
+  val tags = remember { form.tags(snippet.tags) }
   val network = remember { form.field(saved.local?.network_key?.takeIf { it.size > 0 }, networkRequired) }
   FormGroup(form) {
     TextRow(tr(R.string.settings_videoChannel_name), name, tr(R.string.settings_videoChannel_name), required = true)
@@ -285,7 +287,7 @@ private fun VideoChannelForm(
               tags = tags.value,
             )
           save(next, network.value.required())
-          settings.leave(page, Page.VideoChannels)
+          settings.leave(visit, Page.VideoChannels)
         }
       }
     }

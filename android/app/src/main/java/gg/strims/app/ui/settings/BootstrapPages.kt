@@ -44,6 +44,7 @@ internal fun BootstrapPage(settings: Settings) {
 
 @Composable
 internal fun BootstrapClientsPage(settings: Settings) {
+  val visit = LocalVisit.current
   val api = settings.frontend.bootstrap
   val task = remember { Task(settings.scope) }
   val clients = loaded { api.listClients().bootstrap_clients.filter { it.websocket_options != null } }
@@ -70,7 +71,7 @@ internal fun BootstrapClientsPage(settings: Settings) {
         MenuItem(R.string.settings_bootstrap_createClient) { settings.open(Page.NewBootstrapClient(empty = false)) },
       )
     },
-    onEmpty = { settings.leave(Page.BootstrapClients, Page.NewBootstrapClient(empty = true)) },
+    onEmpty = { settings.leave(visit, Page.NewBootstrapClient(empty = true)) },
     onOpen = { settings.open(Page.EditBootstrapClient(it.id)) },
   ) {
     listOf(it.websocket_options?.url.orEmpty())
@@ -107,6 +108,7 @@ private fun BootstrapClientForm(
   action: String,
   save: suspend (BootstrapClientWebSocketOptions) -> Unit,
 ) {
+  val visit = LocalVisit.current
   val form = remember { Form(settings.scope) }
   val url = remember {
     form.field(saved.url) {
@@ -128,7 +130,7 @@ private fun BootstrapClientForm(
       Button(action, !form.busy) {
         form.submit {
           save(BootstrapClientWebSocketOptions(url.value, insecure.value))
-          settings.leave(page, Page.BootstrapClients)
+          settings.leave(visit, Page.BootstrapClients)
         }
       }
     }

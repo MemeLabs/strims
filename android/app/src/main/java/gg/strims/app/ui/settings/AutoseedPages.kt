@@ -45,6 +45,7 @@ internal fun AutoseedPage(settings: Settings) {
 
 @Composable
 internal fun AutoseedRulesPage(settings: Settings) {
+  val visit = LocalVisit.current
   val api = settings.frontend.autoseed
   val task = remember { Task(settings.scope) }
   val rules = loaded { api.listRules().rules }
@@ -71,7 +72,7 @@ internal fun AutoseedRulesPage(settings: Settings) {
         MenuItem(R.string.settings_autoseed_createRule) { settings.open(Page.NewAutoseedRule(empty = false)) },
       )
     },
-    onEmpty = { settings.leave(Page.AutoseedRules, Page.NewAutoseedRule(empty = true)) },
+    onEmpty = { settings.leave(visit, Page.NewAutoseedRule(empty = true)) },
     onOpen = { settings.open(Page.EditAutoseedRule(it.id)) },
   ) {
     listOf(it.label, it.swarm_id.base32())
@@ -108,6 +109,7 @@ private fun AutoseedRuleForm(
   action: String,
   save: suspend (Rule) -> Unit,
 ) {
+  val visit = LocalVisit.current
   val form = remember { Form(settings.scope) }
   val label = remember { form.field(saved.label, required(R.string.settings_form_labelRequired)) }
   val network = remember { form.field(saved.network_key.takeIf { it.size > 0 }, networkRequired) }
@@ -134,7 +136,7 @@ private fun AutoseedRuleForm(
               label = label.value,
             )
           )
-          settings.leave(page, Page.AutoseedRules)
+          settings.leave(visit, Page.AutoseedRules)
         }
       }
     }
