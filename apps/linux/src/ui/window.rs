@@ -229,6 +229,7 @@ impl Window {
         if let Some(action) = self.action("theater") {
             action.set_state(&status.theater.to_variant());
         }
+        self.enable_escape();
     }
 
     fn add_actions(&self, app: &adw::Application) {
@@ -253,7 +254,8 @@ impl Window {
             glib::spawn_future_local(async move { w.leave() });
         });
         add("fullscreen", &["F11"], |w, shell| {
-            let on = !w.0.window.is_fullscreen();
+            // The window manager may be yet to do it, or refuse to.
+            let on = !w.0.window.is_fullscreen() && !shell.status().get().picture;
             shell.set_fullscreen(on);
             w.0.window.set_fullscreened(on);
         });
@@ -314,9 +316,16 @@ impl Window {
         });
     }
 
+    /// Escape leaves full screen, once no dialog is there to close.
     fn enable_escape(&self) {
+        let inner = &self.0;
+        let shell = inner.shell.borrow().clone();
+        let on = shell.is_some_and(|s| {
+            let full = inner.window.is_fullscreen() || s.status().get().picture;
+            full && inner.window.visible_dialog().is_none()
+        });
         if let Some(action) = self.action("leave-fullscreen") {
-            action.set_enabled(self.0.window.is_fullscreen());
+            action.set_enabled(on);
         }
     }
 }

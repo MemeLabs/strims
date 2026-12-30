@@ -36,6 +36,8 @@ const NARROW: f64 = 768.0;
 const TALL: (i32, i32) = (6, 5);
 /// The floating mini player's sizes, in a wide and a narrow window.
 const MINI: [(i32, i32); 2] = [(320, 180), (240, 135)];
+/// Around the floating mini player.
+const MINI_MARGIN: i32 = 16;
 
 /// What the window shows of the session, for its title and actions.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -43,6 +45,8 @@ pub struct Status {
     pub title: String,
     /// A stream's page is open.
     pub stream: bool,
+    /// The picture covers the window.
+    pub picture: bool,
     pub theater: bool,
     pub back: bool,
     pub forward: bool,
@@ -123,7 +127,7 @@ impl Arrangement {
                 over: false,
                 fills: stacked,
                 stage: if stacked { Stage::Docked } else { Stage::Page },
-                mini_bar: !mode.theater && !tall,
+                mini_bar: !tall,
             };
         }
         Arrangement {
@@ -152,12 +156,15 @@ struct Inner {
     toolbar: adw::ToolbarView,
     nav: gtk::Widget,
     split: adw::OverlaySplitView,
-    content: gtk::Box,
+    /// The pages, and what floats over them.
+    content: gtk::Overlay,
     pages: gtk::Stack,
     /// Holds the picture over the chat.
     dock: gtk::Overlay,
     /// Holds the picture over the directory's corner.
     float: gtk::Frame,
+    /// Where the picture is.
+    stage: Cell<Stage>,
     history_buttons: gtk::Box,
     chat_button: gtk::ToggleButton,
     /// The chat's own button, which closes it or leaves the full window.
@@ -255,8 +262,8 @@ impl Shell {
         let float = gtk::Frame::builder()
             .halign(gtk::Align::End)
             .valign(gtk::Align::End)
-            .margin_end(16)
-            .margin_bottom(16)
+            .margin_end(MINI_MARGIN)
+            .margin_bottom(MINI_MARGIN)
             .overflow(gtk::Overflow::Hidden)
             .css_classes(["mini-player"])
             .visible(false)
@@ -267,13 +274,12 @@ impl Shell {
         expand.set_margin_top(8);
         expand.set_margin_start(8);
         expand.set_margin_end(8);
-        let mini = gtk::Overlay::builder().child(&pages).build();
-        mini.add_overlay(&float);
-        mini.add_overlay(&expand);
         let chat = Panel::new(ctx);
-        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        content.append(&mini);
-        content.append(chat.mini_bar());
+        chat.mini_bar().set_valign(gtk::Align::End);
+        let content = gtk::Overlay::builder().child(&pages).build();
+        content.add_overlay(&float);
+        content.add_overlay(chat.mini_bar());
+        content.add_overlay(&expand);
         let collapse = icon_button("go-next-symbolic", "Hide chat (Alt+R)");
         collapse.set_valign(gtk::Align::Center);
         if let Some(header) = chat.widget().first_child().and_downcast::<gtk::Box>() {
@@ -341,6 +347,7 @@ impl Shell {
             pages,
             dock,
             float,
+            stage: Cell::new(Stage::Page),
             history_buttons,
             chat_button,
             collapse,
@@ -664,6 +671,7 @@ impl Shell {
         let status = Status {
             title: title.join(" - "),
             stream: matches!(page, Page::Stream { .. }),
+            picture: inner.mode.get().picture,
             theater: inner.mode.get().theater,
             back: history.can_go_back(),
             forward: history.can_go_forward(),
@@ -768,12 +776,20 @@ impl Shell {
 
         let mini_bar = inner.chat.mini_bar();
         mini_bar.set_visible(a.mini_bar);
-        // Its first chat is the one beside the chat's pane.
+        // Its first chat is the one furthest from the chat's pane.
         mini_bar.set_direction(if left {
-            gtk::TextDirection::Ltr
-        } else {
             gtk::TextDirection::Rtl
+        } else {
+            gtk::TextDirection::Ltr
         });
+        // It ends beside the floating picture, at the right of either
+        // direction's row.
+        let beside = match a.stage {
+            Stage::Floating => MINI[0].0 + 2 * MINI_MARGIN,
+            _ => 0,
+        };
+        mini_bar.set_margin_start(if left { beside } else { 0 });
+        mini_bar.set_margin_end(if left { 0 } else { beside });
         inner.arranging.set(was_arranging);
     }
 
@@ -788,26 +804,21 @@ impl Shell {
         } = &*self.0;
         let (width, height) = if narrow { MINI[1] } else { MINI[0] };
         float.set_size_request(width, height);
-        let stage = player.take_stage();
-        let now = match stage.parent() {
-            Some(p) if p == *dock => Stage::Docked,
-            Some(p) if p == *float => Stage::Floating,
-            _ => Stage::Page,
-        };
-        if now != at {
-            match now {
-                Stage::Docked => dock.remove_overlay(&stage),
-                Stage::Floating => float.set_child(gtk::Widget::NONE),
-                Stage::Page => {}
-            }
-            match at {
-                Stage::Docked => dock.add_overlay(&stage),
-                Stage::Floating => float.set_child(Some(&stage)),
-                Stage::Page => {}
-            }
+        // Moving it ends a drag on its controls and takes their focus.
+        let was = self.0.stage.replace(at);
+        if was == at {
+            return;
         }
-        if at == Stage::Page {
-            player.return_stage();
+        let stage = player.take_stage();
+        match was {
+            Stage::Docked => dock.remove_overlay(&stage),
+            Stage::Floating => float.set_child(gtk::Widget::NONE),
+            Stage::Page => {}
+        }
+        match at {
+            Stage::Docked => dock.add_overlay(&stage),
+            Stage::Floating => float.set_child(Some(&stage)),
+            Stage::Page => player.return_stage(),
         }
         dock.set_visible(at == Stage::Docked);
         float.set_visible(at == Stage::Floating);
@@ -1002,6 +1013,11 @@ mod tests {
             Arrangement::of(mode, on_page, on_page, true).mini_bar
         };
         assert!(bar(false, false, false) && bar(true, false, true));
+        let theater = Mode {
+            theater: true,
+            ..Mode::default()
+        };
+        assert!(Arrangement::of(theater, true, true, true).mini_bar);
         assert!(!bar(true, false, false) && !bar(false, true, false) && !bar(false, true, true));
     }
 }

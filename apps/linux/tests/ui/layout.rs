@@ -1,7 +1,10 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use strims_linux::store::Store;
 use strims_linux::stories::fixtures::{self, World};
+use strims_linux::ui::Ctx;
+use strims_linux::ui::shell::Shell;
 use strims_proto::profile::v1::Profile;
 
 use super::*;
@@ -35,6 +38,15 @@ pub const TESTS: &[Test] = &[
     (
         "the_mini_player_docks_over_an_open_chat",
         the_mini_player_docks_over_an_open_chat,
+    ),
+    (
+        "the_picture_stays_put_as_preferences_change",
+        the_picture_stays_put_as_preferences_change,
+    ),
+    ("modes_end_with_the_session", modes_end_with_the_session),
+    (
+        "mini_chats_line_up_from_the_far_end",
+        mini_chats_line_up_from_the_far_end,
     ),
     (
         "a_narrow_window_covers_the_directory_with_the_chat",
@@ -161,6 +173,11 @@ impl App {
         until(&format!("line {}", at.line()), || f(self).then_some(()));
     }
 
+    fn close_dialog(&self) {
+        let dialog = find::<adw::Dialog>(&self.window, &|_| true).unwrap();
+        dialog.force_close();
+    }
+
     fn press(&self, tip: &str) {
         until(tip, || self.button(tip)).emit_clicked();
         settle(50);
@@ -189,6 +206,20 @@ fn fullscreen_ends_whole_and_keeps_the_chat(app: &adw::Application) {
     enter();
     // The window manager ended it.
     app.window.notify("fullscreened");
+    app.sees(|a| (a.bars(), a.chat()) == ([true; 3], true));
+
+    // Or never began it: the same keys still leave.
+    enter();
+    app.act("fullscreen");
+    app.sees(|a| (a.bars(), a.chat()) == ([true; 3], true));
+    enter();
+    assert!(app.enabled("leave-fullscreen"));
+    app.act("preferences");
+    assert!(!app.enabled("leave-fullscreen"), "Escape is the dialog's");
+    app.close_dialog();
+    until("Escape", || app.enabled("leave-fullscreen").then_some(()));
+    app.act("leave-fullscreen");
+    assert!(!app.enabled("leave-fullscreen"));
     app.sees(|a| (a.bars(), a.chat()) == ([true; 3], true));
 
     enter();
@@ -271,9 +302,7 @@ fn pages_go_back_and_forward(app: &adw::Application) {
     // A dialog's own pages go back by the same keys.
     app.act("preferences");
     assert!(!app.enabled("forward"));
-    find::<adw::Dialog>(&app.window, &|_| true)
-        .unwrap()
-        .force_close();
+    app.close_dialog();
     until("the dialog closes", || app.enabled("forward").then_some(()));
 }
 
@@ -367,6 +396,127 @@ fn the_mini_player_docks_over_an_open_chat(app: &adw::Application) {
     app.sees(|a| a.at("chat").0 < 100.0);
     let collapse = app.button("Hide chat").unwrap();
     assert!(collapse.next_sibling().is_none(), "beside the content");
+}
+
+fn the_picture_stays_put_as_preferences_change(app: &adw::Application) {
+    let app = App::signed_in(app, "stays");
+    app.watch(0);
+    app.sees(|a| a.classed("player").is_some());
+    let unmapped = Rc::new(Cell::new(0));
+    app.classed("player").unwrap().connect_unmap({
+        let unmapped = unmapped.clone();
+        move |_| unmapped.set(unmapped.get() + 1)
+    });
+    app.act("swap-chat");
+    app.act("toggle-chat");
+    app.act("theater");
+    app.act("fullscreen");
+    settle(300);
+    assert_eq!(unmapped.get(), 0, "a drag on its controls would end");
+    app.act("back");
+    app.sees(|a| a.classed("mini-player").is_some());
+    assert!(unmapped.get() > 0);
+}
+
+fn modes_end_with_the_session(app: &adw::Application) {
+    let app = App::signed_in(app, "log-out");
+    for modes in [
+        &["theater", "fullscreen"][..],
+        &["theater", "full-chat"],
+        &["full-chat", "fullscreen"],
+    ] {
+        app.watch(0);
+        for mode in modes {
+            app.act(mode);
+        }
+        app.act("log-out");
+        app.title("Strims");
+        for action in ["theater", "back", "leave-fullscreen", "full-chat"] {
+            assert!(!app.enabled(action), "{action} after {modes:?}");
+        }
+        app.sign_in();
+        app.title("Directory - Strims");
+        app.sees(|a| (a.bars(), a.chat()) == ([true, true, false], true));
+        assert!(app.classed("player").is_none(), "after {modes:?}");
+        assert!(!app.enabled("back") && !app.enabled("theater"));
+        let theater = app.window.action_state("theater").unwrap();
+        assert_eq!(theater.get::<bool>(), Some(false));
+    }
+}
+
+fn mini_chats_line_up_from_the_far_end(app: &adw::Application) {
+    let window = adw::ApplicationWindow::builder()
+        .application(app)
+        .default_width(1372)
+        .default_height(900)
+        .build();
+    let toasts = adw::ToastOverlay::new();
+    let prefs = Store::new(Prefs::default());
+    let ctx = Ctx::new(
+        fixtures::api(World::Full),
+        "slug".into(),
+        fixtures::OWN_KEY.to_vec(),
+        prefs,
+        &toasts,
+    );
+    let shell = Shell::new(&ctx);
+    toasts.set_child(Some(shell.widget()));
+    window.set_content(Some(&toasts));
+    let bar = shell.chat().mini_bar();
+    let chats = ["newest", "oldest"].map(|t| {
+        gtk::Label::builder()
+            .label(t)
+            .width_request(330)
+            .height_request(300)
+            .build()
+    });
+    for chat in &chats {
+        bar.append(chat);
+    }
+    window.present();
+    // Left, top, right and bottom.
+    let edges = |w: &gtk::Widget| {
+        let b = w.compute_bounds(&window).filter(|_| w.is_mapped())?;
+        Some([b.x(), b.y(), b.x() + b.width(), b.y() + b.height()])
+    };
+    let [newest, oldest] = &chats;
+    let placed = |left: bool| {
+        let [near, _, far, floor] = edges(shell.chat().widget().upcast_ref())?;
+        let [start, _, end, bottom] = edges(bar.upcast_ref())?;
+        let (newest, oldest) = (edges(newest.upcast_ref())?, edges(oldest.upcast_ref())?);
+        let pane = if left { far - start } else { near - end };
+        let ordered = if left {
+            newest[0] >= oldest[2]
+        } else {
+            newest[2] <= oldest[0]
+        };
+        (ordered && pane.abs() < 2.0 && bottom == floor).then_some(())
+    };
+    until("beside a chat on the right", || placed(false));
+    ctx.set_prefs(|p| p.chat_left = true);
+    until("beside a chat on the left", || placed(true));
+
+    // Over the page, which keeps its height.
+    let item = fixtures::items().remove(0);
+    ctx.go(ui::Go::Watch {
+        network_key: fixtures::network_key(1),
+        listing: item.listing.unwrap(),
+    });
+    let page = shell.player().page().clone();
+    until("over the player", || {
+        (edges(page.upcast_ref())?[3] == edges(bar.upcast_ref())?[3]).then_some(())
+    });
+    ctx.go(ui::Go::Directory(None));
+    for left in [true, false] {
+        ctx.set_prefs(|p| (p.show_chat, p.chat_left) = (false, left));
+        until("clear of the floating player", || {
+            let mini = find::<gtk::Frame>(&window, &|f| f.has_css_class("mini-player"))?;
+            let gap = edges(mini.upcast_ref())?[0] - edges(bar.upcast_ref())?[2];
+            (0.0..=32.0).contains(&gap).then_some(())
+        });
+    }
+    shell.close();
+    window.destroy();
 }
 
 fn a_narrow_window_covers_the_directory_with_the_chat(app: &adw::Application) {
