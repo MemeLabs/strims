@@ -25,6 +25,8 @@ data class NetworksState(
   val order: List<Long> = emptyList(),
   /** The network whose directory shows, else every network's does. */
   val selected: Long? = null,
+  /** The key of the network last selected, which is selected again when it comes back. */
+  val wanted: ByteString? = null,
 ) {
   /** As the profile ordered them, then the rest by id. */
   val ordered: List<JoinedNetwork> by lazy {
@@ -41,6 +43,8 @@ data class NetworksState(
     if (from in ids.indices) ids.add(to.coerceAtMost(ids.lastIndex), ids.removeAt(from))
     return ids
   }
+
+  fun select(id: Long?): NetworksState = copy(selected = id, wanted = networks[id]?.key)
 
   /** The networks after a watch's [event], all but its display order. */
   fun fold(event: NetworkEvent): NetworksState {
@@ -67,7 +71,9 @@ data class NetworksState(
 
   private fun put(network: Network?, peerCount: Int): NetworksState {
     val root = network?.root() ?: return this
-    return copy(networks = networks + (network.id to JoinedNetwork(network.id, root.key, root.subject, peerCount)))
+    val next = copy(networks = networks + (network.id to JoinedNetwork(network.id, root.key, root.subject, peerCount)))
+    // One just joined may be selected before the watch tells of it.
+    return if (selected == network.id || selected == null && wanted == root.key) next.select(network.id) else next
   }
 }
 
@@ -95,7 +101,15 @@ class Invite private constructor(private val invitation: InvitationV0, chain: Li
     fun parse(text: String): Invite? {
       val bytes = text.filterNot(Char::isWhitespace).decodeBase64() ?: return null
       return try {
-        val invitation = Invitation.ADAPTER.decode(bytes)
+        of(Invitation.ADAPTER.decode(bytes))
+      } catch (_: IOException) {
+        null
+      }
+    }
+
+    /** What [invitation] says; null if it can't be read. */
+    fun of(invitation: Invitation): Invite? {
+      return try {
         if (invitation.version != 0) return null
         val v0 = InvitationV0.ADAPTER.decode(invitation.data_)
         val chain = v0.certificate?.chain().orEmpty()

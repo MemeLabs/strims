@@ -14,6 +14,7 @@ import gg.strims.app.ui.ProfileFormValues
 import gg.strims.auth.v1.LinkedProfile
 import gg.strims.auth.v1.SignInRequest
 import gg.strims.auth.v1.SignUpRequest
+import gg.strims.notification.v1.NotificationFrontendClient
 import gg.strims.profile.v1.Profile
 import java.io.File
 import java.io.IOException
@@ -29,6 +30,7 @@ data class SessionState(
   val profile: Profile? = null,
   val frontend: Frontend? = null,
   val error: Phrase? = null,
+  val notifications: NotificationFrontendClient? = null,
   /** Whether [frontend] is of this device's node. */
   val local: Boolean = false,
 )
@@ -57,6 +59,7 @@ class Session(private val dir: File, private val node: LocalNode) {
           name = form.name,
           password = form.password,
           persist_login = form.persistLogin,
+          pairing_token = form.pairingToken,
         )
       val res = it.auth.signIn(SignInRequest(password = password), SIGN_IN_TIMEOUT)
       res.linked_profile to res.profile
@@ -92,7 +95,13 @@ class Session(private val dir: File, private val node: LocalNode) {
       val (linked, profile) = auth(frontend)
       if (linked != null) store(linked, address, client.cookie)
       mutableState.update {
-        it.copy(loading = false, profile = profile, frontend = frontend, local = address.isEmpty())
+        it.copy(
+          loading = false,
+          profile = profile,
+          frontend = frontend,
+          notifications = NotificationFrontendClient(client),
+          local = address.isEmpty(),
+        )
       }
     } catch (e: Exception) {
       frontend?.close()

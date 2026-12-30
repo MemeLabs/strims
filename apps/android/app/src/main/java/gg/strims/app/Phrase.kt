@@ -5,6 +5,7 @@ package gg.strims.app
 
 import androidx.annotation.StringRes
 import java.io.IOException
+import kotlinx.coroutines.TimeoutCancellationException
 
 /** Text to show, made where the user's language isn't at hand; tr() reads it. */
 sealed interface Phrase {
@@ -22,4 +23,9 @@ class PhraseException(val phrase: Phrase) : IOException(phrase.toString())
 
 /** What went wrong, in the failure's own words if it has any, else in message [otherwise]. */
 fun Throwable.phrase(@StringRes otherwise: Int): Phrase =
-  (this as? PhraseException)?.phrase ?: message?.takeIf(String::isNotBlank)?.let(Phrase::Quote) ?: Phrase(otherwise)
+  when (this) {
+    is PhraseException -> phrase
+    // Its message is the coroutine library's own.
+    is TimeoutCancellationException -> Phrase(R.string.common_noAnswer)
+    else -> message?.takeIf(String::isNotBlank)?.let(Phrase::Quote) ?: Phrase(otherwise)
+  }

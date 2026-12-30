@@ -617,6 +617,7 @@
     "serverAddress": "Server address",
     "noLocalNode": "The app can't run a node on this device. Enter a server address.",
     "urlInvalid": "Invalid url",
+    "urlInsecure": "This version of the app only makes secure connections. Use a wss:// address.",
     "stayLoggedIn": "Stay logged in",
 
     "login": {
@@ -632,7 +633,8 @@
       "invalid": "Invalid pairing token",
       "paste": "Paste",
       "scan": "Scan",
-      "placeholder": "Paste your pairing token."
+      "placeholder": "Paste your pairing token.",
+      "noCamera": "The camera can't be used."
     }
   },
 
@@ -641,6 +643,10 @@
     "embed": "Embed {stream}",
     "title": "Directory - {network} - Strims",
     "titleFallback": "Directory - Strims",
+    "linkInvalid": "The app can't open this link.",
+    "linkNotMember": "This link is to a network you aren't in.",
+    "linkUnlisted": "{network} doesn't list this stream. Opening it may list it there, for every member to see.",
+    "linkOpen": "Open",
     "viewerCount": "{shown} {count, plural, =1 {viewer} other {viewers}}",
     "viewCount": "{shown} {count, plural, =1 {view} other {views}}",
 
@@ -663,6 +669,7 @@
     "aliasDescription": "Your name in chat and private messages.",
     "continue": "Continue",
     "reject": "Reject invitation",
+    "lookUp": "Ask {host} for this invitation?",
     "loading": "Loading...",
     "error": "An error occurred while loading the invitation."
   },

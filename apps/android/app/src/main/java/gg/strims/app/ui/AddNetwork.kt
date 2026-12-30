@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,16 +25,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -51,13 +55,18 @@ import gg.strims.app.Phrase
 import gg.strims.app.R
 import gg.strims.app.phrase
 import gg.strims.app.session.Invite
+import gg.strims.app.session.Link
 import gg.strims.app.session.NetworkActions
 import gg.strims.app.session.NetworksState
 import gg.strims.app.session.host
+import gg.strims.app.session.lookUp
 import gg.strims.type.Image
 import java.io.IOException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl
 
 sealed interface AddNetworkPage {
   data object Create : AddNetworkPage
@@ -69,7 +78,51 @@ sealed interface AddNetworkPage {
 
 private val validName = Regex("[A-Za-z0-9_]{3,20}")
 
-/** Creates a network, or joins one by an invite string, then selects it. */
+/** Adds a network in [scope], so it's added even if the dialog closes first; then only a failure is told of. */
+private class Adding(
+  private val scope: CoroutineScope,
+  private val dialog: CoroutineScope,
+  private val toasts: Toasts,
+  private val onAdded: (Long) -> Unit,
+) {
+  var busy by mutableStateOf(false)
+    private set
+
+  var error by mutableStateOf<Phrase?>(null)
+
+  fun submit(f: suspend () -> Long) {
+    if (busy) return
+    busy = true
+    error = null
+    scope.launch {
+      try {
+        val id = f()
+        if (dialog.isActive) onAdded(id)
+      } catch (e: IOException) {
+        onFailure(e)
+      } catch (e: TimeoutCancellationException) {
+        onFailure(e)
+      } finally {
+        busy = false
+      }
+    }
+  }
+
+  private fun onFailure(e: Exception) {
+    if (dialog.isActive) error = e.phrase(R.string.addNetwork_failed)
+    else toasts.error(Phrase(R.string.addNetwork_failed), e)
+  }
+}
+
+@Composable
+private fun rememberAdding(scope: CoroutineScope?, onAdded: (Long) -> Unit): Adding {
+  val dialog = rememberCoroutineScope()
+  val toasts = LocalToasts.current
+  val added by rememberUpdatedState(onAdded)
+  return remember(scope, toasts) { Adding(scope ?: dialog, dialog, toasts) { added(it) } }
+}
+
+/** Creates a network, or joins one by an invite string, then selects it. Calls are made in [scope], which outlives it. */
 @Composable
 fun AddNetworkDialog(
   profileName: String,
@@ -77,37 +130,26 @@ fun AddNetworkDialog(
   actions: NetworkActions,
   onClose: () -> Unit,
   initialPage: AddNetworkPage = AddNetworkPage.Create,
+  scope: CoroutineScope? = null,
 ) {
   var page by remember { mutableStateOf(initialPage) }
-  var error by remember { mutableStateOf<Phrase?>(null) }
-  var busy by remember { mutableStateOf(false) }
-  val scope = rememberCoroutineScope()
-  val open = { next: AddNetworkPage ->
-    error = null
-    page = next
-  }
-  val submit = { f: suspend () -> Long ->
-    if (!busy) {
-      busy = true
-      error = null
-      scope.launch {
-        try {
-          actions.select(f())
-          onClose()
-        } catch (_: TimeoutCancellationException) {
-          error = Phrase(R.string.common_noAnswer)
-        } catch (e: IOException) {
-          error = e.phrase(R.string.addNetwork_failed)
-        } finally {
-          busy = false
-        }
-      }
+  val adding =
+    rememberAdding(scope) {
+      actions.select(it)
+      onClose()
     }
+  val open = { next: AddNetworkPage ->
+    adding.error = null
+    page = next
   }
   Dialog(
     onDismissRequest = { if (page == initialPage) onClose() else open(AddNetworkPage.Create) },
     DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
   ) {
+    (page as? AddNetworkPage.Accept)?.let { accept ->
+      InvitePage { AcceptForm(accept.invite, profileName, adding, actions, onClose) }
+      return@Dialog
+    }
     Box(
       Modifier.fillMaxSize().clickable(null, null, onClick = onClose).safeDrawingPadding().padding(10.dp),
       Alignment.Center,
@@ -121,10 +163,10 @@ fun AddNetworkDialog(
           .verticalScroll(rememberScrollState())
       ) {
         Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-          when (val p = page) {
+          when (page) {
             AddNetworkPage.Create ->
-              CreateForm(profileName, busy, error, onInvite = { open(AddNetworkPage.Code) }) { name, icon ->
-                submit { actions.create(name, icon) }
+              CreateForm(profileName, adding.busy, adding.error, onInvite = { open(AddNetworkPage.Code) }) { name, icon ->
+                adding.submit { actions.create(name, icon) }
               }
             AddNetworkPage.Code ->
               CodeForm { invite ->
@@ -136,7 +178,7 @@ fun AddNetworkDialog(
                   onClose()
                 }
               }
-            is AddNetworkPage.Accept -> AcceptForm(p.invite, profileName, busy, error, submit, actions, onClose)
+            is AddNetworkPage.Accept -> {}
           }
         }
         Icon(
@@ -152,6 +194,112 @@ fun AddNetworkDialog(
     }
   }
 }
+
+/** An invitation, over everything: only what is in the form leaves it, or Back. */
+@Composable
+private fun InvitePage(content: @Composable ColumnScope.() -> Unit) =
+  Box(
+    Modifier.fillMaxSize()
+      .background(Colors.layoutBody)
+      .safeDrawingPadding()
+      .verticalScroll(rememberScrollState())
+      .padding(start = 10.dp, top = 100.dp, end = 10.dp, bottom = 10.dp),
+    Alignment.TopCenter,
+  ) {
+    val shape = RoundedCornerShape(6.4.dp)
+    Column(
+      Modifier.widthIn(max = 480.dp)
+        .fillMaxWidth()
+        .shadow(8.dp, shape)
+        .background(Colors.modal, shape)
+        .padding(20.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      content = content,
+    )
+  }
+
+private sealed interface Lookup {
+  /** The user has yet to agree to the server being asked. */
+  data object Ask : Lookup
+
+  data object Loading : Lookup
+
+  data object Failed : Lookup
+
+  data class Found(val invite: Invite) : Lookup
+}
+
+/** Joins a network by a link to an invitation, then selects it. */
+@Composable
+fun InviteLinkDialog(
+  link: Link.Invite,
+  profileName: String,
+  networks: NetworksState,
+  actions: NetworkActions,
+  scope: CoroutineScope?,
+  onClose: () -> Unit,
+  lookUp: suspend (Link.Invite) -> Invite = Link.Invite::lookUp,
+) {
+  var state by remember(link) { mutableStateOf<Lookup>(Lookup.Ask) }
+  val select = { id: Long ->
+    actions.select(id)
+    onClose()
+  }
+  val adding = rememberAdding(scope, select)
+  LaunchedEffect(link, state == Lookup.Loading) {
+    if (state != Lookup.Loading) return@LaunchedEffect
+    state =
+      try {
+        Lookup.Found(lookUp(link))
+      } catch (_: IOException) {
+        Lookup.Failed
+      } catch (_: TimeoutCancellationException) {
+        Lookup.Failed
+      }
+  }
+  val joined = (state as? Lookup.Found)?.let { found -> networks.networks.values.find { it.key == found.invite.networkKey } }
+  // Joining one adds it before the call returns.
+  if (joined != null && !adding.busy) LaunchedEffect(joined.id) { select(joined.id) }
+  Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    InvitePage {
+      when (val s = state) {
+        Lookup.Ask -> {
+          val address = link.server.run { if (port == HttpUrl.defaultPort(scheme)) host else "$host:$port" }
+          Text(tr(R.string.inviteAuth_lookUp, "host" to address), align = TextAlign.Center)
+          Box(Modifier.padding(top = 12.dp)) {
+            FormButton(tr(R.string.inviteAuth_continue), Colors.input, true) { state = Lookup.Loading }
+          }
+          Row(Modifier.fillMaxWidth().padding(top = 6.4.dp)) {
+            LinkText(tr(R.string.inviteAuth_reject), onClick = onClose)
+          }
+        }
+        Lookup.Loading -> Text(tr(R.string.inviteAuth_loading), Modifier.fillMaxWidth())
+        Lookup.Failed -> {
+          Text(tr(R.string.inviteAuth_error), Modifier.fillMaxWidth().padding(bottom = 8.dp))
+          Row(Modifier.fillMaxWidth()) { Link(tr(R.string.inviteAuth_continue), onClose) }
+        }
+        is Lookup.Found -> AcceptForm(s.invite, profileName, adding, actions, onClose)
+      }
+    }
+  }
+}
+
+/** Asks before a link opens a stream that [network]'s directory doesn't list. */
+@Composable
+fun UnlistedStreamDialog(network: String, onOpen: () -> Unit, onClose: () -> Unit) =
+  Dialog(onClose) {
+    val shape = RoundedCornerShape(10.dp)
+    Column(
+      Modifier.widthIn(max = 400.dp).background(Colors.modal, shape).padding(20.dp),
+      Arrangement.spacedBy(16.dp),
+    ) {
+      Text(tr(R.string.directory_linkUnlisted, "network" to network))
+      ButtonSet {
+        Link(tr(R.string.cancel), onClose)
+        PrimaryButton(tr(R.string.directory_linkOpen), onOpen)
+      }
+    }
+  }
 
 @Composable
 private fun Heading(title: String, description: String) {
@@ -224,16 +372,21 @@ private fun CodeForm(onInvite: (Invite) -> Unit) {
 private fun AcceptForm(
   invite: Invite,
   profileName: String,
-  busy: Boolean,
-  error: Phrase?,
-  submit: (suspend () -> Long) -> Unit,
+  adding: Adding,
   actions: NetworkActions,
   onReject: () -> Unit,
 ) {
   var alias by remember { mutableStateOf(profileName) }
   var servers by remember { mutableStateOf(invite.servers.toSet()) }
-  val valid = alias.isEmpty() || validName.matches(alias)
-  val join = { if (valid) submit { actions.join(invite, invite.servers.filter(servers::contains), alias) } }
+  // The alias when it was last left. Once submitted, it's checked as it's typed.
+  var checked by remember { mutableStateOf(profileName) }
+  var focused by remember { mutableStateOf(false) }
+  var submitted by remember { mutableStateOf(false) }
+  val valid = { name: String -> name.isEmpty() || validName.matches(name) }
+  val join = {
+    submitted = true
+    if (valid(alias)) adding.submit { actions.join(invite, invite.servers.filter(servers::contains), alias) }
+  }
   Text(
     tr(R.string.inviteAuth_header, "peer" to invite.inviter),
     size = 14.4.sp,
@@ -241,13 +394,18 @@ private fun AcceptForm(
     align = TextAlign.Center,
   )
   Text(invite.networkName, Modifier.padding(top = 6.4.dp, bottom = 16.dp), 32.sp, align = TextAlign.Center)
-  if (error != null) InputError(error)
+  adding.error?.let { InputError(it) }
   TextInput(
     tr(R.string.inviteAuth_alias),
     alias,
     { alias = it },
     tr(R.string.inviteAuth_aliasPlaceholder),
-    if (valid) null else Phrase(R.string.common_nameInvalid),
+    if (valid(if (submitted) alias else checked)) null else Phrase(R.string.common_nameInvalid),
+    modifier =
+      Modifier.onFocusChanged {
+        if (focused && !it.isFocused) checked = alias
+        focused = it.isFocused
+      },
     onDone = join,
   )
   Text(tr(R.string.inviteAuth_aliasDescription), Modifier.fillMaxWidth())
@@ -270,7 +428,7 @@ private fun AcceptForm(
       }
     }
   }
-  Box(Modifier.padding(top = 12.dp)) { FormButton(tr(R.string.inviteAuth_continue), Colors.input, !busy) { join() } }
+  Box(Modifier.padding(top = 12.dp)) { FormButton(tr(R.string.inviteAuth_continue), Colors.input, !adding.busy) { join() } }
   Row(Modifier.fillMaxWidth().padding(top = 6.4.dp)) { LinkText(tr(R.string.inviteAuth_reject), onClick = onReject) }
 }
 

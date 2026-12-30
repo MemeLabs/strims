@@ -26,6 +26,22 @@ object Icons {
         "M12 9L12 13 M12 17L12.01 17"
     )
 
+  val alertCircle = feather("M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0 M12 8L12 12 M12 16L12.01 16")
+  val alertOctagon =
+    feather(
+      "M7.86 2L16.14 2L22 7.86L22 16.14L16.14 22L7.86 22L2 16.14L2 7.86z M12 8L12 12 M12 16L12.01 16"
+    )
+  val alertFilled =
+    bootstrap(
+      "M16 8A8 8 0 1 1 0 8a8 8 0 0 1 16 0M8 4a.905.905 0 0 0-.9.995l.35 3.507a.552.552 0 0 0 1.1 0l.35-3.507" +
+        "A.905.905 0 0 0 8 4m.002 6a1 1 0 1 0 0 2 1 1 0 0 0 0-2"
+    )
+  val checkCircle = feather("M22 11.08V12a10 10 0 1 1-5.93-9.14 M22 4L12 14.01L9 11.01")
+  val checkFilled =
+    material(
+      "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"
+    )
+
   val drawerOpen = feather("M20 4L20 20 M15 12L4 12 M8 8L4 12L8 16")
   val drawerClose = feather("M4 4L4 20 M9 12L20 12 M16 8L20 12L16 16")
   val height = feather("M12 20H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12 M18 9L18 21 M15 18L18 21L21 18 M15 12L18 9L21 12")

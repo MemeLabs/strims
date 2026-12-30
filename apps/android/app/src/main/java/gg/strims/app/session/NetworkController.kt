@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import okio.ByteString
 
 interface NetworkActions {
   /** Shows a network's directory, or with null every network's. */
@@ -35,9 +36,9 @@ interface NetworkActions {
   suspend fun join(invite: Invite, servers: List<BootstrapClient>, alias: String): Long = 0
 }
 
-/** The profile's networks, over the node's frontend. */
-class NetworkController(private val scope: CoroutineScope) : NetworkActions {
-  private val mutableState = MutableStateFlow(NetworksState())
+/** The profile's networks, over the node's frontend. The one whose key is [wanted] is selected once it's there. */
+class NetworkController(private val scope: CoroutineScope, wanted: ByteString? = null) : NetworkActions {
+  private val mutableState = MutableStateFlow(NetworksState(wanted = wanted))
   val state: StateFlow<NetworksState> = mutableState
 
   private var frontend: Frontend? = null
@@ -79,7 +80,7 @@ class NetworkController(private val scope: CoroutineScope) : NetworkActions {
     } finally {
       this.frontend = null
       savedOrder = emptyList()
-      mutableState.value = NetworksState()
+      mutableState.update { NetworksState(wanted = it.wanted) }
     }
   }
 
@@ -89,7 +90,7 @@ class NetworkController(private val scope: CoroutineScope) : NetworkActions {
     if (unsaved.get() == 0) mutableState.update { it.copy(order = order) }
   }
 
-  override fun select(id: Long?) = mutableState.update { it.copy(selected = id) }
+  override fun select(id: Long?) = mutableState.update { it.select(id) }
 
   override fun move(from: Int, to: Int) {
     val frontend = frontend ?: return

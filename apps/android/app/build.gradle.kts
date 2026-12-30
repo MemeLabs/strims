@@ -1,3 +1,4 @@
+import com.android.build.api.variant.BuildConfigField
 import groovy.json.JsonParserType
 import groovy.json.JsonSlurper
 
@@ -129,7 +130,20 @@ val buildNode =
     sdk = androidComponents.sdkComponents.sdkDirectory
   }
 
+// Known to release builds alone: a new commit would make every other build's app and tests stale.
+val revision =
+  providers
+    .exec {
+      commandLine("git", "rev-parse", "--short=7", "HEAD")
+      isIgnoreExitValue = true
+    }
+    .standardOutput
+    .asText
+    .map { it.trim() }
+
 androidComponents.onVariants { variant ->
+  val known = if (variant.buildType == "release") revision else providers.provider { "" }
+  variant.buildConfigFields?.put("REVISION", known.map { BuildConfigField("String", "\"$it\"", null) })
   variant.sources.jniLibs?.addGeneratedSourceDirectory(buildNode, BuildNode::libraries)
   variant.sources.res?.addGeneratedSourceDirectory(generateStrings, GenerateStrings::resources)
 }

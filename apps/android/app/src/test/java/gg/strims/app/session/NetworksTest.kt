@@ -45,6 +45,22 @@ class NetworksTest {
   }
 
   @Test
+  fun theNetworkLastSelectedIsSelectedWhenItComesBack() {
+    val stop = NetworkEvent(network_stop = NetworkEvent.NetworkStop(1))
+    var s = NetworksState(wanted = "a".encodeUtf8()).fold(start(2, "b"))
+    assertNull(s.selected)
+    s = s.fold(start(1, "a"))
+    assertEquals(1L, s.selected)
+    s = s.fold(stop).fold(start(1, "a"))
+    assertEquals(1L, s.selected)
+    s = s.select(null).fold(stop).fold(start(1, "a"))
+    assertNull(s.selected)
+    // One just joined may be selected before it's known.
+    s = s.select(3).fold(start(3, "c"))
+    assertEquals(3L to "c".encodeUtf8(), s.selected to s.wanted)
+  }
+
+  @Test
   fun networksTheOrderLacksComeLast() {
     val s = listOf(start(-1, "last"), start(3, "c"), start(1, "a"), start(2, "b")).fold(NetworksState(), NetworksState::fold)
     assertEquals(listOf("a", "b", "c", "last"), s.names())
