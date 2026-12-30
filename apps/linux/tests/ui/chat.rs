@@ -1,7 +1,7 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use strims_linux::api::Reply;
+use strims_linux::api::{ApiError, Reply};
 use strims_linux::store::Store;
 use strims_linux::stories::fixtures::{self, ROOM_KEY, World, network_key, peer_key};
 use strims_linux::stories::{open_user_menu, press, type_key};
@@ -52,6 +52,10 @@ pub const TESTS: &[Test] = &[
     ("the_stream_card_opens_it", the_stream_card_opens_it),
     ("chats_are_freed", chats_are_freed),
     ("emotes_draw_after_the_menu", emotes_draw_after_the_menu),
+    ("gems_stay_as_they_change", gems_stay_as_they_change),
+    ("the_whispers_keep_the_focus", the_whispers_keep_the_focus),
+    ("refused_settings_are_undone", refused_settings_are_undone),
+    ("logging_out_leaves_the_chats", logging_out_leaves_the_chats),
 ];
 
 fn chat_draws_messages(app: &adw::Application) {
@@ -414,6 +418,40 @@ fn mini_chats_fit_the_bar(app: &adw::Application) {
     chat.set_mini_kept(false);
     settle(200);
     assert!(newest.is_mapped() && minis(&window) == [newest.clone()]);
+
+    // Nor does one that is back at once lose them.
+    chat.mini_bar().set_visible(false);
+    chat.mini_bar().set_visible(true);
+    settle(200);
+    assert_eq!(minis(&window), std::slice::from_ref(&newest));
+
+    // Resized while it is hidden, it has those there is room for.
+    chat.set_mini_kept(true);
+    chat.mini_bar().set_visible(false);
+    window.set_default_size(1600, 900);
+    settle(200);
+    chat.pop_out(&room(104));
+    assert_eq!(minis(&window).len(), 1, "it has the room it had");
+    let newest = minis(&window)[0].clone();
+    chat.mini_bar().set_visible(true);
+    chat.set_mini_kept(false);
+    settle(200);
+    chat.pop_out(&room(101));
+    chat.pop_out(&room(102));
+    settle(200);
+    assert_eq!(minis(&window).len(), 3);
+    assert_eq!(minis(&window)[2], newest);
+
+    // Nor are there any beside a chat that fills the window.
+    shell.toggle_full_chat();
+    until("none is left", || minis(&window).is_empty().then_some(()));
+    shell.toggle_full_chat();
+    until("there is room", || {
+        (chat.mini_bar().width() > 1000).then_some(())
+    });
+    settle(200);
+    chat.pop_out(&room(104));
+    assert_eq!(minis(&window).len(), 1);
 
     // Where there is no bar there are none.
     chat.mini_bar().set_visible(false);
@@ -1092,4 +1130,114 @@ fn chats_are_freed(app: &adw::Application) {
         }
     }
     assert!(leaks.is_empty(), "leaked: {leaks:#?}");
+}
+
+fn gems_stay_as_they_change(app: &adw::Application) {
+    let (window, shell, _) = session(app, 1372, 900);
+    let chat = shell.chat();
+    for n in [101, 102, 103] {
+        chat.open_room(network_key(1), vec![n; 32], "test");
+    }
+    // As their messages come a press or the focus on one stays on it.
+    let before = gems(&window);
+    assert!(before[1].grab_focus());
+    let badge = |gem: &gtk::Button| find::<gtk::Label>(gem, &|l| l.has_css_class("badge"));
+    until("a badge", || badge(&before[1]));
+    assert_eq!(gems(&window), before);
+    assert!(before[1].has_focus());
+
+    chat.close(&room(101));
+    settle(50);
+    assert_eq!(gems(&window), before[1..]);
+    assert!(before[1].has_focus());
+    chat.close(&room(102));
+    settle(50);
+    assert!(before[2].has_focus(), "the next has it");
+    window.destroy();
+}
+
+fn the_whispers_keep_the_focus(app: &adw::Application) {
+    let (window, _shell, _) = session(app, 1372, 900);
+    let pages = get::<adw::ViewStack>(&window, "the menu", |_| true);
+    pages.set_visible_child_name("whispers");
+    let row = |name: &str| get::<adw::ActionRow>(&window, name, |r| r.title() == name);
+    row("Nept");
+    settle(300);
+    let first = row("tahley");
+    // It asks who is on again.
+    pages.set_visible_child_name("rooms");
+    pages.set_visible_child_name("whispers");
+    assert!(first.grab_focus());
+    until("the rows are new", || {
+        first.parent().is_none().then_some(())
+    });
+    assert!(row("tahley").has_focus());
+    window.destroy();
+}
+
+fn refused_settings_are_undone(app: &adw::Application) {
+    let (window, _shell, _) = session_with(app, 1372, 900, |method| {
+        if method.ends_with("SetUIConfig") {
+            return Reply::Error(ApiError::new("no room"));
+        }
+        fixtures::answer(World::Full, method)
+    });
+    let pages = get::<adw::ViewStack>(&window, "the menu", |_| true);
+    pages.set_visible_child_name("settings");
+    let time = get::<adw::SwitchRow>(&window, "a setting", |r| r.title() == "Show time");
+    let was = time.is_active();
+    time.set_active(!was);
+    assert_ne!(time.is_active(), was);
+    until("it is undone", || (time.is_active() == was).then_some(()));
+    get::<gtk::Label>(&window, "it says why", |l| {
+        l.label() == "Couldn't save the chat settings: No room"
+    });
+    window.destroy();
+}
+
+fn logging_out_leaves_the_chats(app: &adw::Application) {
+    use strims_proto::network::v1::directory::FrontendPartRequest;
+    let (window, shell, calls) = session(app, 1372, 900);
+    let chat = shell.chat();
+    chat.open_room(network_key(1), vec![102; 32], "spoilers");
+    chat.pop_out(&room(102));
+    chat.open_room(network_key(1), ROOM_KEY.to_vec(), "test");
+    chat.open_whispers(peer_key("Nept"), "Nept");
+    settle(300);
+    say(chat.widget(), "bye");
+    chat.show(&Topic::Room(ROOM_KEY.to_vec()));
+    let button = get::<gtk::MenuButton>(chat.widget(), "the emotes", |b| {
+        b.tooltip_text().as_deref() == Some("Emotes")
+    });
+    button.popup();
+    let gone = Rc::new(Cell::new(0));
+    let views = [
+        chat.widget().clone().upcast::<gtk::Widget>(),
+        chat.mini_bar().clone().upcast(),
+        minis(&window)[0].clone(),
+        button.popover().unwrap().upcast(),
+        button.clone().upcast(),
+    ];
+    let count = views.len();
+    for view in &views {
+        let gone = gone.clone();
+        view.add_weak_ref_notify_local(move || gone.set(gone.get() + 1));
+    }
+    drop((views, button));
+
+    shell.close();
+    drop(shell);
+    window
+        .content()
+        .and_downcast::<adw::ToastOverlay>()
+        .unwrap()
+        .set_child(Some(&gtk::Label::new(Some("bye"))));
+    until("the views go", || (gone.get() == count).then_some(()));
+    let sent = called::<WhisperRequest>(&calls, "Frontend.Whisper");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        called::<FrontendPartRequest>(&calls, "Frontend.Part").len(),
+        2
+    );
+    window.destroy();
 }

@@ -69,7 +69,7 @@ pub const STORIES: &[Story] = &[
         let (ctx, panel) = chat(w, p, World::Full);
         panel.open_room(fixtures::network_key(1), ROOM_KEY.to_vec(), "test");
         let w = w.clone();
-        Box::new(move || {
+        when_placed(&w.clone(), move || {
             ctx.chat.update(|s| {
                 let tag = chat_proto::UiConfigTag {
                     peer_key: fixtures::peer_key("soadsoap"),
@@ -85,7 +85,7 @@ pub const STORIES: &[Story] = &[
         let (_, panel) = chat(w, p, World::Full);
         panel.open_room(fixtures::network_key(1), ROOM_KEY.to_vec(), "test");
         let w = w.clone();
-        Box::new(move || open_user_menu(&w, "widdlez"))
+        when_placed(&w.clone(), move || open_user_menu(&w, "widdlez"))
     }),
     story("Chat/Emotes", PANE, |w, p| {
         emote_menu(w, p, Topic::Room(ROOM_KEY.to_vec()), "")
@@ -112,6 +112,30 @@ pub const STORIES: &[Story] = &[
         })
     }),
 ];
+
+/// Does this once `ready`, as a busy machine takes its time.
+fn once(ready: impl Fn() -> bool + 'static, f: impl FnOnce() + 'static) -> After {
+    Box::new(move || {
+        gtk::glib::spawn_future_local(async move {
+            for _ in 0..500 {
+                if ready() {
+                    return f();
+                }
+                gtk::glib::timeout_future(std::time::Duration::from_millis(20)).await;
+            }
+        });
+    })
+}
+
+/// Does this once the room's messages have their places.
+fn when_placed(w: &adw::ToastOverlay, f: impl FnOnce() + 'static) -> After {
+    let w = w.clone();
+    let ready = move || {
+        find::<gtk::TextView>(&w, &|t| t.is_mapped())
+            .is_some_and(|v| v.iter_location(&v.buffer().end_iter()).y() > 100)
+    };
+    once(ready, f)
+}
 
 /// A thread's emote menu, searched, with an item's details.
 fn emote_menu(w: &adw::ToastOverlay, p: &Store<Prefs>, topic: Topic, query: &'static str) -> After {
@@ -151,7 +175,9 @@ fn emote_menu(w: &adw::ToastOverlay, p: &Store<Prefs>, topic: Topic, query: &'st
 fn mini_chats(w: &adw::ToastOverlay, p: &Store<Prefs>) -> After {
     let (_, shell) = shell(w, p, World::Full);
     let w = w.clone();
-    Box::new(move || {
+    let bar = shell.chat().mini_bar().clone();
+    let ready = move || bar.is_mapped() && bar.width() > 0;
+    once(ready, move || {
         let panel = shell.chat();
         let network = || fixtures::network_key(1);
         panel.open_room(network(), vec![102; 32], "spoilers");
