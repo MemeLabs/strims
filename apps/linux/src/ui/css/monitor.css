@@ -1,0 +1,3 @@
+.monitor-tabs { padding: 0 6px 6px; }
+.metrics-tree { background: none; }
+.metrics-tree > row { padding: 2px 12px; min-height: 0; }

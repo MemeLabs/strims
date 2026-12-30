@@ -387,7 +387,7 @@ impl Shell {
     }
 
     pub fn show_monitor(&self) {
-        monitor::show(&self.0.ctx, &self.0.root);
+        monitor::show(&self.0.ctx, &self.0.root, Rc::new(Vec::new));
     }
 
     pub fn focus_search(&self) {

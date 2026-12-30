@@ -788,6 +788,9 @@ fn answer(world: World, method: &str) -> Reply {
                 ..Default::default()
             }],
         }),
+        "metrics.v1.MetricsFrontend.WatchMetrics" if world != World::Broken => {
+            super::monitor::watch(world)
+        }
         // The rest answer with their defaults: a message of no bytes.
         _ if world == World::Broken => Reply::Error(ApiError::new("the node is out of coffee")),
         _ => Reply::Values(vec![Vec::new()]),
