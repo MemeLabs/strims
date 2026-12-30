@@ -84,6 +84,47 @@ messages, which share the inline drawing of emotes, then the rest.
   notifications, a screen reader, Twitch VODs, and a stream from another
   machine.
 
+### Android app
+What the web UI shows on a phone and the app (`android/`) doesn't, then what
+checks it.
+- **Signing in and joining.** In this order:
+  - log in with a pairing token, scanned or pasted (the app only makes
+    them);
+  - open `/invite/<code>` links and look their codes up (Targets, invite
+    shortlinks);
+  - open links to a stream, a network or an embed.
+- **Notifications.** Show the node's (`Notification.Watch`, `Dismiss`),
+  and a toast when a call the user started fails.
+- **Player.**
+  - A quality menu.
+  - Captions and subtitles.
+  - Casting.
+  - Double tap for full screen.
+  - Host the page embeds play in; the app has a stub. Check YouTube
+    playback and start times on a phone, and give Twitch's player the
+    400x300 it asks for in portrait.
+- **Chat.**
+  - Draw emote modifiers and emotes' style sheets, which are CSS: choose
+    between a WebView, a subset drawn natively and effects the app names.
+    Until then the app shows their SCSS read-only, for want of a Sass
+    compiler.
+  - Emoji in the emote menu, with skin tones, and in autocomplete.
+  - An emote's details on a tap: large, its code, its contributor.
+  - The stream someone is watching, in their menu.
+  - Flair, whispers inside rooms and banned messages, each with its
+    setting.
+- **Translations.** Move the text that is English in the source (settings,
+  login, the add-network dialogs and errors) to keys in `assets/locales`,
+  for the web UI, whose own is the same, and the app at once. Have German,
+  Hungarian and Chinese speakers translate them, and the keys Hungarian and
+  Chinese lack (`src/lib/i18n.test.ts` counts them).
+- **Tests.**
+  - Settings stories over a fake node with canned answers, its errors and
+    empty lists among them.
+  - Tests that tap, type and swipe: back, the drawers, form errors.
+  - A CI job that builds the app and runs `verifyRoborazziDebug`.
+  - A pass with TalkBack.
+
 ### Video
 - **Services.**
   - The VideoIngressShare service isn't served; it needs a design
