@@ -5,7 +5,12 @@
 .chat .tab.current { box-shadow: inset 0 -3px var(--strims-orange); }
 .chat .tab .letter { background: #007e00; color: white; border-radius: 8px; font-weight: bold; min-width: 32px; min-height: 32px; }
 .completions row { padding: 4px 8px; }
-.emote-grid button { padding: 4px; min-width: 32px; min-height: 32px; }
+.emote-menu button { min-width: 24px; min-height: 24px; padding: 4px; }
+.emote-menu .cell { padding: 0; min-width: 0; min-height: 0; border-radius: 6px; font-weight: normal; }
+.emote-menu .emoji { font-size: 22px; }
+.emote-menu .tone, .emote-menu .tone > button { font-size: 18px; padding: 2px 4px; }
+.emote-menu .current { color: var(--strims-orange); }
+.emote-menu .preview { min-height: 48px; border-top: 1px solid alpha(currentColor, 0.15); }
 .swatch { min-width: 20px; min-height: 20px; padding: 0; border-radius: 9999px; }
 .room-menu { background: var(--secondary-sidebar-bg-color); }
 .presence { min-width: 8px; min-height: 8px; border-radius: 9999px; background: var(--strims-muted); }

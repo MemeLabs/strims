@@ -3,7 +3,7 @@
 
 use strims_linux::store::Store;
 use strims_linux::stories::fixtures::{self, ROOM_KEY, World, network_key, peer_key};
-use strims_linux::stories::press;
+use strims_linux::stories::{press, type_key};
 use strims_linux::ui::Ctx;
 use strims_linux::ui::chat::Topic;
 use strims_linux::ui::shell::Shell;
@@ -27,6 +27,9 @@ pub const TESTS: &[Test] = &[
     ("mini_chats_fit_the_bar", mini_chats_fit_the_bar),
     ("gems_have_a_menu", gems_have_a_menu),
     ("the_room_menu_closes", the_room_menu_closes),
+    ("emotes_are_picked", emotes_are_picked),
+    ("emotes_are_picked_with_keys", emotes_are_picked_with_keys),
+    ("emoji_have_skin_tones", emoji_have_skin_tones),
     (
         "whispers_are_deleted_from_a_menu",
         whispers_are_deleted_from_a_menu,
@@ -461,5 +464,177 @@ fn whispers_are_deleted_from_a_menu(app: &adw::Application) {
     choose(&window, "Delete Whispers…");
     get::<adw::AlertDialog>(&window, "it asks", |_| true).force_close();
     settle(50);
+    window.destroy();
+}
+
+/// The composer, and its menu once open.
+fn open_emotes(window: &adw::ApplicationWindow, tip: &str) -> (gtk::Entry, gtk::Popover) {
+    let button = get::<gtk::MenuButton>(window, tip, |b| b.tooltip_text().as_deref() == Some(tip));
+    button.popup();
+    let popover = button.popover().unwrap();
+    until("the menu", || {
+        let grid = find::<gtk::Fixed>(&popover, &|_| true)?;
+        (grid.height() > 1000).then_some(())
+    });
+    let input = find::<gtk::Entry>(&button.parent().unwrap(), &|_| true).unwrap();
+    (input, popover)
+}
+
+fn cells(menu: &gtk::Popover) -> Vec<gtk::Button> {
+    fn walk(w: &gtk::Widget, found: &mut Vec<gtk::Button>) {
+        for w in std::iter::successors(w.first_child(), |w| w.next_sibling()) {
+            match w.downcast_ref::<gtk::Button>() {
+                Some(b) if b.has_css_class("cell") => found.push(b.clone()),
+                _ => walk(&w, found),
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(menu.upcast_ref(), &mut found);
+    found
+}
+
+/// The cell that shows this name in the footer.
+fn cell(menu: &gtk::Popover, name: &str) -> Option<gtk::Button> {
+    cells(menu).into_iter().find(|c| {
+        for controller in c.observe_controllers().iter::<glib::Object>() {
+            if let Some(m) = controller.ok().and_downcast::<gtk::EventControllerMotion>() {
+                m.emit_by_name::<()>("enter", &[&1.0f64, &1.0f64]);
+            }
+        }
+        find::<gtk::Label>(menu, &|l| l.label() == name).is_some()
+    })
+}
+
+fn search_emotes(menu: &gtk::Popover, query: &str) {
+    find::<gtk::SearchEntry>(menu, &|_| true)
+        .unwrap()
+        .set_text(query);
+}
+
+fn emotes_are_picked(app: &adw::Application) {
+    let (window, shell, calls) = session(app, 1372, 900);
+    shell
+        .chat()
+        .open_room(network_key(1), ROOM_KEY.to_vec(), "test");
+    until("the emotes", || {
+        chat_text(&window).contains("7×").then_some(())
+    });
+    let (input, menu) = open_emotes(&window, "Emotes");
+    let count = cells(&menu).len();
+    assert!(count < 250, "{count} cells for what is in view");
+    assert!(cell(&menu, "by memer").is_some(), "who made it");
+
+    // Labels are searched as names are.
+    search_emotes(&menu, "animated");
+    until("those found", || (cells(&menu).len() < 10).then_some(()));
+    assert!(cell(&menu, "NODDERS").is_some());
+    search_emotes(&menu, "comfyd");
+    let dog = until("the emote", || {
+        (cells(&menu).len() == 1)
+            .then(|| cell(&menu, "ComfyDog"))
+            .flatten()
+    });
+    dog.emit_clicked();
+    until("it is inserted", || {
+        (input.text() == "ComfyDog ").then_some(())
+    });
+    until("it closes", || (!menu.is_visible()).then_some(()));
+
+    let (_, menu) = open_emotes(&window, "Emotes");
+    search_emotes(&menu, "outtie");
+    let wave = until("the emoji", || {
+        (cells(&menu).len() == 1)
+            .then(|| cell(&menu, "waving hand"))
+            .flatten()
+    });
+    wave.emit_clicked();
+    wave.emit_clicked();
+    let sent = until("it is sent", || {
+        called::<strims_proto::chat::v1::ClientSendMessageRequest>(&calls, "ClientSendMessage")
+            .pop()
+    });
+    assert_eq!(sent.body, "👋");
+    assert_eq!(input.text(), "ComfyDog ", "what was typed stays");
+    settle(300);
+    assert_eq!(input.text(), "ComfyDog ");
+    window.destroy();
+}
+
+fn emotes_are_picked_with_keys(app: &adw::Application) {
+    use gtk::gdk::{Key, ModifierType};
+    let (window, shell, calls) = session(app, 1372, 900);
+    shell
+        .chat()
+        .open_room(network_key(1), ROOM_KEY.to_vec(), "test");
+    until("the emotes", || {
+        chat_text(&window).contains("7×").then_some(())
+    });
+    let (input, menu) = open_emotes(&window, "Emotes");
+    let name = || {
+        let focused = gtk::prelude::GtkWindowExt::focus(&window)?;
+        focused.has_css_class("cell").then_some(())?;
+        // The footer's.
+        let preview = find::<gtk::Box>(&menu, &|b| b.has_css_class("preview"))?;
+        let text = preview.last_child()?.first_child()?;
+        Some(text.downcast::<gtk::Label>().ok()?.label().to_string())
+    };
+    let grid = find::<gtk::Fixed>(&menu, &|_| true).unwrap();
+    let key = |key: Key| type_key(&grid, key, ModifierType::empty());
+    let search = find::<gtk::SearchEntry>(&menu, &|_| true).unwrap();
+    type_key(&search, Key::Down, ModifierType::empty());
+    assert_eq!(name().as_deref(), Some("AngelThump"));
+    key(Key::Right);
+    assert_eq!(name().as_deref(), Some("AYAYA"));
+    key(Key::End);
+    assert_eq!(name().as_deref(), Some("flag: Wales"));
+    // The icons follow.
+    settle(100);
+    let icon = |tip: &str| {
+        let tip = tip.to_owned();
+        find::<gtk::Button>(&menu, &|b| b.tooltip_text().as_deref() == Some(&tip)).unwrap()
+    };
+    assert!(icon("Flags").has_css_class("current"));
+    icon("Food & drink").emit_clicked();
+    until("its section", || {
+        icon("Food & drink").has_css_class("current").then_some(())
+    });
+    key(Key::Home);
+    key(Key::Down);
+    key(Key::Up);
+    assert_eq!(name().as_deref(), Some("AngelThump"));
+
+    type_key(&grid, Key::Return, ModifierType::SHIFT_MASK);
+    type_key(&grid, Key::Return, ModifierType::SHIFT_MASK);
+    assert_eq!(input.text(), "AngelThump AngelThump ");
+    settle(50);
+    assert!(menu.is_visible());
+    type_key(&grid, Key::Return, ModifierType::CONTROL_MASK);
+    until("it closes", || (!menu.is_visible()).then_some(()));
+    until("it is sent", || {
+        called::<strims_proto::chat::v1::ClientSendMessageRequest>(&calls, "ClientSendMessage")
+            .pop()
+    });
+    window.destroy();
+}
+
+fn emoji_have_skin_tones(app: &adw::Application) {
+    let (window, shell, calls) = session(app, 1372, 900);
+    shell.chat().open_whispers(peer_key("jbpratt"), "jbpratt");
+    let (_, menu) = open_emotes(&window, "Emoji");
+    assert!(cell(&menu, "PEPE").is_none(), "whispers have no emotes");
+    let tones = find::<gtk::MenuButton>(&menu, &|_| true).unwrap();
+    tones.popup();
+    let tones = tones.popover().unwrap();
+    get::<gtk::Button>(&tones, "a tone", |b| {
+        b.tooltip_text().as_deref() == Some("Dark")
+    })
+    .emit_clicked();
+    let saved = until("it is saved", || {
+        called::<strims_proto::chat::v1::SetUiConfigRequest>(&calls, "SetUIConfig").pop()
+    });
+    let config = saved.ui_config.unwrap();
+    assert_eq!(config.emoji_skin_tone, "\u{1f3ff}");
+    assert_eq!(config.max_lines, 1024, "the rest stays");
     window.destroy();
 }

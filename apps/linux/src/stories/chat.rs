@@ -64,16 +64,16 @@ pub const STORIES: &[Story] = &[
         mini_chats(w, p)
     }),
     story("Chat/Emotes", PANE, |w, p| {
-        let (_, panel) = chat(w, p, World::Full);
-        panel.open_room(fixtures::network_key(1), ROOM_KEY.to_vec(), "test");
-        let w = w.clone();
-        Box::new(move || {
-            if let Some(b) =
-                find::<gtk::MenuButton>(&w, &|b| b.tooltip_text().as_deref() == Some("Emotes"))
-            {
-                b.popup();
-            }
-        })
+        emote_menu(w, p, Topic::Room(ROOM_KEY.to_vec()), "")
+    }),
+    story("Chat/Emotes Found", PANE, |w, p| {
+        emote_menu(w, p, Topic::Room(ROOM_KEY.to_vec()), "an")
+    }),
+    story("Chat/Emoji", PANE, |w, p| {
+        emote_menu(w, p, Topic::Whisper(fixtures::peer_key("jbpratt")), "hand")
+    }),
+    story("Chat/Emoji None Found", PANE, |w, p| {
+        emote_menu(w, p, Topic::Whisper(fixtures::peer_key("jbpratt")), "zzzz")
     }),
     story("Chat/Completions", PANE, |w, p| {
         let (_, panel) = chat(w, p, World::Full);
@@ -89,7 +89,41 @@ pub const STORIES: &[Story] = &[
     }),
 ];
 
-/// A room and whispers popped out, the whispers minimized before they came.
+/// A thread's emote menu, searched, with an item's details.
+fn emote_menu(w: &adw::ToastOverlay, p: &Store<Prefs>, topic: Topic, query: &'static str) -> After {
+    let (ctx, panel) = chat(w, p, World::Full);
+    match topic {
+        Topic::Room(key) => panel.open_room(fixtures::network_key(1), key, "test"),
+        Topic::Whisper(key) => panel.open_whispers(key, "jbpratt"),
+    }
+    let w = w.clone();
+    Box::new(move || {
+        if !query.is_empty() {
+            ctx.chat
+                .update(|s| s.config.emoji_skin_tone = "\u{1f3fd}".into());
+        }
+        let menu = find::<gtk::MenuButton>(&w, &|b| b.is_mapped());
+        let Some(menu) = menu else { return };
+        menu.popup();
+        let Some(popover) = menu.popover() else {
+            return;
+        };
+        if let Some(search) = find::<gtk::SearchEntry>(&popover, &|_| true) {
+            search.set_text(query);
+        }
+        gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
+            let named = |b: &gtk::Button| b.has_css_class("cell");
+            let cells = popover
+                .first_child()
+                .and_then(|_| find::<gtk::Button>(&popover, &named));
+            if let Some(cell) = cells {
+                cell.grab_focus();
+            }
+        });
+    })
+}
+
+/// Rooms popped out, the newest minimized before its messages came.
 fn mini_chats(w: &adw::ToastOverlay, p: &Store<Prefs>) -> After {
     let (_, shell) = shell(w, p, World::Full);
     let w = w.clone();

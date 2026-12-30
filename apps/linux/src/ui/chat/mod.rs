@@ -5,6 +5,8 @@
 //! and the current thread.
 
 mod composer;
+mod emoji;
+mod emote_menu;
 mod menu;
 mod mini;
 mod prefs;

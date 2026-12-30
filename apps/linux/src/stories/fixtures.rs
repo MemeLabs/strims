@@ -351,8 +351,11 @@ pub fn assets() -> chat::AssetBundle {
                 .into_iter()
                 .collect(),
             labels: vec![if frames > 0 { "animated" } else { "static" }.into()],
+            contributor: (name == "AngelThump").then(|| chat::EmoteContributor {
+                name: "memer".into(),
+                link: "https://example.com/memer".into(),
+            }),
             enable: name != "BOOMER",
-            ..Default::default()
         });
     chat::AssetBundle {
         room: Some(chat::Room {

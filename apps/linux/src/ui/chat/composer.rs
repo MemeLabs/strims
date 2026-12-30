@@ -1,8 +1,8 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The message entry, with completions as the user types and the room's
-//! emotes to pick from.
+//! The message entry, with completions as the user types and a menu of
+//! emotes and emoji.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -10,9 +10,9 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk::{gdk, glib};
 
+use super::emote_menu::{self, Pick};
 use crate::chat::{Assets, Completion, complete};
 use crate::store::Store;
-use crate::ui::emotes::Emotes;
 use crate::ui::{self, Ctx};
 
 const MAX_COMPLETIONS: usize = 8;
@@ -51,7 +51,6 @@ impl Composer {
         let entry = gtk::Entry::builder()
             .placeholder_text("Write a message…")
             .hexpand(true)
-            .show_emoji_icon(true)
             .build();
         entry.update_property(&[gtk::accessible::Property::Label("Message")]);
         let root = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -91,9 +90,13 @@ impl Composer {
             at: Cell::new(None),
             send: RefCell::default(),
         }));
-        if room {
-            composer.add_emotes();
-        }
+        let weak = Rc::downgrade(&composer.0);
+        let button = emote_menu::button(ctx, room.then_some(assets), move |pick| {
+            if let Some(inner) = weak.upgrade() {
+                Composer(inner).picked(pick);
+            }
+        });
+        composer.0.root.append(&button);
         composer.connect();
         composer
     }
@@ -108,6 +111,14 @@ impl Composer {
 
     /// Adds a word at the caret, spaced from those around it.
     pub fn insert(&self, word: &str) {
+        self.put(word);
+        let entry = &self.0.entry;
+        let at = entry.position();
+        entry.grab_focus_without_selecting();
+        entry.set_position(at);
+    }
+
+    fn put(&self, word: &str) {
         let entry = &self.0.entry;
         let mut at = entry.position();
         let before = entry.chars(0, at);
@@ -119,7 +130,6 @@ impl Composer {
         self.0.editing.set(true);
         entry.insert_text(&format!("{space}{word} "), &mut at);
         self.0.editing.set(false);
-        entry.grab_focus_without_selecting();
         entry.set_position(at);
     }
 
@@ -302,111 +312,19 @@ impl Composer {
         }
     }
 
-    /// The button that opens the room's emotes.
-    fn add_emotes(&self) {
-        let search = gtk::SearchEntry::builder()
-            .placeholder_text("Find an emote")
-            .build();
-        let grid = gtk::FlowBox::builder()
-            .selection_mode(gtk::SelectionMode::None)
-            .max_children_per_line(6)
-            .min_children_per_line(4)
-            .css_classes(["emote-grid"])
-            .valign(gtk::Align::Start)
-            .build();
-        let scroll = gtk::ScrolledWindow::builder()
-            .child(&grid)
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .min_content_width(330)
-            .min_content_height(320)
-            .build();
-        let empty = adw::StatusPage::builder()
-            .title("No Emotes")
-            .description("This room has no emotes that match")
-            .css_classes(["compact"])
-            .build();
-        let stack = gtk::Stack::new();
-        stack.add_named(&scroll, Some("grid"));
-        stack.add_named(&empty, Some("empty"));
-        let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
-        content.append(&search);
-        content.append(&stack);
-        // The button is at the pane's edge.
-        let popover = gtk::Popover::builder()
-            .child(&content)
-            .halign(gtk::Align::End)
-            .has_arrow(false)
-            .position(gtk::PositionType::Top)
-            .build();
-        let button = gtk::MenuButton::builder()
-            .icon_name("face-smile-big-symbolic")
-            .tooltip_text("Emotes")
-            .popover(&popover)
-            .css_classes(["flat"])
-            .valign(gtk::Align::Center)
-            .build();
-        let emotes = Emotes::default();
-        let fill: Rc<dyn Fn()> = Rc::new({
-            let weak = Rc::downgrade(&self.0);
-            let (search, popover) = (search.downgrade(), popover.downgrade());
-            move || {
-                let Some(search) = search.upgrade() else {
-                    return;
-                };
-                let Some(composer) = weak.upgrade().map(Composer) else {
-                    return;
-                };
-                ui::clear_flow(&grid);
-                let query = search.text().to_lowercase();
-                let assets = composer.0.assets.get();
-                let mut any = false;
-                for e in assets.sorted() {
-                    if !e.name.to_lowercase().contains(&query) {
-                        continue;
-                    }
-                    any = true;
-                    let child: gtk::Widget = match emotes.get(e, true) {
-                        Some(sprite) => {
-                            sprite.play();
-                            gtk::Picture::builder()
-                                .paintable(&sprite)
-                                .can_shrink(false)
-                                .halign(gtk::Align::Center)
-                                .valign(gtk::Align::Center)
-                                .build()
-                                .upcast()
-                        }
-                        None => gtk::Label::new(Some(&e.name)).upcast(),
-                    };
-                    let b = gtk::Button::builder()
-                        .child(&child)
-                        .tooltip_text(&e.name)
-                        .css_classes(["flat"])
-                        .build();
-                    b.update_property(&[gtk::accessible::Property::Label(&e.name)]);
-                    b.connect_clicked({
-                        let (name, weak) = (e.name.clone(), Rc::downgrade(&composer.0));
-                        let popover = popover.clone();
-                        move |_| {
-                            if let Some(p) = popover.upgrade() {
-                                p.popdown();
-                            }
-                            if let Some(inner) = weak.upgrade() {
-                                Composer(inner).insert(&name);
-                            }
-                        }
-                    });
-                    grid.insert(&b, -1);
+    fn picked(&self, pick: Pick) {
+        match pick {
+            // The menu has the focus while it is open.
+            Pick::Insert { text, keep: true } => self.put(&text),
+            Pick::Insert { text, keep: false } => self.insert(&text),
+            Pick::Send(text) => {
+                let send = self.0.send.borrow().clone();
+                if let Some(send) = send {
+                    send(text);
                 }
-                stack.set_visible_child_name(if any { "grid" } else { "empty" });
+                self.0.entry.grab_focus_without_selecting();
             }
-        });
-        search.connect_search_changed({
-            let fill = fill.clone();
-            move |_| fill()
-        });
-        popover.connect_map(move |_| fill());
-        self.0.root.append(&button);
+        }
     }
 }
 

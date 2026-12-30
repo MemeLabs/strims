@@ -220,3 +220,14 @@ pub fn press(widget: &impl IsA<gtk::Widget>, button: u32, x: f64, y: f64) {
         }
     }
 }
+
+/// Presses a key on a widget, for what its key controllers do.
+pub fn type_key(widget: &impl IsA<gtk::Widget>, key: gtk::gdk::Key, mods: gtk::gdk::ModifierType) {
+    for controller in widget.observe_controllers().iter::<gtk::glib::Object>() {
+        let keys = controller.ok().and_downcast::<gtk::EventControllerKey>();
+        if let Some(keys) = keys {
+            let args: [&dyn ToValue; 3] = [&key, &0u32, &mods];
+            keys.emit_by_name::<bool>("key-pressed", &args);
+        }
+    }
+}
