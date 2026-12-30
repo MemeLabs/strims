@@ -14,6 +14,7 @@ import gg.strims.app.rpc.RpcClient
 import gg.strims.app.rpc.Transport
 import java.io.File
 import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -121,7 +122,18 @@ private class NodeTransport(private val connection: NodeConnection, listener: Tr
   init {
     scope.launch {
       listener.onOpen()
-      while (true) listener.onBytes((connection.receive() ?: break).toByteString())
+      while (true) {
+        val bytes =
+          try {
+            connection.receive()
+          } catch (e: CancellationException) {
+            throw e
+          } catch (_: IllegalStateException) {
+            // It was closed here, on another thread.
+            return@launch
+          }
+        listener.onBytes((bytes ?: break).toByteString())
+      }
       listener.onEnd(IOException("the node stopped"))
     }
   }

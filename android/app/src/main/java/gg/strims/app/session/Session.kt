@@ -62,16 +62,16 @@ class Session(private val dir: File, private val node: LocalNode) {
       res.linked_profile to res.profile
     }
 
-  /** Signs in with a profile's stored credentials; false when it has none. */
+  /** Signs in with a profile's stored credentials; false if they don't do, or it has none. */
   suspend fun signIn(linked: LinkedProfile): Boolean {
     val token = linked.token?.let { SignInRequest.Token(it.profile_id, it.token, it.eol) }
     val key = linked.key?.let { SignInRequest.Key(it.profile_id, it.profile_key) }
     if (token == null && key == null) return false
-    connect(linked.server_address) {
+    connect(linked.server_address, cookieFile(linked.id).takeIf { it.exists() }?.readText()) {
       val res = it.auth.signIn(SignInRequest(token = token, key = key), SIGN_IN_TIMEOUT)
       res.linked_profile to res.profile
     }
-    return true
+    return state.value.profile != null
   }
 
   fun signOut() {
@@ -81,14 +81,16 @@ class Session(private val dir: File, private val node: LocalNode) {
 
   private suspend fun connect(
     address: String,
+    cookie: String? = null,
     auth: suspend (Frontend) -> Pair<LinkedProfile?, Profile?>,
   ) {
     mutableState.update { it.copy(loading = true, error = null) }
     var frontend: Frontend? = null
     try {
-      frontend = Frontend(if (address.isEmpty()) node.connect() else RpcClient(address))
+      val client = if (address.isEmpty()) node.connect() else RpcClient(address, cookie)
+      frontend = Frontend(client)
       val (linked, profile) = auth(frontend)
-      if (linked != null) store(linked, address)
+      if (linked != null) store(linked, address, client.cookie)
       mutableState.update {
         it.copy(loading = false, profile = profile, frontend = frontend, local = address.isEmpty())
       }
@@ -101,7 +103,7 @@ class Session(private val dir: File, private val node: LocalNode) {
   }
 
   // As the web's: a sign-in that returns no credentials keeps the stored ones.
-  private fun store(linked: LinkedProfile, address: String) {
+  private fun store(linked: LinkedProfile, address: String, cookie: String?) {
     val profiles = state.value.linkedProfiles
     val prev = profiles.find { it.name == linked.name && it.server_address == address }
     val hasCredentials =
@@ -109,6 +111,8 @@ class Session(private val dir: File, private val node: LocalNode) {
     if (prev != null && !hasCredentials) return
     val id = prev?.id ?: ((profiles.maxOfOrNull { it.id } ?: 0) + 1)
     val next = linked.copy(id = id, server_address = address)
+    // Before the token, which is of no use without it.
+    if (cookie != null) cookieFile(id).writeText(cookie)
     val tmp = File(dir, "$id.tmp")
     tmp.writeBytes(next.encode())
     if (!tmp.renameTo(File(dir, "$id.profile"))) throw IOException("couldn't store the profile")
@@ -116,6 +120,8 @@ class Session(private val dir: File, private val node: LocalNode) {
       s.copy(linkedProfiles = (s.linkedProfiles.filter { it.id != id } + next).sortedBy { it.id })
     }
   }
+
+  private fun cookieFile(id: Long) = File(dir, "$id.cookie")
 
   private fun load(): List<LinkedProfile> {
     dir.mkdirs()

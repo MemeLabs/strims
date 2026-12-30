@@ -152,15 +152,23 @@ private enum class Landing { Profiles, Login, SignUp }
 @Composable
 private fun App(model: AppModel) {
   val session by model.session.state.collectAsState()
+  // Kept through a sign-in that fails.
+  var page by rememberSaveable { mutableStateOf<Landing?>(null) }
+  var filled by rememberSaveable { mutableStateOf<ByteArray?>(null) }
   if (session.loading) return Loading()
   if (session.profile != null) {
+    LaunchedEffect(Unit) {
+      page = null
+      filled = null
+    }
     val listings by model.listings.collectAsState()
     val player by model.player.state.collectAsState()
     val chat by model.chat.state.collectAsState()
     val networks by model.networks.state.collectAsState()
     var adding by rememberSaveable { mutableStateOf(false) }
     val drawer = rememberDrawerState()
-    LaunchedEffect(drawer.open) { model.chat.setShown(drawer.open) }
+    val chatShown = drawer.open && !drawer.covered
+    LaunchedEffect(chatShown) { model.chat.setShown(chatShown) }
     val chatOnLeft by model.chatOnLeft.collectAsState()
     CompositionLocalProvider(LocalChatOnLeft provides chatOnLeft) {
       MainLayout(
@@ -194,47 +202,59 @@ private fun App(model: AppModel) {
   }
 
   val start = if (session.linkedProfiles.isEmpty()) Landing.Login else Landing.Profiles
-  var page by rememberSaveable { mutableStateOf(start) }
-  var selected by rememberSaveable { mutableStateOf<ByteArray?>(null) }
-  BackHandler(page != start) { page = start }
+  val shown = page ?: start
+  val profile = filled?.let(LinkedProfile.ADAPTER::decode)
+  val fill = { name: String, address: String ->
+    filled = LinkedProfile(name = name, server_address = address).encode()
+  }
+  BackHandler(shown != start) { page = null }
   LandingPage {
-    when (page) {
+    when (shown) {
       Landing.Profiles ->
         LinkedProfileList(
           session.linkedProfiles,
           onSelect = {
             model.launch {
               if (!signIn(it)) {
-                selected = it.encode()
+                fill(it.name, it.server_address)
                 page = Landing.Login
               }
             }
           },
           onCreate = { page = Landing.SignUp },
           onNewLogin = {
-            selected = null
+            filled = null
             page = Landing.Login
           },
         )
-      Landing.Login -> {
-        val profile = selected?.let(LinkedProfile.ADAPTER::decode)
+      Landing.Login ->
         ProfileForm(
           tr(R.string.landing_logIn),
           tr(R.string.landing_createProfile),
           onSecondary = { page = Landing.SignUp },
-          onSubmit = { model.launch { signIn(it) } },
+          onSubmit = {
+            page = shown
+            fill(it.name, it.serverAddress)
+            model.launch { signIn(it) }
+          },
           error = session.error,
           initialName = profile?.name.orEmpty(),
           initialServerAddress = profile?.server_address.orEmpty(),
         )
-      }
       Landing.SignUp ->
         ProfileForm(
           tr(R.string.landing_createProfile),
           tr(R.string.landing_logIn),
           onSecondary = { page = Landing.Login },
-          onSubmit = { model.launch { signUp(it) } },
+          onSubmit = {
+            page = shown
+            fill(it.name, it.serverAddress)
+            model.launch { signUp(it) }
+          },
           error = session.error,
+          initialName = profile?.name.orEmpty(),
+          initialServerAddress = profile?.server_address.orEmpty(),
+          initialPersist = true,
         )
     }
   }

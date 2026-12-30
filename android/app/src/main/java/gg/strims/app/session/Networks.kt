@@ -35,8 +35,12 @@ data class NetworksState(
   }
 
   /** The display order with the network at [from] moved to [to]. */
-  fun moved(from: Int, to: Int): List<Long> =
-    ordered.map { it.id }.toMutableList().apply { add(to, removeAt(from)) }
+  fun moved(from: Int, to: Int): List<Long> {
+    val ids = ordered.map { it.id }.toMutableList()
+    // One may have gone while another was dragged.
+    if (from in ids.indices) ids.add(to.coerceAtMost(ids.lastIndex), ids.removeAt(from))
+    return ids
+  }
 
   /** The networks after a watch's [event], all but its display order. */
   fun fold(event: NetworkEvent): NetworksState {
@@ -106,5 +110,6 @@ class Invite private constructor(private val invitation: InvitationV0, chain: Li
 /** The host a bootstrap server is known by. */
 fun BootstrapClient.host(): String {
   val url = websocket_options?.url.orEmpty()
-  return runCatching { URI(url).authority }.getOrNull() ?: url
+  // What comes before an @ is not the host.
+  return runCatching { URI(url).authority }.getOrNull()?.substringAfterLast('@') ?: url
 }

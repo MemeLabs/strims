@@ -11,12 +11,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -68,7 +73,12 @@ fun LandingPage(content: @Composable ColumnScope.() -> Unit) {
       Text(tr(R.string.landing_tagline), Modifier.padding(vertical = 1.6.dp), color = Colors.landingTagline)
       Text("v${BuildConfig.VERSION_NAME}", Modifier.padding(top = 8.dp), 12.8.sp, Colors.landingRevision)
     }
-    Column(Modifier.fillMaxWidth().padding(32.dp), content = content)
+    Column(
+      Modifier.fillMaxWidth()
+        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+        .padding(32.dp),
+      content = content,
+    )
   }
 }
 
@@ -101,12 +111,13 @@ fun ProfileForm(
   error: Phrase? = null,
   initialName: String = "",
   initialServerAddress: String = "",
+  initialPersist: Boolean = false,
   initiallySubmitted: Boolean = false,
 ) {
   var name by rememberSaveable { mutableStateOf(initialName) }
-  var password by rememberSaveable { mutableStateOf("") }
+  var password by remember { mutableStateOf("") }
   var address by rememberSaveable { mutableStateOf(initialServerAddress) }
-  var persist by rememberSaveable { mutableStateOf(false) }
+  var persist by rememberSaveable { mutableStateOf(initialPersist) }
   var advanced by rememberSaveable { mutableStateOf(false) }
   var submitted by rememberSaveable { mutableStateOf(initiallySubmitted) }
 

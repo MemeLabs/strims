@@ -52,6 +52,15 @@ class NetworksTest {
     assertEquals(listOf("c", "b", "a", "last"), ordered.names())
     assertEquals(listOf(2L, 1L, 3L, -1L), ordered.moved(0, 2))
     assertEquals(listOf(-1L, 3L, 2L, 1L), ordered.moved(3, 0))
+    assertEquals(listOf(2L, 1L, -1L, 3L), ordered.moved(0, 9))
+    assertEquals(listOf(3L, 2L, 1L, -1L), ordered.moved(4, 0))
+  }
+
+  @Test
+  fun aServersHostIsNotWhatItsAddressPutsBeforeIt() {
+    fun host(url: String) = BootstrapClient(websocket_options = BootstrapClientWebSocketOptions(url)).host()
+    assertEquals("example.com:8080", host("wss://example.com:8080/key"))
+    assertEquals("evil.example", host("wss://strims.gg:443@evil.example/key"))
   }
 
   @Test

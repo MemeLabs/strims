@@ -50,7 +50,15 @@ class NetworkController(private val scope: CoroutineScope) : NetworkActions {
     this.frontend = frontend
     try {
       coroutineScope {
-        launch { onOrder(frontend.networks.getUIConfig().config?.network_display_order.orEmpty()) }
+        launch {
+          // Without it, the next move would save an order that lacks this one.
+          while (true) {
+            try {
+              onOrder(frontend.networks.getUIConfig().config?.network_display_order.orEmpty())
+              break
+            } catch (_: TimeoutCancellationException) {}
+          }
+        }
         launch {
           frontend.networks.watch().collect { res ->
             val event = res.event ?: return@collect

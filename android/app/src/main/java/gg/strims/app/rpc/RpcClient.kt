@@ -29,6 +29,10 @@ class RpcException(message: String, val code: Int) : IOException(message)
 
 /** Carries an [RpcClient]'s bytes to a node. */
 interface Transport : AutoCloseable {
+  /** The Cookie header a remote node knows this client by; its sign-in tokens are good only with it. */
+  val cookie: String?
+    get() = null
+
   fun send(bytes: ByteString)
 
   /** What a transport tells its client, from any thread but one call at a time. */
@@ -44,8 +48,8 @@ interface Transport : AutoCloseable {
 
 /** Calls to a node's frontend API over the transport [open] makes. */
 class RpcClient(open: (Transport.Listener) -> Transport) : AutoCloseable {
-  /** Calls over a WebSocket to the node at [address]. */
-  constructor(address: String) : this({ WebSocketTransport(address, it) })
+  /** Calls over a WebSocket to the node at [address], with the [cookie] of an earlier client if any. */
+  constructor(address: String, cookie: String? = null) : this({ WebSocketTransport(address, cookie, it) })
 
   private class Pending(val responses: Channel<Call>)
 
@@ -74,6 +78,10 @@ class RpcClient(open: (Transport.Listener) -> Transport) : AutoCloseable {
         override fun onEnd(why: IOException) = fail(why)
       }
     )
+
+  /** The transport's, once a call has been answered. */
+  val cookie: String?
+    get() = transport.cookie
 
   /** A call with one response. */
   suspend fun <T : Message<T, *>> unary(

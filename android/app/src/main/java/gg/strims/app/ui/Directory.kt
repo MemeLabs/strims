@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,6 +29,9 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
@@ -55,7 +59,7 @@ fun DirectoryGrid(listings: List<DirectoryItem>, onOpen: (DirectoryItem) -> Unit
     horizontalArrangement = Arrangement.spacedBy(10.dp),
     verticalArrangement = Arrangement.spacedBy(10.dp),
   ) {
-    items(listings) { DirectoryTile(it.item) { onOpen(it) } }
+    items(listings, { "${it.network.id}/${it.item.id}" }) { DirectoryTile(it.item) { onOpen(it) } }
   }
 }
 
@@ -63,7 +67,8 @@ fun DirectoryGrid(listings: List<DirectoryItem>, onOpen: (DirectoryItem) -> Unit
 private fun DirectoryTile(item: NetworkListingsItem, onOpen: () -> Unit) {
   val snippet = item.snippet ?: ListingSnippet()
   Column(Modifier.shadow(3.dp)) {
-    Box(Modifier.clickable(onClick = onOpen)) {
+    val name = snippet.title.trim().ifEmpty { snippet.channel_name }
+    Box(Modifier.clickable(role = Role.Button, onClick = onOpen).semantics { contentDescription = name }) {
       SnippetImage(snippet.thumbnail, Modifier.fillMaxWidth().aspectRatio(16f / 9).background(Color.Black))
       if (snippet.user_count > 0) {
         Text(
@@ -110,8 +115,10 @@ private fun DirectoryTile(item: NetworkListingsItem, onOpen: () -> Unit) {
 @Composable
 internal fun SnippetImage(source: ListingSnippetImage?, modifier: Modifier) {
   val monkey = painterResource(R.drawable.monkey)
+  // Coil loads another array anew, whatever it holds.
+  val data = remember(source?.image?.data_) { source?.image?.data_?.toByteArray() }
   AsyncImage(
-    source?.image?.data_?.toByteArray() ?: source?.url?.ifEmpty { null },
+    data ?: source?.url?.ifEmpty { null },
     contentDescription = null,
     modifier,
     fallback = monkey,
