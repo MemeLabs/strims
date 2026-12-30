@@ -7,6 +7,7 @@
 use std::path::PathBuf;
 
 use gtk::glib::KeyFile;
+use strims_video::text::CueKind;
 
 const GROUP: &str = "strims";
 
@@ -29,6 +30,8 @@ pub struct Prefs {
     pub wide_nav: bool,
     pub volume: f64,
     pub muted: bool,
+    /// The cues shown over a stream that has some.
+    pub captions: Option<CueKind>,
 }
 
 impl Default for Prefs {
@@ -39,8 +42,9 @@ impl Default for Prefs {
             chat_left: false,
             show_chat: true,
             wide_nav: false,
-            volume: 0.7,
+            volume: 1.0,
             muted: false,
+            captions: None,
         }
     }
 }
@@ -67,6 +71,11 @@ impl Prefs {
                 .filter(|v| v.is_finite())
                 .map_or(defaults.volume, |v| v.clamp(0.0, 1.0)),
             muted: flag("muted", defaults.muted),
+            captions: match file.string(GROUP, "captions").as_deref() {
+                Ok("subtitles") => Some(CueKind::Subtitles),
+                Ok("captions") => Some(CueKind::Captions),
+                _ => None,
+            },
             path: Some(path),
         }
     }
@@ -85,6 +94,12 @@ impl Prefs {
         file.set_boolean(GROUP, "wide-nav", self.wide_nav);
         file.set_double(GROUP, "volume", self.volume);
         file.set_boolean(GROUP, "muted", self.muted);
+        let captions = match self.captions {
+            Some(CueKind::Subtitles) => "subtitles",
+            Some(CueKind::Captions) => "captions",
+            None => "off",
+        };
+        file.set_string(GROUP, "captions", captions);
         if let Err(e) = file.save_to_file(path) {
             tracing::warn!(error = %e, "couldn't save the preferences");
         }
@@ -103,13 +118,14 @@ mod tests {
             scheme: Scheme::Dark,
             chat_left: true,
             volume: 0.25,
+            captions: Some(CueKind::Captions),
             ..Prefs::default()
         };
         prefs.save();
         assert_eq!(Prefs::load(path.clone()), prefs);
         let _ = std::fs::write(&path, "[strims]\nvolume=nan\nscheme=7\n");
         let loaded = Prefs::load(path.clone());
-        assert_eq!((loaded.volume, loaded.scheme), (0.7, Scheme::System));
+        assert_eq!((loaded.volume, loaded.scheme), (1.0, Scheme::System));
         let _ = std::fs::remove_file(path);
     }
 }

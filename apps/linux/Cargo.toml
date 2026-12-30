@@ -37,10 +37,13 @@ strims-proto = { path = "../../crates/strims-proto", features = ["services", "de
 strims-rpc = { path = "../../crates/strims-rpc" }
 strims-video = { path = "../../crates/strims-video" }
 strims-svc = { path = "../../crates/strims-svc" }
+webkit = { package = "webkit6", version = "0.6" }
 adw = { package = "libadwaita", version = "0.9", features = ["v1_6"] }
 gtk = { package = "gtk4", version = "0.11", features = ["v4_16"] }
 gst = { package = "gstreamer", version = "0.25" }
 gst-app = { package = "gstreamer-app", version = "0.25" }
+gdk-x11 = { package = "gdk4-x11", version = "0.11", features = ["xlib"] }
+x11rb = "0.14"
 async-channel = "2"
 data-encoding = "2"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
@@ -55,6 +58,9 @@ thiserror = "2"
 tokio = { version = "1", features = ["rt", "macros", "time", "sync"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt", "env-filter", "ansi"] }
+
+[dev-dependencies]
+strims-chunkstream = { path = "../../crates/strims-chunkstream" }
 
 [lints.rust]
 # `deny`, for GObject subclassing's macros (src/ui/sprite.rs)

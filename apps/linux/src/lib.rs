@@ -9,9 +9,9 @@
 //!   service's, or a mock's.
 //! - [`logins`] keeps the profiles signed in to on this device.
 //! - [`prefs`] keeps this device's preferences.
-//! - [`listings`], [`networks`], [`chat`], [`command`], [`embed`], [`format`],
-//!   [`metrics`], [`rate`] and [`share`] are the state behind the views, free of
-//!   GTK.
+//! - [`listings`], [`networks`], [`chat`], [`command`], [`cues`], [`embed`],
+//!   [`format`], [`metrics`], [`rate`] and [`share`] are the state behind the
+//!   views, free of GTK.
 //! - [`links`] is the app's links and the pages gone through.
 //! - [`media`] plays a swarm's stream.
 //! - [`ui`] is the views.
@@ -25,6 +25,7 @@
 pub mod api;
 pub mod chat;
 pub mod command;
+pub mod cues;
 pub mod embed;
 pub mod format;
 pub mod links;
