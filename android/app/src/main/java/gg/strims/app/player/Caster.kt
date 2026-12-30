@@ -55,6 +55,9 @@ interface Caster {
 
   /** Ends the session, and what the receiver plays. */
   fun stop()
+
+  /** Lets go of the device, for good; a session goes on. */
+  fun release() {}
 }
 
 /** Whether another device could fetch [url]: http or https, and not from a loopback address. */
@@ -86,11 +89,13 @@ class GoogleCaster(context: Context) : Caster {
 
   private val router = MediaRouter.getInstance(context)
   private var cast: CastContext? = null
+  private val executor = Executors.newSingleThreadExecutor()
+  private var released = false
   private var starting: CompletableDeferred<CastSession?>? = null
 
   init {
     try {
-      CastContext.getSharedInstance(context, Executors.newSingleThreadExecutor()).addOnSuccessListener(::attach)
+      CastContext.getSharedInstance(context, executor).addOnSuccessListener(::attach)
     } catch (_: RuntimeException) {
       // The SDK throws where its Play services module can't load.
     }
@@ -132,6 +137,7 @@ class GoogleCaster(context: Context) : Caster {
     }
 
   private fun attach(context: CastContext) {
+    if (released) return
     cast = context
     context.sessionManager.addSessionManagerListener(sessions, CastSession::class.java)
     context.sessionManager.currentCastSession?.let(::started)
@@ -203,7 +209,23 @@ class GoogleCaster(context: Context) : Caster {
     val session = CompletableDeferred<CastSession?>()
     starting = session
     router.selectRoute(route)
-    return withTimeoutOrNull(TIMEOUT) { session.await() }.also { if (it == null) stop() }
+    var started: CastSession? = null
+    try {
+      started = withTimeoutOrNull(TIMEOUT) { session.await() }
+      return started
+    } finally {
+      // It could still start, with nothing to play.
+      if (started == null) stop()
+    }
+  }
+
+  override fun release() {
+    released = true
+    router.removeCallback(routes)
+    val sessionManager = cast?.sessionManager
+    sessionManager?.removeSessionManagerListener(sessions, CastSession::class.java)
+    sessionManager?.currentCastSession?.remoteMediaClient?.unregisterCallback(media)
+    executor.shutdown()
   }
 
   override fun stop() {

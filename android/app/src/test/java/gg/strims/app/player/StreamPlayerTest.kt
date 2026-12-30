@@ -45,9 +45,11 @@ import gg.strims.video.v1.VideoIngressConfig
 import gg.strims.video.v1.VideoIngressGetChannelURLRequest
 import gg.strims.video.v1.VideoIngressSetConfigRequest
 import java.io.File
+import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.NetworkInterface
+import java.net.URL
 import java.net.ServerSocket
 import java.net.Socket
 import java.nio.ByteBuffer
@@ -263,6 +265,11 @@ class StreamPlayerTest : SvcTest() {
       await("the stream to play") { player.state.value.playing }
       val start = player.player.currentPosition
       await("two seconds of it") { player.player.currentPosition > start + 2_000 }
+      val playlist = URL("${player.player.currentMediaItem!!.localConfiguration!!.uri}")
+      fun served() = (playlist.openConnection() as HttpURLConnection).responseCode == 200
+      assertTrue(served())
+      player.close()
+      await("the node to stop serving it") { !served() }
       player.release()
 
       // The profile stays on the device, and signs in with its key.
@@ -307,7 +314,7 @@ class StreamPlayerTest : SvcTest() {
     val config = VideoIngressConfig(enabled = true, server_addr = "127.0.0.1:$port")
     frontend.videoIngress.setConfig(VideoIngressSetConfigRequest(config))
     val url = frontend.videoIngress.getChannelURL(VideoIngressGetChannelURLRequest(channel.channel.required().id)).url
-    while (runCatching { Socket("127.0.0.1", port).close() }.isFailure) Thread.sleep(50)
+    awaitPort(port)
     url
   }
 

@@ -13,7 +13,8 @@ import org.junit.Before
 /** Tests against a real strims-svc, the binary STRIMS_SVC names. */
 abstract class SvcTest {
   private val nodes = mutableListOf<Process>()
-  private var port = 0
+  protected var port = 0
+    private set
 
   /** More of the first node's flags. */
   protected open val flags = emptyArray<String>()
@@ -28,17 +29,23 @@ abstract class SvcTest {
     val bin = System.getenv("STRIMS_SVC")
     assumeNotNull(bin)
     val port = ServerSocket(0).use { it.localPort }
-    nodes +=
+    val node =
       ProcessBuilder(bin, "--db-memory", "--server", "api=127.0.0.1:$port", "--serve", "api=api", *args)
         .redirectErrorStream(true)
         .redirectOutput(File("/dev/null"))
         .start()
+    nodes += node
+    awaitPort(port)
+    check(node.isAlive) { "strims-svc exited" }
+    return port
+  }
+
+  protected fun awaitPort(port: Int) {
     val deadline = System.nanoTime() + 10_000_000_000
     while (runCatching { Socket("127.0.0.1", port).close() }.isFailure) {
-      check(System.nanoTime() < deadline) { "strims-svc didn't start" }
+      check(System.nanoTime() < deadline) { "nothing listens on port $port" }
       Thread.sleep(50)
     }
-    return port
   }
 
   @After

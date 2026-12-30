@@ -19,6 +19,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
+import androidx.media3.common.util.Util
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsManifest
@@ -28,6 +29,7 @@ import gg.strims.app.R
 import gg.strims.app.phrase
 import gg.strims.app.rpc.Frontend
 import gg.strims.app.rpc.RpcClient
+import gg.strims.app.rpc.RpcException
 import gg.strims.app.session.DirectoryItem
 import gg.strims.app.ui.StreamActions
 import gg.strims.network.v1.directory.FrontendJoinRequest
@@ -36,8 +38,11 @@ import gg.strims.network.v1.directory.FrontendPublishRequest
 import gg.strims.network.v1.directory.FrontendUnpublishRequest
 import gg.strims.network.v1.directory.Listing
 import gg.strims.network.v1.directory.ListingQuery
+import gg.strims.video.v1.HLSEgressCloseStreamRequest
 import gg.strims.video.v1.HLSEgressOpenStreamRequest
+import gg.strims.video.v1.errors.ErrorCode
 import java.io.IOException
+import kotlin.math.abs
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -53,8 +58,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import okio.ByteString
+import okio.ByteString.Companion.decodeHex
 
 data class PlayerState(
   /** The listing playing, as it was when opened. */
@@ -100,6 +107,10 @@ class StreamPlayer(
   private var presence: Job? = null
   private var loading: Job? = null
   private var failures = 0
+  /** The playlist this device's own node serves for the player. */
+  private var opened: String? = null
+  /** Whether the player has yet to find its place in the stream. */
+  private var joining = false
   private var foreground = true
   private var stalled = false
 
@@ -123,13 +134,6 @@ class StreamPlayer(
   val player: ExoPlayer =
     ExoPlayer.Builder(context)
       .setMediaSourceFactory(HlsMediaSource.Factory(OkHttpDataSource.Factory(http)))
-      .setAudioAttributes(
-        AudioAttributes.Builder()
-          .setUsage(C.USAGE_MEDIA)
-          .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-          .build(),
-        true,
-      )
       .setHandleAudioBecomingNoisy(true)
       .build()
 
@@ -142,11 +146,15 @@ class StreamPlayer(
       }
     }
     selectCaptions()
-    player.volume = if (state.value.muted) 0f else 1f
+    setMuted(state.value.muted)
     player.addListener(
       object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
           mutableState.update { it.copy(playing = player.isPlaying, paused = !player.playWhenReady) }
+        }
+
+        override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+          if (joining && goLive(SLACK_MS)) joining = false
         }
 
         override fun onVideoSizeChanged(size: VideoSize) {
@@ -176,7 +184,7 @@ class StreamPlayer(
         override fun onTracksChanged(tracks: Tracks) {
           // One past what its decoder promises is tried, and often plays.
           if (tracks.containsType(C.TRACK_TYPE_VIDEO) && !tracks.isTypeSupported(C.TRACK_TYPE_VIDEO, true)) {
-            fail(Phrase(R.string.player_noDecoder))
+            return fail(Phrase(R.string.player_noDecoder))
           }
           selectCaptions()
         }
@@ -185,12 +193,11 @@ class StreamPlayer(
 
         override fun onPlayerError(error: PlaybackException) {
           if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
-            player.seekToDefaultPosition()
+            if (!goLive()) player.seekToDefaultPosition()
             player.prepare()
-          } else if (++failures > (if (playing()?.main == false) MAX_TRIAL_FAILURES else MAX_FAILURES)) {
-            fail(Phrase.Quote(error.cause?.message ?: error.errorCodeName))
           } else {
-            load((1 shl (failures - 1)).seconds.inWholeMilliseconds)
+            val most = if (playing()?.main == false) MAX_TRIAL_FAILURES else MAX_FAILURES
+            if (!retry(most)) fail(Phrase.Quote(error.cause?.message ?: error.errorCodeName))
           }
         }
       }
@@ -214,13 +221,14 @@ class StreamPlayer(
     assessing?.cancel()
     growing?.cancel()
     connecting?.cancel()
-    halt()
-    player.clearMediaItems()
+    // First, as the player's listener would load the stream again.
     candidates = emptyList()
     failed.clear()
     mainFailure = null
     viewport.value = size
     mutableState.value = PlayerState(muted = state.value.muted, cast = caster.state.value)
+    halt()
+    player.clearMediaItems()
   }
 
   fun togglePlaying() {
@@ -230,9 +238,15 @@ class StreamPlayer(
 
   fun toggleMuted() {
     val muted = !state.value.muted
-    player.volume = if (muted) 0f else 1f
+    setMuted(muted)
     prefs.edit().putBoolean(MUTED, muted).apply()
     mutableState.update { it.copy(muted = muted) }
+  }
+
+  private fun setMuted(muted: Boolean) {
+    player.volume = if (muted) 0f else 1f
+    // Silent, it leaves other apps' audio playing.
+    player.setAudioAttributes(audio, !muted)
   }
 
   /** Stops fetching the stream while the app is off screen, and rejoins it live. */
@@ -245,6 +259,7 @@ class StreamPlayer(
   fun release() {
     close()
     player.release()
+    caster.release()
   }
 
   private fun load(delayMs: Long = 0) {
@@ -259,17 +274,62 @@ class StreamPlayer(
         try {
           openHls(frontend, source, rendition)
         } catch (e: IOException) {
-          return@launch fail(e.phrase(R.string.chat_refused))
+          // Those no longer watched make room in a while.
+          val full = e is RpcException && e.code == ErrorCode.TOO_MANY_HLS_STREAMS.value
+          if (!full || !retry(MAX_FAILURES)) fail(e.phrase(R.string.chat_refused))
+          return@launch
         } catch (_: TimeoutCancellationException) {
-          return@launch giveUp(Phrase(R.string.chat_noAnswer))
+          if (!retry(MAX_TRIAL_FAILURES)) giveUp(Phrase(R.string.chat_noAnswer))
+          return@launch
         }
-      loadedKinds = fetch(url)?.let(::captionKinds).orEmpty()
+      if (opened != url) {
+        closeStream()
+        // Another node's may have other viewers, and closes once it has none.
+        if (!reachable(url)) opened = url
+      }
+      val variants = fetch(url)
+      // The node serves the media playlist beside it.
+      val media = url.toHttpUrlOrNull()?.resolve("index.m3u8")?.toString()
+      if (media != null && fetch(media)?.contains(ENDED) == true) {
+        awaitRestart(media)
+        return@launch load()
+      }
+      loadedKinds = variants?.let(::captionKinds).orEmpty()
       mutableState.update { it.copy(captionKinds = loadedKinds) }
       selectCaptions()
       watchCaptions(url)
+      joining = true
       player.setMediaItem(liveItem(url))
       player.prepare()
     }
+  }
+
+  /** Loads again after a while that doubles each time, unless it has failed [most] times. */
+  private fun retry(most: Int): Boolean {
+    if (++failures > most) return false
+    load((1 shl (failures - 1)).seconds.inWholeMilliseconds)
+    return true
+  }
+
+  /** Has this device's own node stop downloading what the player no longer reads. */
+  private fun closeStream() {
+    val id = opened?.toHttpUrlOrNull()?.pathSegments?.dropLast(1)?.lastOrNull()?.decodeHex() ?: return
+    opened = null
+    val frontend = frontend ?: return
+    scope.launch {
+      try {
+        frontend.hlsEgress.closeStream(HLSEgressCloseStreamRequest(id))
+      } catch (_: IOException) {} catch (_: TimeoutCancellationException) {}
+    }
+  }
+
+  /** Tries the stream again after a failure. */
+  override fun retry() {
+    if (state.value.failure == null) return
+    failed.clear()
+    mainFailure = null
+    mutableState.update { it.copy(failure = null, quality = null) }
+    choose()
   }
 
   private suspend fun openHls(frontend: Frontend, source: DirectoryItem, rendition: Rendition): String {
@@ -283,6 +343,7 @@ class StreamPlayer(
     watchingCaptions?.cancel()
     failures = 0
     player.stop()
+    closeStream()
   }
 
   /** Takes what [listings] now say of the stream playing. A stream that left them keeps its renditions. */
@@ -441,11 +502,31 @@ class StreamPlayer(
    * the stream for good.
    */
   private fun catchUp() {
-    if (player.currentTimeline.isEmpty) return
+    if ((livePosition() ?: return) - player.currentPosition > MAX_LAG_MS) goLive()
+  }
+
+  /**
+   * As far from the end as the playlist asks, for want of which gaps in
+   * delivery stall it. The player's default position is so far from the
+   * clock's time, and nearer the end by all the delivery's delay.
+   */
+  private fun livePosition(): Long? {
+    if (player.currentTimeline.isEmpty) return null
     val window = player.currentTimeline.getWindow(player.currentMediaItemIndex, Timeline.Window())
-    if (window.isLive && window.defaultPositionMs - player.currentPosition > MAX_LAG_MS) {
-      player.seekToDefaultPosition()
-    }
+    if (!window.isLive || window.isPlaceholder || window.durationMs == C.TIME_UNSET) return null
+    val playlist = (player.currentManifest as? HlsManifest)?.mediaPlaylist ?: return null
+    val control = playlist.serverControl
+    val back =
+      listOf(control.partHoldBackUs, control.holdBackUs).firstOrNull { it != C.TIME_UNSET }
+        ?: (3 * playlist.targetDurationUs)
+    return (window.durationMs - Util.usToMs(back)).coerceAtLeast(0)
+  }
+
+  /** Moves to the live position if over [slack] from it; false if there is none yet. */
+  private fun goLive(slack: Long = 0): Boolean {
+    val live = livePosition() ?: return false
+    if (abs(live - player.currentPosition) > slack) player.seekTo(live)
+    return true
   }
 
   /**
@@ -457,21 +538,23 @@ class StreamPlayer(
     val playlist = (player.currentManifest as? HlsManifest)?.mediaPlaylist?.baseUri ?: return
     loading?.cancel()
     loading = scope.launch {
-      while (true) {
-        delay(RESTART_POLL_MS)
-        // Null once the node no longer serves the playlist: it opens anew.
-        if (fetch(playlist)?.contains("#EXT-X-ENDLIST") != true) {
-          load()
-          return@launch
-        }
-      }
+      awaitRestart(playlist)
+      load()
     }
+  }
+
+  private suspend fun awaitRestart(playlist: String) {
+    do delay(RESTART_POLL_MS)
+    // Null once the node no longer serves the playlist: it opens anew.
+    while (fetch(playlist)?.contains(ENDED) == true)
   }
 
   private suspend fun fetch(url: String): String? =
     withContext(Dispatchers.IO) {
+      // The node's configuration has the address, right or not.
+      val address = url.toHttpUrlOrNull() ?: return@withContext null
       try {
-        http.newCall(Request.Builder().url(url).build()).execute().use {
+        http.newCall(Request.Builder().url(address).build()).execute().use {
           if (it.isSuccessful) it.body.string() else null
         }
       } catch (_: IOException) {
@@ -482,19 +565,18 @@ class StreamPlayer(
   /** Counts the profile among [listing]'s viewers until cancelled. An embed is listed by who watches it. */
   private suspend fun attend(frontend: Frontend, key: ByteString, listing: Listing) {
     val embed = listing.embed != null
-    val id =
-      try {
-        if (embed) frontend.directory.publish(FrontendPublishRequest(key, listing)).id
-        else frontend.directory.join(FrontendJoinRequest(key, ListingQuery(listing = listing))).id
-      } catch (_: IOException) {
-        return
-      } catch (_: TimeoutCancellationException) {
-        return
-      }
+    var joined: Long? = null
     try {
-      awaitCancellation()
-    } finally {
+      // Cancelled halfway, it could join with no way to leave.
       withContext(NonCancellable) {
+        joined =
+          if (embed) frontend.directory.publish(FrontendPublishRequest(key, listing), ATTEND_TIMEOUT).id
+          else frontend.directory.join(FrontendJoinRequest(key, ListingQuery(listing = listing)), ATTEND_TIMEOUT).id
+      }
+      awaitCancellation()
+    } catch (_: IOException) {} catch (_: TimeoutCancellationException) {} finally {
+      withContext(NonCancellable) {
+        val id = joined ?: return@withContext
         try {
           if (embed) frontend.directory.unpublish(FrontendUnpublishRequest(key, id))
           else frontend.directory.part(FrontendPartRequest(key, id))
@@ -527,5 +609,10 @@ class StreamPlayer(
     const val CAST_ERROR_MS = 6_000L
     const val RESTART_POLL_MS = 2_000L
     const val MAX_LAG_MS = 6_000L
+    const val SLACK_MS = 500L
+    const val ENDED = "#EXT-X-ENDLIST"
+    val ATTEND_TIMEOUT = 15.seconds
+    val audio =
+      AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()
   }
 }

@@ -90,6 +90,9 @@ interface StreamActions {
 
   fun stopCasting() {}
 
+  /** Tries a stream that failed again. */
+  fun retry() {}
+
   fun setViewport(width: Int, height: Int) {}
 }
 
@@ -159,7 +162,7 @@ fun VideoPlayer(
     val shown = visible || controlsVisible || menu != null
     if (state.cues.isNotEmpty()) Captions(state.cues, raised = shown)
     if (state.casting) Casting(state.cast.device.orEmpty(), actions.stream::stopCasting)
-    else if (state.failure != null) Unplayable(state.failure, Modifier.padding(bottom = 50.dp))
+    else if (state.failure != null) Unplayable(state.failure, Modifier.padding(bottom = 50.dp), actions.stream::retry)
     else if (!state.playing && !state.paused) Spinner()
     if (state.castError != null) CastError(state.castError, Modifier.align(Alignment.TopCenter))
 
