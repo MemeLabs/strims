@@ -110,6 +110,25 @@ class LiveEdgeTest {
   }
 
   @Test
+  fun `a stream opened again keeps its lag, and joins anew`() {
+    run(2_000)
+    run(2_600, quiet = true)
+    live.arrive(now, frontier + 200)
+    live.tick(LiveEdge.Playback(now, position, frontier))
+    live.end()
+    val again = LiveEdge(live)
+    assertEquals(live.targetMs, again.targetMs)
+    assertFalse(again.over)
+    assertFalse(again.starts(5_000, rebuffering = false))
+    // What it covers holds once it has arrivals of its own.
+    for (at in now..now + 60_000 step 200) {
+      again.arrive(at, at)
+      again.tick(LiveEdge.Playback(at, at - 3_000, at))
+    }
+    assertTrue("${again.targetMs}", again.targetMs > 2_500)
+  }
+
+  @Test
   fun `an ended stream plays out`() {
     run(2_000)
     live.end()

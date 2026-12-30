@@ -14,10 +14,12 @@ import kotlin.math.pow
  * covers how late the stream's media has come, and grows with each stall. Playback starts at the target once the
  * backlog a stream opens with has come, and moves up to it when far behind.
  *
+ * It starts with the lateness [last] saw, of the same stream.
+ *
  * Times are in milliseconds: arrivals on a clock that only goes forward, media on the player's timeline. Media
  * arrives on one thread, and playback asks on others.
  */
-internal class LiveEdge {
+internal class LiveEdge(last: LiveEdge? = null) {
   class Playback(
     val now: Long,
     val position: Long,
@@ -46,6 +48,17 @@ internal class LiveEdge {
   private var bump = 0.0
   private var lastTick: Long? = null
   private var stalled = false
+
+  init {
+    if (last != null) {
+      synchronized(last) {
+        last.episodes.mapTo(episodes) { Episode(it.end, it.late) }
+        target = last.target
+        bump = last.bump
+        lastTick = last.lastTick
+      }
+    }
+  }
 
   @get:Synchronized
   val targetMs
@@ -149,7 +162,9 @@ internal class LiveEdge {
     bump *= 0.5.pow(elapsed.toDouble() / STALL_HALF_LIFE)
     val want = min(MAX_TARGET.toDouble(), max(held(now), DELIVERY_TARGET) + bump + MARGIN)
     if (want >= target) target = want
-    else if (arrivals.isNotEmpty() && firstAt?.let { it <= now - INFORMED } == true) target = max(want, target - FALL_RATE * elapsed)
+    else if (arrivals.isNotEmpty() && firstAt?.let { it <= now - INFORMED } == true) {
+      target = max(want, target - FALL_RATE * elapsed)
+    }
   }
 
   private companion object {

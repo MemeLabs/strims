@@ -70,23 +70,6 @@ class EgressSourceTest {
     stream.trySend(EgressOpenStreamResponse(data_ = EgressOpenStreamResponse.Data(record, segment_end = true)))
   }
 
-  /** A unit of [track] at [dts], in its timescale. */
-  private fun unit(track: Int, seq: Int, dts: Long, keyframe: Boolean, payload: Buffer): ByteString {
-    val header = Buffer().writeByte(track).writeByte(if (keyframe) 1 else 0)
-    writeVarint(header, seq)
-    header.writeByte(0)
-    writeVarint(header, (dts * 2).toInt())
-    header.writeByte(0).writeByte(0)
-    val record = Buffer().writeByte(2).writeByte(0).writeByte(header.size.toInt())
-    record.writeAll(header)
-    record.writeAll(payload)
-    return record.readByteString()
-  }
-
-  /** A frame of [size] bytes, one in 25 a keyframe, of 40 ms. */
-  private fun frame(n: Int, size: Int) =
-    unit(1, n, n * 40L * 90, n % 25 == 0, Buffer().writeInt(size).writeByte(0x65).write(ByteArray(size - 1)))
-
   @Test
   fun `a paused player holds the latest of the stream, and lets go of it when stopped`() {
     prepare()
@@ -122,6 +105,21 @@ class EgressSourceTest {
     player.stop()
     await("the call to close") { over }
     await("the memory back") { allocator.totalBytesAllocated == 0 }
+  }
+
+  @Test
+  fun `a paused player holds the latest of a stream too large to hold much of`() {
+    prepare()
+    send(videoOf(vector("configs tracks=va")))
+    var n = 0
+    // 80 Mbit/s: less than its 20 s fill the memory.
+    repeat(30) {
+      repeat(25) { send(frame(n++, 400_000)) }
+      await("a second of it to be taken") { taken == n + 1 }
+      shadowOf(Looper.getMainLooper()).idleFor(1_000, TimeUnit.MILLISECONDS)
+    }
+    await("its latest") { player.bufferedPosition > (n - 26) * 40 }
+    assertTrue(control.getAllocator(PlayerId.UNSET).totalBytesAllocated < 68_000_000)
   }
 
   @Test
@@ -175,6 +173,23 @@ class EgressSourceTest {
     assertEquals("gone", (events[2] as EgressEvent.Closed).why.message)
   }
 }
+
+/** A unit of [track] at [dts], in its timescale. */
+internal fun unit(track: Int, seq: Int, dts: Long, keyframe: Boolean, payload: Buffer): ByteString {
+  val header = Buffer().writeByte(track).writeByte(if (keyframe) 1 else 0)
+  writeVarint(header, seq)
+  header.writeByte(0)
+  writeVarint(header, (dts * 2).toInt())
+  header.writeByte(0).writeByte(0)
+  val record = Buffer().writeByte(2).writeByte(0).writeByte(header.size.toInt())
+  record.writeAll(header)
+  record.writeAll(payload)
+  return record.readByteString()
+}
+
+/** A frame of [size] bytes, one in 25 a keyframe, of 40 ms. */
+internal fun frame(n: Int, size: Int) =
+  unit(1, n, n * 40L * 90, n % 25 == 0, Buffer().writeInt(size).writeByte(0x65).write(ByteArray(size - 1)))
 
 /** The first of the format's vectors that starts with [start]. */
 internal fun vector(start: String) =

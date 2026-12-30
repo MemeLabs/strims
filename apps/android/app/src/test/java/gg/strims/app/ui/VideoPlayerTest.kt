@@ -3,14 +3,20 @@
 
 package gg.strims.app.ui
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
@@ -69,7 +75,11 @@ class VideoPlayerTest {
   fun show() =
     compose.setContent {
       val actions = PlayerActions({ calls += "play" }, { calls += "mute" }, stream, { calls += "fullscreen" }, {})
-      VideoPlayer(null, state.value, false, actions, Modifier.size(390.dp, 220.dp))
+      val held = remember { mutableStateOf(false) }
+      Column(Modifier.releasesControls(held)) {
+        VideoPlayer(null, state.value, false, actions, Modifier.size(390.dp, 220.dp), held = held)
+        Box(Modifier.size(390.dp, 100.dp).testTag("chat").clickable { calls += "chat" })
+      }
     }
 
   private fun video() = compose.onNodeWithContentDescription("Video")
@@ -140,6 +150,16 @@ class VideoPlayerTest {
     wait(1_500)
     assertFalse(shown())
     assertEquals(emptyList<String>(), calls)
+
+    video().performTouchInput { click(topCenter) }
+    wait(1_000)
+    video().performTouchInput { click(bottomCenter) }
+    wait(10_000)
+    assertTrue(shown())
+    compose.onNodeWithTag("chat").performClick()
+    wait(4_000)
+    assertFalse(shown())
+    assertEquals(listOf("chat"), calls)
 
     // Held up over one stream, they pass over the next.
     video().performTouchInput { click(topCenter) }

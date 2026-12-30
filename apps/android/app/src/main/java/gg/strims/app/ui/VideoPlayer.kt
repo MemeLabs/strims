@@ -19,6 +19,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,6 +45,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +61,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalView
@@ -112,7 +116,19 @@ class PlayerActions(
   val close: () -> Unit,
 )
 
-/** A stream's video and its controls, which show for a few seconds as it opens and at a touch. */
+/** Has a touch anywhere on it let go of the player's controls that [held] keeps up. */
+fun Modifier.releasesControls(held: MutableState<Boolean>) =
+  pointerInput(held) {
+    awaitEachGesture {
+      awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+      held.value = false
+    }
+  }
+
+/**
+ * A stream's video and its controls, which show for a few seconds as it opens and at a touch. One of the controls
+ * themselves keeps them up, by [held], until one elsewhere.
+ */
 @Composable
 fun VideoPlayer(
   player: Player?,
@@ -122,17 +138,16 @@ fun VideoPlayer(
   modifier: Modifier = Modifier,
   controlsVisible: Boolean = false,
   initialMenu: PlayerMenu? = null,
+  held: MutableState<Boolean> = remember { mutableStateOf(false) },
 ) {
   var menu by remember { mutableStateOf(initialMenu) }
   var touches by remember { mutableIntStateOf(0) }
   var visible by remember { mutableStateOf(false) }
-  /** A touch of the controls keeps them up until one elsewhere. */
-  var held by remember { mutableStateOf(false) }
-  LaunchedEffect(state.source) { held = false }
-  LaunchedEffect(touches, state.source) {
+  LaunchedEffect(state.source) { held.value = false }
+  LaunchedEffect(touches, held.value, state.source) {
     if (touches == 0 && state.source == null) return@LaunchedEffect
     visible = true
-    if (held) return@LaunchedEffect
+    if (held.value) return@LaunchedEffect
     delay(CONTROLS_IDLE_MS)
     visible = false
   }
@@ -157,7 +172,7 @@ fun VideoPlayer(
         detectTapGestures(
           onDoubleTap = { toggleFullscreen() },
           onPress = {
-            held = false
+            held.value = false
             touches++
             menu = null
           },
@@ -184,7 +199,7 @@ fun VideoPlayer(
       fadeOut(tween(400)),
     ) {
       val hold = {
-        held = true
+        held.value = true
         touches++
       }
       Row(

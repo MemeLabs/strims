@@ -89,7 +89,7 @@ data class PlayerState(
 ) {
   /** Another device plays the stream, so this one plays nothing. */
   val casting: Boolean
-    get() = cast.casting != null && cast.casting == source?.item?.listing?.media?.swarm_uri
+    get() = cast.casting?.let(::swarmId) == swarmId(source?.item?.listing?.media?.swarm_uri ?: return false)
 }
 
 /** Plays a listing's stream as the node's Egress sends it. An embed's plays in its service's player instead. */
@@ -108,7 +108,9 @@ class StreamPlayer(
   private var loading: Job? = null
   /** When the rendition playing failed, of late. */
   private val failures = ArrayDeque<Long>()
-  /** The stream ended and so did its call, which opens again as the listing comes back. */
+  /** The rendition last loaded, as it was then. */
+  private var loaded: Rendition? = null
+  /** The stream ended and so did its call, which opens again as the listing comes back or if it stays. */
   private var over = false
   private var listed = true
   private var live = LiveEdge()
@@ -170,6 +172,8 @@ class StreamPlayer(
         }
 
         override fun onRenderedFirstFrame() {
+          // One of the source before can come late. The next has no tracks until all of those have.
+          if (player.currentTracks.isEmpty) return
           trial = null
           state.value.quality?.let(confirmed::add)
         }
@@ -195,19 +199,23 @@ class StreamPlayer(
   }
 
   fun open(frontend: Frontend, source: DirectoryItem) {
-    if (state.value.source?.item?.listing == source.item.listing && state.value.failure == null) return
+    if (state.value.source?.item?.listing == source.item.listing && state.value.failure == null) {
+      if (over) load()
+      return
+    }
     close()
     this.frontend = frontend
     mutableState.value = PlayerState(source = source, muted = state.value.muted, cast = caster.state.value)
     val listing = source.item.listing ?: return
     listed = true
+    over = false
     presence = scope.launch { attend(frontend, source.network.key, listing) }
     if (listing.media == null) return
+    player.playWhenReady = true
     if (!isUnits(listing.media.mime_type)) {
       mutableState.update { it.copy(failure = Phrase.Quote(listing.media.mime_type), unplayableFormat = true) }
       return
     }
-    player.playWhenReady = true
     assess(renditionCandidates(listing.media, source.item.snippet))
   }
 
@@ -264,9 +272,10 @@ class StreamPlayer(
     val frontend = frontend ?: return
     if (!foreground || state.value.casting || state.value.failure != null) return
     loading?.cancel()
+    loaded = rendition
     loading = scope.launch {
       delay(delayMs)
-      val live = LiveEdge()
+      val live = LiveEdge(live)
       val events = Channel<EgressEvent>(Channel.UNLIMITED)
       val req = EgressOpenStreamRequest(rendition.swarmUri, listOf(source.network.key), rendition.mimeType)
       val item = MediaItem.Builder().setMediaId(rendition.id).build()
@@ -285,15 +294,14 @@ class StreamPlayer(
           follow()
         }
       }
-      if (withTimeoutOrNull(OPEN_TIMEOUT_MS) { handle(events.receive()) } == null) {
-        if (!retry(MAX_TRIAL_FAILURES)) fail(Phrase(R.string.chat_noAnswer))
-      }
+      val first = withTimeoutOrNull(OPEN_TIMEOUT_MS) { events.receive() }
+      if (first != null) handle(first) else if (!retry(MAX_TRIAL_FAILURES)) fail(Phrase(R.string.chat_noAnswer))
       // Those left once this is cancelled are of a stream no longer played.
       while (isActive) handle(events.receive())
     }
   }
 
-  private fun handle(event: EgressEvent) {
+  private suspend fun handle(event: EgressEvent) {
     when (event) {
       EgressEvent.Opened -> {}
       // It would find them changed again until the stream's next group of pictures.
@@ -308,10 +316,12 @@ class StreamPlayer(
     }
   }
 
-  private fun closed(why: IOException) {
+  private suspend fun closed(why: IOException) {
     // Opened again now, it would give what other viewers still hold of its end.
     if (live.over) {
       over = true
+      delay(UNLISTED_MS)
+      if (listed) load()
       return
     }
     // The node says what passes: those no longer watched make room in a while.
@@ -386,18 +396,25 @@ class StreamPlayer(
     player.stop()
   }
 
-  /** Takes what [listings] now say of the stream playing. A stream that left them keeps its renditions. */
+  /**
+   * Takes what [listings] now say of the stream playing, whose next session may have another format or other swarm
+   * options. A stream that left them keeps its renditions.
+   */
   fun update(listings: List<DirectoryItem>) {
     val source = state.value.source ?: return
-    val media = source.item.listing?.media ?: return
-    val now = listings.find { it.network.id == source.network.id && it.item.listing?.media == media }
+    val id = swarmId(source.item.listing?.media?.swarm_uri ?: return)
+    val now = listings.find { item ->
+      item.network.id == source.network.id && item.item.listing?.media?.let { swarmId(it.swarm_uri) } == id
+    }
     val back = now != null && !listed
     listed = now != null
+    val media = now?.item?.listing?.media?.takeIf { isUnits(it.mime_type) } ?: return
+    val same = candidates.any { it.main && it.swarmUri == media.swarm_uri && it.mimeType == media.mime_type }
+    if (now.item.snippet != null || !same) {
+      val renditions = renditionCandidates(media, now.item.snippet)
+      if (renditions != candidates) assess(renditions)
+    }
     if (back && over) load()
-    if (now == null) return
-    val snippet = now.item.snippet ?: return
-    val renditions = renditionCandidates(media, snippet)
-    if (renditions != candidates) assess(renditions)
   }
 
   /** Sets the size the video shows at. The choice goes by the largest, so a player that shrinks keeps its rendition. */
@@ -458,7 +475,12 @@ class StreamPlayer(
     }
     if (next.id != was) {
       failures.clear()
-      mutableState.update { it.copy(captionKinds = emptyList(), cues = emptyList()) }
+      live = LiveEdge()
+      mutableState.update {
+        it.copy(failure = null, unplayableFormat = false, captionKinds = emptyList(), cues = emptyList())
+      }
+      load()
+    } else if (next.swarmUri != loaded?.swarmUri) {
       load()
     }
   }
@@ -574,6 +596,7 @@ class StreamPlayer(
     const val OPEN_TIMEOUT_MS = 15_000L
     const val TICK_MS = 200L
     const val FAILURES_MS = 60_000L
+    const val UNLISTED_MS = 10_000L
     val DECODING_ERRORS = 4000..4999
     val PASSING_ERRORS =
       listOf(

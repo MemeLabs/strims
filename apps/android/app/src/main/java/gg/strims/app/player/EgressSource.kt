@@ -132,7 +132,7 @@ private class EgressPeriod(
   @Volatile private var tracks: List<Track>? = null
   @Volatile private var released = false
   private var changed = false
-  private var full = false
+  @Volatile private var full = false
   private val captioned = mutableSetOf<CaptionKind>()
 
   private var callback: MediaPeriod.Callback? = null
@@ -193,9 +193,10 @@ private class EgressPeriod(
 
   override fun discardBuffer(positionUs: Long, toKeyframe: Boolean) {
     val tracks = tracks.orEmpty()
-    // A track that stopped would hold the others' samples until there's no room for its own.
+    // Not the end of what can play: a track that stopped would hold the others' samples.
     val newest = tracks.filter { !it.text }.maxOfOrNull { it.queue.largestQueuedTimestampUs } ?: return
-    val behind = newest > positionUs + MAX_BEHIND_US
+    // Full, a paused player would keep the samples before those there was no room for.
+    val behind = full || newest > positionUs + MAX_BEHIND_US
     for (track in tracks) {
       // What text shows may have started a while ago.
       val from = if (track.text) positionUs - TEXT_BACK_US else positionUs
@@ -302,7 +303,8 @@ private class EgressPeriod(
   private companion object {
     const val MAX_BYTES = 64 * 1024 * 1024
     const val MAX_BEHIND_US = 20_000_000L
-    const val KEPT_US = 8_000_000L
+    /** Past the most a player stays behind. */
+    const val KEPT_US = 5_000_000L
     const val TEXT_BACK_US = 10_000_000L
   }
 }
