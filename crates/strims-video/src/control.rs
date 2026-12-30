@@ -5,7 +5,7 @@
 //! and autoseed records, the records' events, and the node's video
 //! swarms.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::poll_fn;
 use std::rc::Rc;
@@ -79,8 +79,21 @@ pub(crate) struct Shared<K: Kv, H: Host, V: VideoHost, T: Timer> {
     /// task per RTMP connection, and a listing keeper and a thumbnail per
     /// ingest session.
     spawned: RefCell<Vec<LocalBoxFuture<'static, ()>>>,
+    /// `run` was dropped. Tasks hold the control, so one kept in `spawned`
+    /// after that would keep it for good.
+    ended: Cell<bool>,
     /// Wakes `run`.
     waker: RefCell<Option<Waker>>,
+}
+
+/// Ends a control's tasks with its `run`.
+struct Ending<'a, K: Kv, H: Host, V: VideoHost, T: Timer>(&'a Shared<K, H, V, T>);
+
+impl<K: Kv, H: Host, V: VideoHost, T: Timer> Drop for Ending<'_, K, H, V, T> {
+    fn drop(&mut self) {
+        self.0.ended.set(true);
+        drop(self.0.spawned.take());
+    }
 }
 
 /// A value one task sets and another takes.
@@ -273,8 +286,11 @@ impl Records {
 }
 
 impl<K: Kv, H: Host, V: VideoHost, T: Timer> Shared<K, H, V, T> {
-    /// Has `run` start a task.
+    /// Has `run` start a task; drops it once `run` has ended.
     pub(crate) fn spawn(&self, task: LocalBoxFuture<'static, ()>) {
+        if self.ended.get() {
+            return;
+        }
         self.spawned.borrow_mut().push(task);
         self.wake_run();
     }
@@ -622,6 +638,7 @@ impl<K: Kv, H: Host, V: VideoHost, T: Timer> VideoControl<K, H, V, T> {
                 ingress: RefCell::default(),
                 autoseed: RefCell::default(),
                 spawned: RefCell::new(Vec::new()),
+                ended: Cell::new(false),
                 waker: RefCell::new(None),
             }),
         }
@@ -721,6 +738,8 @@ impl<K: Kv, H: Host, V: VideoHost, T: Timer> VideoControl<K, H, V, T> {
         s.read_autoseed_networks();
         s.publish_all();
         s.start_ingress();
+        // Dropped after the tasks, whose drops spawn others.
+        let _ending = Ending(s);
         let mut tasks: FuturesUnordered<LocalBoxFuture<'static, ()>> = FuturesUnordered::new();
         let mut hls_sweep: HlsSweep<T> = None;
         loop {

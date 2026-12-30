@@ -513,6 +513,41 @@ fn chunks_per_signature(v: &Control, id: TransferId) -> usize {
         .chunks_per_signature
 }
 
+/// A control whose `run` is dropped while an HLS stream reads goes with
+/// its last handle, and the store and routes it holds with it.
+#[test]
+fn a_control_stopped_with_a_stream_open_is_freed() {
+    run(async {
+        let world = World::default();
+        let n = node_in(&world, 1).await;
+        let routes = HlsRoutes::new();
+        let v = VideoControl::new(
+            n.host.clone(),
+            NoVideoHost,
+            n.store.clone(),
+            n.profile.clone(),
+            n.network.clone(),
+            n.transfers.clone(),
+            n.directory.clone(),
+            routes.clone(),
+            n.timer.clone(),
+            n.rng(),
+            serving(),
+        );
+        let running = v.clone();
+        let run = spawn_local(async move { running.run().await });
+        set_hls(&v, true, "").await;
+        v.open_hls(&swarm_uri(1), &[], units::MIME_TYPE)
+            .await
+            .unwrap();
+        assert_eq!(routes.profiles(), 1);
+        run.abort();
+        assert!(run.await.unwrap_err().is_cancelled());
+        drop(v);
+        assert_eq!(routes.profiles(), 0);
+    });
+}
+
 /// An HLS open of a served stream names the options the swarm's listing
 /// does: one of other options is refused, and one of the listed options
 /// moves the stream to the swarm of those, its playlist going on after a
