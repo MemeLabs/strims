@@ -15,6 +15,7 @@ use strims_proto::r#type::{Image, ImageType};
 
 use super::landing::Field;
 use super::{Ctx, Go, images};
+use crate::api::ApiError;
 use crate::networks::root;
 
 /// The most an icon's file holds.
@@ -118,7 +119,13 @@ impl Form {
                         self.ctx.go(Go::Directory(key));
                     }
                 }
-                Err(e) => show_error(&self.error, &e.to_string()),
+                Err(e) => report(
+                    &self.ctx,
+                    &self.dialog,
+                    &self.error,
+                    "Couldn't create the network",
+                    &e,
+                ),
             }
         });
     }
@@ -137,6 +144,22 @@ pub(super) fn close(dialog: &glib::WeakRef<adw::Dialog>) -> bool {
         dialog.force_close();
     }
     shown.is_some()
+}
+
+/// Says in the dialog why what it asked for failed, or in a toast once the
+/// dialog is closed.
+pub(super) fn report(
+    ctx: &Ctx,
+    dialog: &glib::WeakRef<adw::Dialog>,
+    label: &gtk::Label,
+    failed: &str,
+    error: &ApiError,
+) {
+    if dialog.upgrade().is_some_and(|d| d.root().is_some()) {
+        show_error(label, &error.to_string());
+    } else {
+        ctx.toast(&format!("{failed}: {error}"));
+    }
 }
 
 pub(super) fn primary(label: &str) -> gtk::Button {

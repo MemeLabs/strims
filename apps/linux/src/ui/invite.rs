@@ -18,7 +18,9 @@ use strims_proto::network::v1::{
 };
 use strims_proto::r#type::{Certificate, CertificateBody};
 
-use super::add_network::{body, close, dialog, error_label, list, own, primary, show_error};
+use super::add_network::{
+    body, close, dialog, error_label, list, own, primary, report, show_error,
+};
 use super::landing::{Field, NAME_RULE, from_base64, valid_name};
 use super::{Ctx, Go, still};
 use crate::networks::{one_line, root};
@@ -363,7 +365,13 @@ impl Dialog {
                 button.set_sensitive(true);
                 match res {
                     Ok(_) => this.enter(key),
-                    Err(e) => show_error(&error, &e.to_string()),
+                    Err(e) => report(
+                        &this.ctx,
+                        &this.dialog,
+                        &error,
+                        "Couldn't join the network",
+                        &e,
+                    ),
                 }
             });
         });

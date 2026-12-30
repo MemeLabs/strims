@@ -273,7 +273,7 @@ impl Rail {
                 return false;
             };
             let order = rail.ctx.networks.get().placed(from, id, after(target, y));
-            rail.save(order);
+            rail.save_moved(order);
             true
         });
         button.add_controller(drop);
@@ -316,9 +316,10 @@ impl Rail {
                 let order = self.ctx.networks.get().shifted(id, down);
                 if lifted {
                     self.preview(order);
-                } else if order != self.ctx.networks.get().ids() {
-                    self.save(order);
+                } else {
+                    self.save_moved(order);
                 }
+                self.reveal(id);
                 self.say(&format!("{} is {}", self.name(id), self.place(id)));
             }
             gdk::Key::space | gdk::Key::KP_Space if !lifted && !alt => {
@@ -344,7 +345,10 @@ impl Rail {
                 self.save(order);
                 self.say(&format!("Dropped {}, {}", self.name(id), self.place(id)));
             }
-            gdk::Key::Escape if lifted => self.put_back(),
+            gdk::Key::Escape if lifted => {
+                self.put_back();
+                self.reveal(id);
+            }
             // It stays in hand until it's dropped.
             gdk::Key::Tab | gdk::Key::ISO_Left_Tab if lifted => {}
             _ => return false,
@@ -379,6 +383,27 @@ impl Rail {
     fn mark_lifted(&self, id: u64, on: bool) {
         if let Some(row) = self.rows.borrow().iter().find(|r| r.id == id) {
             mark(&row.button, "lifted", on);
+        }
+    }
+
+    /// Scrolls to the row once it's in its new place.
+    fn reveal(&self, id: u64) {
+        let rows = self.rows.borrow();
+        let button = rows.iter().find(|r| r.id == id).map(|r| r.button.clone());
+        glib::idle_add_local_once(move || {
+            let port = button
+                .as_ref()
+                .and_then(|b| b.ancestor(gtk::Viewport::static_type()));
+            if let (Some(button), Some(port)) = (button, port.and_downcast::<gtk::Viewport>()) {
+                port.scroll_to(&button, None);
+            }
+        });
+    }
+
+    /// Saves the order unless it's the one that shows.
+    fn save_moved(&self, order: Vec<u64>) {
+        if order != self.ctx.networks.get().ids() {
+            self.save(order);
         }
     }
 

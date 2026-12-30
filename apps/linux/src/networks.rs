@@ -127,9 +127,14 @@ impl Networks {
 }
 
 /// Text others chose, its line breaks and runs of spaces made one space: a
-/// label limits the lines of each paragraph, not of them all.
+/// label limits the lines of each paragraph, not of them all. Marks that
+/// would turn the text after it around go.
 pub fn one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    let turns = |c| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    text.replace(turns, "")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// The body of the last certificate in the chain, which names the network.
@@ -146,6 +151,12 @@ mod tests {
     use strims_proto::network::v1::network_event::{Body, NetworkStart};
 
     use super::*;
+
+    #[test]
+    fn text_cant_turn_what_follows_it_around() {
+        assert_eq!(one_line("a \u{202e}b\u{2069}\n c"), "a b c");
+        assert_eq!(one_line("שלום 👩\u{200d}🚀"), "שלום 👩\u{200d}🚀");
+    }
 
     #[test]
     fn networks_move_in_the_order() {

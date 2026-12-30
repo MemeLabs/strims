@@ -205,6 +205,7 @@ pub fn show(
     choice.set_halign(gtk::Align::Center);
     choice.set_visible(cameras.len() > 1);
     choice.set_tooltip_text(Some("Camera"));
+    choice.update_property(&[gtk::accessible::Property::Label("Camera")]);
     content.append(&choice);
 
     let (texts, read) = async_channel::bounded::<String>(1);
