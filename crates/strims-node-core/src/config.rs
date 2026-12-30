@@ -532,9 +532,11 @@ pub struct WebRtcConfig {
     /// uses [`NodeConfig::public_ip`]), and the connect, ICE failure, send
     /// buffer and connection limits.
     pub endpoint: EndpointConfig,
-    /// How often STUN server names are resolved again. They are first
-    /// resolved in the background at start; a connection created before
-    /// that answer gathers host candidates only.
+    /// How often STUN server names are resolved again; zero is never. They
+    /// are first resolved in the background at start, and a connection
+    /// created before that answer gathers host candidates only. A failure is
+    /// retried within seconds, and a change of the listen addresses resolves
+    /// them at once.
     pub stun_refresh: Duration,
     /// Receive buffers per UDP socket, recycled between the socket task and
     /// the node task.

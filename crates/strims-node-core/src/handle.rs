@@ -259,6 +259,11 @@ impl Node {
     /// becomes of the links on the sockets that go: a link can't change
     /// sockets.
     ///
+    /// The STUN servers' names are resolved again, and connections made
+    /// afterwards learn their public address from the new sockets. So a
+    /// device that switches networks passes its new IP with port 0, and
+    /// [`OldLinks::Close`].
+    ///
     /// Neither the public IP that host candidates advertise nor the ICE
     /// servers change, and a node started without WebRTC stays without.
     /// Fails with [`NodeError::Busy`] while another change is in progress;

@@ -15,24 +15,30 @@
 //! - a publishes a 4 MiB ppspp stream that c downloads over it,
 //!   byte-exact from offset 0.
 //!
-//! Plus the configuration errors, and changes of the listen addresses.
+//! Plus the configuration errors, and changes of the listen addresses, with
+//! the STUN lookups they bring.
 
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::indexing_slicing
+    clippy::indexing_slicing,
+    // the test shares its scripted lookups with the node's tasks
+    clippy::disallowed_types
 )]
 
+use std::future::Future;
+use std::io;
 use std::net::{SocketAddr, UdpSocket};
+use std::sync::{Arc, Mutex};
 use std::time::Duration as StdDuration;
 
 use strims_base::rng::det_rng;
 use strims_crypto::key_from_seed;
 use strims_node::{
-    DeliveryMode, ExchangeOutcome, HostId, LinkKind, NetworkId, NetworkOptions, Node, NodeConfig,
-    NodeError, NodeEvent, NodeEvents, OldLinks, SwarmId, SwarmOptions, SystemClock, TokioNet,
-    WebRtcConfig, WebRtcSocket, WriterOptions,
+    DeliveryMode, ExchangeOutcome, HostId, LinkKind, Net, NetworkId, NetworkOptions, Node,
+    NodeConfig, NodeError, NodeEvent, NodeEvents, OldLinks, SwarmId, SwarmOptions, SystemClock,
+    TcpOptions, TokioNet, WebRtcConfig, WebRtcSocket, WriterOptions,
 };
 use strims_ppspp::SwarmControllerKind;
 
@@ -62,6 +68,15 @@ impl TestNode {
     }
 
     async fn spawn_with(i: u8, role: Role, f: impl FnOnce(&mut NodeConfig)) -> TestNode {
+        TestNode::spawn_on(TokioNet, i, role, f).await
+    }
+
+    async fn spawn_on(
+        on: impl Net,
+        i: u8,
+        role: Role,
+        f: impl FnOnce(&mut NodeConfig),
+    ) -> TestNode {
         let mut config = NodeConfig::new(key_from_seed(&[i; 32]), u64::from(i));
         config.label = format!("node-{i}");
         match role {
@@ -76,7 +91,7 @@ impl TestNode {
         config.allow_insecure_ws = true;
         config.max_peers = 16;
         f(&mut config);
-        let (node, events) = Node::spawn(config, TokioNet, SystemClock).await.unwrap();
+        let (node, events) = Node::spawn(config, on, SystemClock).await.unwrap();
         if role == Role::Browser {
             assert_eq!(node.webrtc_sockets().await.unwrap().len(), 1);
             assert_eq!(node.tcp_uri(), None);
@@ -641,4 +656,174 @@ async fn a_change_that_fails_changes_nothing() {
         .unwrap_err();
     assert!(matches!(e, NodeError::Unsupported(_)), "{e:?}");
     assert!(sockets(&off).await.is_empty());
+}
+
+/// Real sockets, where every host name resolves to `stun`.
+#[derive(Clone)]
+struct NamedNet {
+    stun: Arc<Mutex<SocketAddr>>,
+    lookups: Arc<Mutex<usize>>,
+}
+
+impl Net for NamedNet {
+    type TcpStream = <TokioNet as Net>::TcpStream;
+    type TcpListener = <TokioNet as Net>::TcpListener;
+    type UdpSocket = <TokioNet as Net>::UdpSocket;
+
+    fn tcp_connect(
+        &self,
+        addr: String,
+    ) -> impl Future<Output = io::Result<Self::TcpStream>> + Send {
+        TokioNet.tcp_connect(addr)
+    }
+
+    fn tcp_bind(&self, addr: String) -> impl Future<Output = io::Result<Self::TcpListener>> + Send {
+        TokioNet.tcp_bind(addr)
+    }
+
+    fn tcp_accept<'a>(
+        &'a self,
+        listener: &'a Self::TcpListener,
+    ) -> impl Future<Output = io::Result<(Self::TcpStream, SocketAddr)>> + Send + 'a {
+        TokioNet::tcp_accept(&TokioNet, listener)
+    }
+
+    fn tcp_listener_addr(&self, listener: &Self::TcpListener) -> io::Result<SocketAddr> {
+        TokioNet.tcp_listener_addr(listener)
+    }
+
+    fn peer_addr(&self, stream: &Self::TcpStream) -> Option<SocketAddr> {
+        TokioNet.peer_addr(stream)
+    }
+
+    fn configure_tcp(&self, stream: &Self::TcpStream, options: &TcpOptions) -> io::Result<()> {
+        TokioNet.configure_tcp(stream, options)
+    }
+
+    fn udp_bind(&self, addr: String) -> impl Future<Output = io::Result<Self::UdpSocket>> + Send {
+        TokioNet.udp_bind(addr)
+    }
+
+    fn udp_send_to<'a>(
+        &'a self,
+        socket: &'a Self::UdpSocket,
+        buf: &'a [u8],
+        to: SocketAddr,
+    ) -> impl Future<Output = io::Result<usize>> + Send + 'a {
+        TokioNet::udp_send_to(&TokioNet, socket, buf, to)
+    }
+
+    fn udp_recv_from<'a>(
+        &'a self,
+        socket: &'a Self::UdpSocket,
+        buf: &'a mut [u8],
+    ) -> impl Future<Output = io::Result<(usize, SocketAddr)>> + Send + 'a {
+        TokioNet::udp_recv_from(&TokioNet, socket, buf)
+    }
+
+    fn udp_local_addr(&self, socket: &Self::UdpSocket) -> io::Result<SocketAddr> {
+        TokioNet.udp_local_addr(socket)
+    }
+
+    fn resolve(
+        &self,
+        _host: String,
+        _port: u16,
+    ) -> impl Future<Output = io::Result<Vec<SocketAddr>>> + Send {
+        *self.lookups.lock().unwrap() += 1;
+        std::future::ready(Ok(vec![*self.stun.lock().unwrap()]))
+    }
+}
+
+/// A STUN server that maps each client to its own address. Returns its
+/// address and the clients that asked.
+fn stun_server() -> (SocketAddr, Arc<Mutex<Vec<SocketAddr>>>) {
+    let sock = UdpSocket::bind(any_port()).unwrap();
+    let addr = sock.local_addr().unwrap();
+    sock.set_nonblocking(true).unwrap();
+    let sock = tokio::net::UdpSocket::from_std(sock).unwrap();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&asked);
+    tokio::spawn(async move {
+        let mut buf = [0; 1500];
+        while let Ok((n, from)) = sock.recv_from(&mut buf).await {
+            seen.lock().unwrap().push(from);
+            let SocketAddr::V4(client) = from else {
+                continue;
+            };
+            assert_eq!(buf[..2], [0, 1], "a binding request");
+            assert!(n >= 20);
+            // The request's cookie and transaction, then XOR-MAPPED-ADDRESS.
+            let mut m = vec![1, 1, 0, 12];
+            m.extend_from_slice(&buf[4..20]);
+            m.extend_from_slice(&[0, 0x20, 0, 8, 0, 1]);
+            let xor =
+                |b: &[u8]| -> Vec<u8> { b.iter().zip(&buf[4..8]).map(|(a, k)| a ^ k).collect() };
+            m.extend(xor(&client.port().to_be_bytes()));
+            m.extend(xor(&client.ip().octets()));
+            let _ = sock.send_to(&m, from).await;
+        }
+    });
+    (addr, asked)
+}
+
+/// A change resolves the STUN servers again, and a link made after it asks
+/// the address they have then from the new socket.
+#[tokio::test]
+async fn a_change_resolves_the_stun_servers_again() {
+    let (old_stun, old_asked) = stun_server();
+    let (new_stun, new_asked) = stun_server();
+    let net = NamedNet {
+        stun: Arc::new(Mutex::new(old_stun)),
+        lookups: Arc::default(),
+    };
+    let lookups = async |n: usize| {
+        tokio::time::timeout(STEP, async {
+            while *net.lookups.lock().unwrap() < n {
+                tokio::time::sleep(StdDuration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("lookup {n}"));
+        // The node takes the answer.
+        tokio::time::sleep(StdDuration::from_millis(50)).await;
+        assert_eq!(*net.lookups.lock().unwrap(), n);
+    };
+
+    let relay = TestNode::spawn(100, Role::Relay).await;
+    let mut a = TestNode::spawn_on(net.clone(), 1, Role::Browser, |c| {
+        c.webrtc.endpoint.ice_servers = Some(vec!["stun:stun.test".to_owned()]);
+    })
+    .await;
+    let mut c = TestNode::spawn(2, Role::Browser).await;
+    for n in [&mut a, &mut c] {
+        let id = n.node.dial(relay.node.tcp_uri().unwrap()).await.unwrap();
+        n.peer_added("relay", id).await;
+    }
+    lookups(1).await;
+    link(&mut a, &mut c).await;
+    let first = listening(&a).await;
+    assert_eq!(*old_asked.lock().unwrap(), [first]);
+
+    *net.stun.lock().unwrap() = new_stun;
+    let taken = UdpSocket::bind(any_port()).unwrap();
+    let listen = |addr| a.node.set_webrtc_listen(vec![addr], OldLinks::Close);
+    listen(taken.local_addr().unwrap()).await.unwrap_err();
+    lookups(1).await;
+
+    listen("127.0.0.2:0".parse().unwrap()).await.unwrap();
+    lookups(2).await;
+    let (a_id, c_id) = (a.node.host_id(), c.node.host_id());
+    for (n, gone) in [(&mut a, c_id), (&mut c, a_id)] {
+        n.wait(
+            "peer gone",
+            |e| matches!(e, NodeEvent::PeerRemoved { host_id } if *host_id == gone),
+        )
+        .await;
+    }
+    link(&mut a, &mut c).await;
+    let second = listening(&a).await;
+    assert_ne!(second.ip(), first.ip());
+    assert_eq!(*new_asked.lock().unwrap(), [second]);
+    assert_eq!(*old_asked.lock().unwrap(), [first]);
 }

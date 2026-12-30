@@ -17,6 +17,7 @@
 use std::future::Future;
 use std::net::SocketAddr;
 use std::pin::Pin;
+use std::sync::Arc;
 
 use futures_util::StreamExt;
 use strims_base::time::{Duration, Time};
@@ -30,7 +31,7 @@ use strims_vnic::tcp::{TcpError, format_tcp_uri};
 use strims_vnic::ws::{WsListenAddress, format_ws_uri};
 use strims_webrtc::stun::StunServer;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 use tokio::task::{AbortHandle, JoinHandle};
 use tokio::time::Sleep;
 use tokio_tungstenite::WebSocketStream;
@@ -117,6 +118,8 @@ pub(crate) struct NativeIo<N: Net, C: Clock> {
     next_socket: usize,
     /// STUN servers to resolve, and how often.
     stun: Option<(Vec<StunServer>, std::time::Duration)>,
+    /// Has them resolved again now.
+    stun_wake: Arc<Notify>,
     /// The modelled channels' driver, spawned when the loop starts, on a
     /// net that models data channels.
     model_rtc: Option<model_rtc::ModelRtc<N>>,
@@ -239,6 +242,7 @@ impl<N: Net, C: Clock> NativeIo<N, C> {
                 udp_tasks,
                 webrtc: config.webrtc.clone(),
                 stun,
+                stun_wake: Arc::new(Notify::new()),
                 model_rtc,
                 tasks: Vec::new(),
             },
@@ -330,10 +334,16 @@ impl<N: Net, C: Clock> NodeIo for NativeIo<N, C> {
             self.tasks.push(h.abort_handle());
         }
         if let Some((servers, refresh)) = self.stun.take() {
+            let net = self.net.clone();
+            let resolve = move |host, port| {
+                let net = net.clone();
+                async move { net.resolve(host, port).await }
+            };
             let h = tokio::spawn(udp::stun_resolver(
-                self.net.clone(),
+                resolve,
                 servers,
                 refresh,
+                self.stun_wake.clone(),
                 inputs.clone(),
             ));
             self.tasks.push(h.abort_handle());
@@ -385,6 +395,10 @@ impl<N: Net, C: Clock> NodeIo for NativeIo<N, C> {
             }
         });
         Ok(())
+    }
+
+    fn refresh_stun(&mut self) {
+        self.stun_wake.notify_one();
     }
 
     fn spawn_link(

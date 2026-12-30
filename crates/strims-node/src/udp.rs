@@ -18,8 +18,10 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration as StdDuration;
 
+use futures_util::StreamExt as _;
+use futures_util::stream::FuturesUnordered;
 use strims_webrtc::stun::StunServer;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Notify, mpsc, oneshot};
 
 use crate::clock::Clock;
 use crate::link::{Input, with_timeout};
@@ -31,6 +33,11 @@ const RECV_BACKOFF: StdDuration = StdDuration::from_millis(50);
 
 /// How long one STUN server name may take to resolve.
 const RESOLVE_TIMEOUT: strims_base::time::Duration = strims_base::time::Duration::from_secs(5);
+
+/// How long a STUN server's failed lookup waits for the next: from the one,
+/// doubling, to the other.
+const RETRY_MIN: StdDuration = StdDuration::from_millis(500);
+const RETRY_MAX: StdDuration = StdDuration::from_secs(30);
 
 /// Reads datagrams into recycled buffers until aborted.
 pub(crate) async fn reader<N: Net, C: Clock>(
@@ -106,35 +113,292 @@ pub(crate) async fn writer<N: Net>(
     }
 }
 
-/// Resolves the STUN servers now and every `refresh`, and hands the
-/// addresses to the node task.
-pub(crate) async fn stun_resolver<N: Net>(
-    net: N,
+/// Looks `server` up after `wait`: its place `i`, and its addresses unless
+/// that failed.
+async fn look_up<Fut>(
+    resolve: &impl Fn(String, u16) -> Fut,
+    server: &StunServer,
+    i: usize,
+    wait: StdDuration,
+) -> (usize, Option<Vec<SocketAddr>>)
+where
+    Fut: Future<Output = std::io::Result<Vec<SocketAddr>>>,
+{
+    if !wait.is_zero() {
+        tokio::time::sleep(wait).await;
+    }
+    let host = &server.host;
+    let found = match with_timeout(RESOLVE_TIMEOUT, resolve(host.clone(), server.port)).await {
+        Some(Ok(found)) => Some(found).filter(|f| !f.is_empty()),
+        Some(Err(e)) => {
+            tracing::debug!(error = %e, %host, "stun server");
+            None
+        }
+        None => {
+            tracing::debug!(%host, "stun server: resolve timeout");
+            None
+        }
+    };
+    (i, found)
+}
+
+/// Resolves the STUN servers, each on its own schedule, and hands their
+/// addresses to the node task as they change: now, at every `wake`, and
+/// every `refresh` (never, if zero) after a success. A failure keeps the
+/// server's last addresses and is retried soon.
+pub(crate) async fn stun_resolver<N: Net, Fut>(
+    resolve: impl Fn(String, u16) -> Fut,
     servers: Vec<StunServer>,
     refresh: StdDuration,
+    wake: Arc<Notify>,
     input: mpsc::Sender<Input<N>>,
-) {
+) where
+    Fut: Future<Output = std::io::Result<Vec<SocketAddr>>>,
+{
+    /// A server's last addresses, and how long its next failure waits.
+    struct Known {
+        addrs: Vec<SocketAddr>,
+        retry: StdDuration,
+    }
+    let mut known: Vec<Known> = servers
+        .iter()
+        .map(|_| Known {
+            addrs: Vec::new(),
+            retry: RETRY_MIN,
+        })
+        .collect();
+    let look_up = |i, server, wait| look_up(&resolve, server, i, wait);
+    let all = || {
+        let now = |(i, s)| look_up(i, s, StdDuration::ZERO);
+        servers.iter().enumerate().map(now)
+    };
+    let mut pending: FuturesUnordered<_> = all().collect();
+    let mut sent: Vec<SocketAddr> = Vec::new();
     loop {
+        let (i, found) = tokio::select! {
+            biased;
+            () = wake.notified() => {
+                // Lookups in progress may be stuck on a network that's gone.
+                pending = all().collect();
+                for k in &mut known {
+                    k.retry = RETRY_MIN;
+                }
+                continue;
+            }
+            Some(done) = pending.next() => done,
+        };
+        let (Some(k), Some(server)) = (known.get_mut(i), servers.get(i)) else {
+            continue;
+        };
+        if let Some(addrs) = found {
+            *k = Known {
+                addrs,
+                retry: RETRY_MIN,
+            };
+            if !refresh.is_zero() {
+                pending.push(look_up(i, server, refresh));
+            }
+        } else {
+            pending.push(look_up(i, server, k.retry));
+            k.retry = (k.retry * 2).min(RETRY_MAX);
+        }
         let mut addrs: Vec<SocketAddr> = Vec::new();
-        for s in &servers {
-            match with_timeout(RESOLVE_TIMEOUT, net.resolve(s.host.clone(), s.port)).await {
-                Some(Ok(found)) => {
-                    for a in found {
-                        if !addrs.contains(&a) {
-                            addrs.push(a);
+        for a in known.iter().flat_map(|k| &k.addrs) {
+            if !addrs.contains(a) {
+                addrs.push(*a);
+            }
+        }
+        if addrs != sent {
+            sent.clone_from(&addrs);
+            if input.send(Input::StunServers(addrs)).await.is_err() {
+                return;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+    use std::rc::Rc;
+
+    use tokio::time::Instant;
+
+    use super::*;
+    use crate::net::TokioNet;
+
+    #[derive(Clone, Copy)]
+    enum Answer {
+        Addr(u8),
+        Fail,
+        Hang,
+    }
+
+    fn addr(n: u8) -> SocketAddr {
+        SocketAddr::from(([192, 0, 2, n], 3478))
+    }
+
+    /// A resolver over scripted lookups, in paused time.
+    struct Resolver {
+        answers: Rc<RefCell<BTreeMap<&'static str, Answer>>>,
+        /// Each lookup's name, and milliseconds since the start.
+        lookups: Rc<RefCell<Vec<(String, u128)>>>,
+        wake: Arc<Notify>,
+        input: mpsc::Receiver<Input<TokioNet>>,
+        /// The addresses the node has.
+        has: Vec<SocketAddr>,
+    }
+
+    impl Resolver {
+        fn start(refresh: StdDuration, answers: &[(&'static str, Answer)]) -> Resolver {
+            let servers = answers
+                .iter()
+                .map(|(host, _)| StunServer {
+                    host: (*host).to_owned(),
+                    port: 3478,
+                })
+                .collect();
+            let answers = Rc::new(RefCell::new(answers.iter().copied().collect()));
+            let lookups = Rc::new(RefCell::new(Vec::new()));
+            let wake = Arc::new(Notify::new());
+            let (tx, input) = mpsc::channel(16);
+            let start = Instant::now();
+            let resolve = {
+                let (answers, lookups) = (Rc::clone(&answers), Rc::clone(&lookups));
+                move |host: String, _| {
+                    let answers: &RefCell<BTreeMap<&str, Answer>> = &answers;
+                    let answer = *answers.borrow().get(host.as_str()).unwrap();
+                    let at = start.elapsed().as_millis();
+                    lookups.borrow_mut().push((host, at));
+                    async move {
+                        match answer {
+                            Answer::Addr(n) => Ok(vec![addr(n)]),
+                            Answer::Fail => Err(std::io::ErrorKind::NotFound.into()),
+                            Answer::Hang => std::future::pending().await,
                         }
                     }
                 }
-                Some(Err(e)) => tracing::debug!(error = %e, host = %s.host, "stun server"),
-                None => tracing::debug!(host = %s.host, "stun server: resolve timeout"),
+            };
+            tokio::task::spawn_local(stun_resolver(resolve, servers, refresh, wake.clone(), tx));
+            Resolver {
+                answers,
+                lookups,
+                wake,
+                input,
+                has: Vec::new(),
             }
         }
-        if input.send(Input::StunServers(addrs)).await.is_err() {
-            return;
+
+        fn answer(&self, host: &'static str, answer: Answer) {
+            self.answers.borrow_mut().insert(host, answer);
         }
-        if refresh.is_zero() {
-            return;
+
+        /// Runs for `d`, and returns when `host` was looked up meanwhile.
+        async fn run(&mut self, d: StdDuration, host: &str) -> Vec<u128> {
+            tokio::time::sleep(d).await;
+            while let Ok(i) = self.input.try_recv() {
+                if let Input::StunServers(addrs) = i {
+                    self.has = addrs;
+                }
+            }
+            let lookups = self.lookups.take();
+            let of = lookups.into_iter().filter(|(h, _)| h == host);
+            of.map(|(_, at)| at).collect()
         }
-        tokio::time::sleep(refresh).await;
+    }
+
+    const SEC: StdDuration = StdDuration::from_secs(1);
+    const REFRESH: StdDuration = StdDuration::from_secs(300);
+
+    fn paused(test: impl Future<Output = ()>) {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .start_paused(true)
+            .build()
+            .unwrap();
+        tokio::task::LocalSet::new().block_on(&rt, test);
+    }
+
+    #[test]
+    fn a_failure_is_retried_soon_and_a_success_after_the_refresh() {
+        paused(async {
+            let mut r = Resolver::start(REFRESH, &[("a", Answer::Fail), ("b", Answer::Addr(2))]);
+            let at = r.run(100 * SEC, "a").await;
+            let want = [0, 500, 1500, 3500, 7500, 15_500, 31_500, 61_500, 91_500];
+            // Timers fire up to a millisecond late.
+            let near = |(a, b): (&u128, &u128)| a.abs_diff(*b) < 20;
+            assert!(
+                at.len() == want.len() && at.iter().zip(&want).all(near),
+                "{at:?}"
+            );
+            assert_eq!(r.has, [addr(2)]);
+
+            r.answer("a", Answer::Addr(1));
+            let at = r.run(200 * SEC + SEC / 2, "a").await;
+            assert_eq!(at.len(), 1, "{at:?}");
+            assert_eq!(r.has, [addr(1), addr(2)]);
+            // `b` kept to its own refresh all along.
+            assert_eq!(r.run(10 * SEC, "b").await, [] as [u128; 0]);
+            assert_eq!(r.run(REFRESH, "b").await.len(), 1);
+        });
+    }
+
+    #[test]
+    fn a_failure_keeps_the_last_addresses() {
+        paused(async {
+            let mut r = Resolver::start(REFRESH, &[("a", Answer::Addr(1))]);
+            r.run(SEC, "a").await;
+            assert_eq!(r.has, [addr(1)]);
+            r.answer("a", Answer::Fail);
+            assert!(r.run(REFRESH + 10 * SEC, "a").await.len() > 1);
+            assert_eq!(r.has, [addr(1)]);
+            r.answer("a", Answer::Addr(3));
+            r.run(30 * SEC, "a").await;
+            assert_eq!(r.has, [addr(3)]);
+        });
+    }
+
+    #[test]
+    fn a_wake_abandons_a_lookup_that_hangs_and_resets_the_retries() {
+        paused(async {
+            let mut r = Resolver::start(REFRESH, &[("a", Answer::Fail)]);
+            r.run(60 * SEC, "a").await;
+            r.answer("a", Answer::Hang);
+            // The retry at 61.5 s hangs for its 5 s.
+            assert_eq!(r.run(3 * SEC, "a").await.len(), 1);
+            r.answer("a", Answer::Fail);
+            r.wake.notify_one();
+            assert_eq!(r.run(SEC, "a").await.len(), 2, "at once, and 500 ms later");
+            r.answer("a", Answer::Addr(1));
+            r.wake.notify_one();
+            assert_eq!(r.run(SEC / 10, "a").await.len(), 1);
+            assert_eq!(r.has, [addr(1)]);
+        });
+    }
+
+    #[test]
+    fn a_server_that_hangs_holds_up_no_other() {
+        paused(async {
+            let mut r = Resolver::start(REFRESH, &[("a", Answer::Hang), ("b", Answer::Addr(2))]);
+            r.run(SEC / 10, "b").await;
+            assert_eq!(r.has, [addr(2)]);
+        });
+    }
+
+    #[test]
+    fn without_a_refresh_failures_and_wakes_still_look_up() {
+        paused(async {
+            let mut r = Resolver::start(StdDuration::ZERO, &[("a", Answer::Fail)]);
+            assert_eq!(r.run(SEC, "a").await.len(), 2);
+            r.answer("a", Answer::Addr(1));
+            assert_eq!(r.run(1000 * SEC, "a").await.len(), 1);
+            r.answer("a", Answer::Addr(2));
+            r.wake.notify_one();
+            assert_eq!(r.run(1000 * SEC, "a").await.len(), 1);
+            assert_eq!(r.has, [addr(2)]);
+        });
     }
 }

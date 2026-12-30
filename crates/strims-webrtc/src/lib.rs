@@ -31,8 +31,8 @@
 //!   address.
 //! - Send each [`Transmit`] from the socket bound to its `source`.
 //!
-//! **STUN.** Resolve [`EndpointConfig::stun_servers`] at startup and every
-//! few minutes, and pass the addresses to
+//! **STUN.** Resolve [`EndpointConfig::stun_servers`] at startup, every few
+//! minutes and when the sockets change, and pass the addresses to
 //! [`WebRtcEndpoint::set_stun_servers`]. Connections created afterwards
 //! gather server-reflexive candidates from them for at most
 //! [`EndpointConfig::stun_gather_timeout`]. `turn:` and `stuns:` URLs are

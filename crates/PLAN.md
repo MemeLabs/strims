@@ -545,6 +545,11 @@ and dropped are in `TRIED.md`.
   - take peer exchange's `LinkOffer` and `LinkAnswer` only encrypted
     (`M_ENCRYPT`), whose pair key names the sender, so a plaintext offer in
     another host's name can't hold an exchange that blocks linking to it;
+  - a host that switches networks abruptly can't relink to its peers until
+    their ICE gives up on the dead links (25 s and more): they refuse its
+    offer (`ERR_PEER_LINK_OPEN`). Accept an offer from a current peer, which
+    sends one only once it has lost the link, unless it crossed a link just
+    coming up;
   - an answerer sends its own descriptions only once its dial of the
     offer fails, and a dial that hangs lasts `dial_timeout`, as long as
     `LINK_TIMEOUT`: bound the answerer's dial well under it, so the other

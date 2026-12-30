@@ -504,6 +504,11 @@ pub trait NodeIo: 'static {
         Err(NodeError::Unsupported("udp sockets"))
     }
 
+    /// Resolves the WebRTC endpoint's STUN servers again now
+    /// ([`Input::StunServers`]): the listen addresses changed, and maybe the
+    /// network with them. The default resolves none.
+    fn refresh_stun(&mut self) {}
+
     /// Spawns the link's reader, then its writer.
     fn spawn_link(
         &mut self,
@@ -898,7 +903,10 @@ impl<I: NodeIo> NodeTask<I> {
             return;
         };
         let result = match bound {
-            Ok(bound) => Ok(self.state.webrtc_listen(now, &c.listen, bound, c.old)),
+            Ok(bound) => {
+                self.io.refresh_stun();
+                Ok(self.state.webrtc_listen(now, &c.listen, bound, c.old))
+            }
             Err(e) => {
                 self.state.cancel_webrtc_listen(now);
                 Err(e)
