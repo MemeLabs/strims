@@ -54,7 +54,7 @@ impl Networks {
 
     fn put(&mut self, network: Network, peer_count: u32) {
         let root = network.certificate.as_ref().and_then(root);
-        let (name, key) = root.map_or_else(Default::default, |r| (r.subject, r.key));
+        let (name, key) = root.map_or_else(Default::default, |r| (one_line(&r.subject), r.key));
         let item = Item {
             peer_count,
             name,
@@ -66,6 +66,11 @@ impl Networks {
 
     pub fn set_order(&mut self, order: Vec<u64>) {
         self.order = order;
+    }
+
+    /// The ids the user put in order, some of which may be gone.
+    pub fn order(&self) -> &[u64] {
+        &self.order
     }
 
     /// The networks in the user's order, then those it doesn't name by id.
@@ -119,6 +124,12 @@ impl Networks {
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
+}
+
+/// Text others chose, its line breaks and runs of spaces made one space: a
+/// label limits the lines of each paragraph, not of them all.
+pub fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The body of the last certificate in the chain, which names the network.

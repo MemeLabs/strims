@@ -24,8 +24,16 @@ struct Rail {
     ctx: Ctx,
     items: gtk::Box,
     rows: RefCell<Vec<Row>>,
-    /// The row being moved by the arrows, and the order to go back to.
-    lifted: RefCell<Option<(u64, Vec<u64>)>>,
+    lifted: RefCell<Option<Lifted>>,
+}
+
+/// The row being moved by the arrows.
+struct Lifted {
+    id: u64,
+    /// The order that shows, unless another device set one since.
+    shown: Vec<u64>,
+    /// The order to go back to.
+    back: Vec<u64>,
 }
 
 struct Row {
@@ -299,7 +307,7 @@ impl Rail {
     }
 
     fn key(&self, id: u64, key: gdk::Key, alt: bool) -> bool {
-        let lifted = self.lifted.borrow().is_some();
+        let lifted = self.lifted.borrow().as_ref().is_some_and(|l| l.id == id);
         match key {
             gdk::Key::Up | gdk::Key::Down | gdk::Key::KP_Up | gdk::Key::KP_Down
                 if lifted || alt =>
@@ -307,15 +315,19 @@ impl Rail {
                 let down = matches!(key, gdk::Key::Down | gdk::Key::KP_Down);
                 let order = self.ctx.networks.get().shifted(id, down);
                 if lifted {
-                    self.ctx.networks.update(|n| n.set_order(order));
+                    self.preview(order);
                 } else if order != self.ctx.networks.get().ids() {
                     self.save(order);
                 }
                 self.say(&format!("{} is {}", self.name(id), self.place(id)));
             }
             gdk::Key::space | gdk::Key::KP_Space if !lifted && !alt => {
-                let order = self.ctx.networks.get().ids();
-                self.lifted.replace(Some((id, order)));
+                let order = self.ctx.networks.get().order().to_vec();
+                self.lifted.replace(Some(Lifted {
+                    id,
+                    shown: order.clone(),
+                    back: order,
+                }));
                 self.mark_lifted(id, true);
                 self.say(&format!(
                     "Moving {}, {}. The arrows move it, Space drops it and Escape puts it back.",
@@ -340,11 +352,26 @@ impl Rail {
         true
     }
 
+    /// Shows the order that dropping the row in hand would save.
+    fn preview(&self, order: Vec<u64>) {
+        if let Some(lifted) = self.lifted.borrow_mut().as_mut() {
+            let now = self.ctx.networks.get().order().to_vec();
+            if now != lifted.shown {
+                lifted.back = now;
+            }
+            lifted.shown.clone_from(&order);
+        }
+        self.ctx.networks.update(|n| n.set_order(order));
+    }
+
     fn put_back(&self) {
         let lifted = self.lifted.take();
-        if let Some((id, order)) = lifted {
+        if let Some(Lifted { id, shown, back }) = lifted {
             self.mark_lifted(id, false);
-            self.ctx.networks.update(|n| n.set_order(order));
+            let ours = self.ctx.networks.get().order() == shown;
+            if ours {
+                self.ctx.networks.update(|n| n.set_order(back));
+            }
             self.say(&format!("Put {} back, {}", self.name(id), self.place(id)));
         }
     }
