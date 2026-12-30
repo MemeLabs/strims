@@ -119,8 +119,18 @@ checks it.
   - A tap on the newest message, if it's one emote, starts a combo. Combos
     are no one's: not dimmed, tagged or highlighted; they show the time and
     the web's animations, and joining one sends its last text.
-  - Links to streams read as `twitch/name` and open in the player. Links in a
-    tagged message are underlined in the tag's colour.
+  - Links to streams read as `twitch/name` and open in the player, in rooms
+    and whispers. The shared parser recognises them: one Rust recogniser of a
+    URL's service, id and start time replaces the patterns of
+    `src/lib/directory.ts` and the app's `Embeds.kt`, and search calls it
+    too. The reader's own node sets the stream on the link's entity, as it
+    does viewed listings, over whatever a server sent. The web UI and the app
+    draw what the entity says.
+  - The same recogniser takes links to the web UI's own pages, by their path
+    on any host, in place of the app's `Links.kt`.
+  - An entry in Android's share menu opens a shared link the recogniser
+    knows, and asks first when the network doesn't list the stream.
+  - Links in a tagged message are underlined in the tag's colour.
   - Select and copy a message's text. Mark a failed whisper with an icon a
     screen reader reads.
   - An emote's details on a tap: large, its code, its contributor.
