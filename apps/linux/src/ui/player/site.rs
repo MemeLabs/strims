@@ -116,7 +116,8 @@ impl Inner {
     fn fail(&self, why: &str) {
         self.stop();
         self.spinner.set_visible(false);
-        self.failed.set_description(Some(why));
+        self.failed
+            .set_description(Some(&glib::markup_escape_text(why)));
         self.failed.set_visible(true);
     }
 
@@ -129,7 +130,7 @@ impl Inner {
             Some(page) => {
                 context.register_uri_scheme(STAND_IN, move |request| {
                     if page.is_empty() {
-                        let mut e = glib::Error::new(gio::IOErrorEnum::Failed, "no such site");
+                        let mut e = glib::Error::new(gio::IOErrorEnum::Failed, "no <site> here");
                         request.finish_error(&mut e);
                         return;
                     }

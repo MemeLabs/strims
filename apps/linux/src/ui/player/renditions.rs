@@ -234,7 +234,7 @@ fn best<'a>(pool: &[(&'a Rendition, Decoder)], size: (f64, f64)) -> Option<&'a R
     pool.iter().min_by_key(|p| key(p)).map(|(r, _)| *r)
 }
 
-/// The codecs that failed since the app started.
+/// The codecs that failed this session.
 pub type Broken = Rc<RefCell<BTreeSet<Family>>>;
 
 /// The choice for one stream.

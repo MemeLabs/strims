@@ -11,7 +11,7 @@
 }
 .player statuspage { color: white; background: black; }
 .site { background: black; }
-.pip .captions { font-size: 1em; margin-bottom: 12px; }
+.pip .captions, .mini-player .captions { font-size: 1em; margin-bottom: 12px; }
 .mini-player { border-radius: 8px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5); }
 .mini-controls { padding: 6px; }
 .player button.osd { color: white; background: rgba(0, 0, 0, 0.7); }

@@ -1,6 +1,7 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use gst::prelude::PluginFeatureExtManual as _;
 use prost::Message as _;
 use strims_base::time::Time;
 use strims_chunkstream::chunked::{ChunkedRecordDecoder, Item};
@@ -57,6 +58,15 @@ pub const TESTS: &[Test] = &[
         player_offers_less_when_small,
     ),
     ("player_floats", player_floats),
+    ("player_goes_with_its_window", player_goes_with_its_window),
+    (
+        "player_says_what_it_cant_decode",
+        player_says_what_it_cant_decode,
+    ),
+    (
+        "player_leaves_a_site_full_screen",
+        player_leaves_a_site_full_screen,
+    ),
 ];
 
 const PAGE: &str = "<!doctype html><title>stand-in</title><body>playing";
@@ -223,6 +233,7 @@ fn player_publishes_embeds(app: &adw::Application) {
     until("its page is gone", || {
         site.upgrade().is_none().then_some(())
     });
+    until("and its process", || (pages() == 0).then_some(()));
     assert_eq!(v.shell.player().stats(), []);
 
     // Left before the directory answered.
@@ -253,6 +264,15 @@ fn player_publishes_embeds(app: &adw::Application) {
     v.shell.player().close();
     until("and left", || v.calls("Part").pop());
     assert_eq!(v.calls("Publish").len(), 3);
+}
+
+/// How many of WebKit's processes run a page.
+fn pages() -> usize {
+    let all = std::fs::read_dir("/proc").unwrap().flatten();
+    all.filter_map(|p| std::fs::read_to_string(p.path().join("stat")).ok())
+        // A process that ended is a zombie until it is reaped.
+        .filter(|stat| stat.contains("(WebKitWebProces) ") && !stat.contains(") Z "))
+        .count()
 }
 
 fn player_plays_an_embed_the_directory_refuses(app: &adw::Application) {
@@ -300,6 +320,7 @@ fn player_shows_a_site_that_fails(app: &adw::Application) {
     let failed = get::<adw::StatusPage>(&v.window, "the failure", |s| {
         s.title() == "The Player Didn't Load"
     });
+    get::<gtk::Label>(&failed, "why", |l| l.text() == "no <site> here");
     get::<gtk::Button>(&failed, "the way out", |b| {
         b.label().as_deref() == Some("Open in Browser")
     });
@@ -642,6 +663,14 @@ fn player_offers_less_when_small(app: &adw::Application) {
         (v.has("Back to the player") && v.has("Close")).then_some(())
     });
     assert!(!v.has("Pause") && !v.has("Fullscreen") && !v.has("Mute"));
+    v.shell.player().set_mini(true);
+    let back = v.button("Back to the player");
+    let buttons = back.parent().unwrap();
+    assert!(buttons.opacity() == 0.0 && !buttons.can_target());
+    assert!(back.grab_focus());
+    until("the keyboard reaches them", || {
+        (buttons.opacity() > 0.0).then_some(())
+    });
     v.button("Back to the player").emit_clicked();
     let page = v.shell.player().page().clone();
     until("its page is back", || page.is_mapped().then_some(()));
@@ -692,4 +721,145 @@ fn player_floats(app: &adw::Application) {
     until("it goes with what plays", || {
         floating().is_none().then_some(())
     });
+}
+
+fn player_goes_with_its_window(app: &adw::Application) {
+    stand_in(PAGE);
+    let window = story(app, "Layout/Embed");
+    get::<webkit::WebView>(&window, "the site's player", |_| true);
+    until("its page runs", || (pages() == 1).then_some(()));
+    window.destroy();
+    drop(window);
+    until("its page goes", || (pages() == 0).then_some(()));
+
+    let windows = || gtk::Window::list_toplevels().len();
+    let before = windows();
+    let window = story(app, "Player/Picture-in-picture");
+    until("it floats", || (windows() == before + 2).then_some(()));
+    window.destroy();
+    drop(window);
+    until("both go", || (windows() == before).then_some(()));
+}
+
+fn hevc(height: u32) -> ListingRendition {
+    ListingRendition {
+        swarm_uri: format!("magnet:?xt=urn:hevc-{height}"),
+        mime_type: "video/x.strims-units;codecs=\"hvc1.1.6.L123.B0\"".into(),
+        width: height * 16 / 9,
+        height,
+        ..Default::default()
+    }
+}
+
+/// Plays the larger of two HEVC renditions, and gives the menu once it has
+/// left that one out.
+fn after_hevc(app: &adw::Application, hevc_plays: fn() -> Reply, before: impl Fn()) -> Vec<String> {
+    let v = View::new(app, move |uri| {
+        if uri.contains("hevc") {
+            hevc_plays()
+        } else {
+            Reply::Pending
+        }
+    });
+    v.watch(0);
+    let quality = v.quality();
+    until("the directory answers", || {
+        (!labels(&quality).is_empty()).then_some(())
+    });
+    let mut item = fixtures::items().remove(0);
+    let renditions = &mut item.snippet.as_mut().unwrap().renditions;
+    renditions.extend([hevc(1080), hevc(720)]);
+    v.shell.player().show_item(Some(item));
+    before();
+    let list = quality.popover().unwrap().child().unwrap();
+    let all = std::iter::successors(list.first_child(), WidgetExt::next_sibling);
+    let mut all = all.filter_map(|o| o.downcast::<gtk::CheckButton>().ok());
+    all.find(|o| o.label().as_deref() == Some("1080p HEVC"))
+        .unwrap()
+        .set_active(true);
+    until("it is left out", || {
+        let labels = labels(&quality);
+        (!labels.contains(&"1080p HEVC".into())).then_some(())
+    });
+    assert!(v.opened().iter().any(|uri| uri.ends_with("hevc-1080")));
+    labels(&quality)
+}
+
+/// The decoders of what [`stream`] holds.
+fn decoders() -> Vec<gst::ElementFactory> {
+    let caps = gst::Caps::builder("video/x-h264").build();
+    let all = gst::ElementFactory::factories_with_type(
+        gst::ElementFactoryType::DECODER,
+        gst::Rank::MARGINAL,
+    );
+    let all = all.into_iter();
+    all.filter(|f| f.can_sink_any_caps(&caps)).collect()
+}
+
+fn player_says_what_it_cant_decode(app: &adw::Application) {
+    let small = "720p HEVC".to_owned();
+    let broken_off = || {
+        let gone = EgressOpenStreamResponse {
+            body: Some(Body::Error(Error {
+                message: "gone".into(),
+            })),
+        };
+        let all = stream().into_iter().chain([gone]);
+        Reply::Values(all.map(|r| r.encode_to_vec()).collect())
+    };
+    let left = after_hevc(app, broken_off, || ());
+    assert!(left.contains(&small), "it says nothing of its codec");
+
+    let decoders: Vec<_> = decoders().into_iter().map(|d| (d.rank(), d)).collect();
+    let forget = || {
+        for (_, decoder) in &decoders {
+            decoder.set_rank(gst::Rank::NONE);
+        }
+    };
+    let left = after_hevc(app, plays, forget);
+    assert!(!left.contains(&small), "its codec can't be decoded");
+
+    let v = View::new(app, |_| plays());
+    v.watch(0);
+    let status = v.label("status");
+    until("it says so", || status.is_visible().then_some(()));
+    assert_eq!(
+        status.label(),
+        "This stream can't play here\nNothing here decodes its picture"
+    );
+    for (rank, decoder) in decoders {
+        decoder.set_rank(rank);
+    }
+}
+
+fn player_leaves_a_site_full_screen(app: &adw::Application) {
+    let _manager = manager();
+    stand_in(
+        "<!doctype html><body style='margin:0;height:100vh;background:#fff'>
+        <script>onclick = () => document.body.requestFullscreen()</script>",
+    );
+    let v = View::new(app, pending);
+    v.watch(9);
+    let site = get::<webkit::WebView>(&v.window, "the site's player", |_| true);
+    settle(1_500);
+    point(&site, 0.5, 0.5);
+    let click = Command::new("xdotool").args(["click", "1"]).status();
+    assert!(click.unwrap().success());
+    until("the site fills the screen", || {
+        v.window.is_fullscreen().then_some(())
+    });
+    let full = |site: &webkit::WebView| {
+        let site = site.clone();
+        wait("the page answers", async move {
+            let script = "!!document.fullscreenElement";
+            let value = site.evaluate_javascript_future(script, None, None).await;
+            value.unwrap().to_boolean()
+        })
+    };
+    settle(500);
+    assert!(full(&site));
+    v.window.unfullscreen();
+    settle(1_000);
+    assert!(!v.window.is_fullscreen());
+    assert!(!full(&site));
 }

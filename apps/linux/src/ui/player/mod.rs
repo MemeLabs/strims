@@ -70,6 +70,7 @@ struct Inner {
     pointer: gtk::EventControllerMotion,
     focus: gtk::EventControllerFocus,
     mini_controls: gtk::Box,
+    mini_focus: gtk::EventControllerFocus,
     status: gtk::Label,
     spinner: gtk::Widget,
     play: gtk::Button,
@@ -313,6 +314,7 @@ impl PlayerView {
             pointer: gtk::EventControllerMotion::new(),
             focus: gtk::EventControllerFocus::new(),
             mini_controls,
+            mini_focus: gtk::EventControllerFocus::new(),
             status,
             spinner,
             play,
@@ -445,13 +447,18 @@ impl PlayerView {
             });
         });
         inner.controls.add_controller(inner.pointer.clone());
-        let weak = self.weak();
-        inner.focus.connect_enter(move |_| {
-            if let Some(i) = weak.upgrade() {
-                PlayerView(i).show_controls();
-            }
-        });
-        inner.controls.add_controller(inner.focus.clone());
+        for (controls, focus) in [
+            (&inner.controls, &inner.focus),
+            (&inner.mini_controls, &inner.mini_focus),
+        ] {
+            let weak = self.weak();
+            focus.connect_enter(move |_| {
+                if let Some(i) = weak.upgrade() {
+                    PlayerView(i).show_controls();
+                }
+            });
+            controls.add_controller(focus.clone());
+        }
         let motion = gtk::EventControllerMotion::new();
         // Before a site's page takes it.
         motion.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -479,7 +486,8 @@ impl PlayerView {
         click.connect_released(move |_, presses, _, _| {
             if let Some(i) = weak.upgrade().filter(|i| presses == 2 && !i.mini.get()) {
                 if i.pip.borrow().is_some() {
-                    PlayerView(i).set_pip(false);
+                    // It takes the window this click is on apart.
+                    soon(move || PlayerView(i).set_pip(false));
                 } else {
                     let _ = i.stage.activate_action("win.fullscreen", None);
                 }
@@ -648,10 +656,10 @@ impl PlayerView {
 
     /// Hidden controls stay in the way of the Tab key, which shows them.
     fn reveal(&self, on: bool) {
-        self.0.controls.set_opacity(if on { 1.0 } else { 0.0 });
-        self.0.controls.set_can_target(on);
-        let mini = on && self.0.mini.get() && self.is_open();
-        self.0.mini_controls.set_visible(mini);
+        for controls in [&self.0.controls, &self.0.mini_controls] {
+            controls.set_opacity(if on { 1.0 } else { 0.0 });
+            controls.set_can_target(on);
+        }
     }
 
     /// Whether the viewer is at the controls.
@@ -662,7 +670,7 @@ impl PlayerView {
         inner.paused.get()
             || inner.renditions.is_active()
             || inner.pointer.contains_pointer()
-            || (typing && inner.focus.contains_focus())
+            || (typing && (inner.focus.contains_focus() || inner.mini_focus.contains_focus()))
     }
 
     /// The app's controls are for swarms' streams: a site's player has its
@@ -674,7 +682,9 @@ impl PlayerView {
             .borrow()
             .as_ref()
             .is_some_and(|p| p.swarm().is_some());
-        self.0.controls.set_visible(swarm && !self.0.mini.get());
+        let mini = self.0.mini.get();
+        self.0.controls.set_visible(swarm && !mini);
+        self.0.mini_controls.set_visible(mini && self.is_open());
     }
 
     /// Puts the picture in a window of its own, or back.
@@ -1046,11 +1056,8 @@ impl PlayerView {
                 && plays == id
                 && let Status::Failed(why) = &*player.status.get()
             {
-                swarm.choice.fail(
-                    id,
-                    why,
-                    !player.has_played() && player.given() > Duration::ZERO,
-                );
+                let codec = !player.has_played() && player.is_undecodable();
+                swarm.choice.fail(id, why, codec);
             }
         }
         self.choose();
@@ -1149,7 +1156,7 @@ impl PlayerView {
             snippet.user_count,
             if snippet.live { "viewers" } else { "views" }
         )));
-        if let Some(item) = &item
+        if item.as_ref().is_some_and(|i| i.snippet.is_some())
             && let Some(swarm) = inner
                 .playing
                 .borrow_mut()
@@ -1157,9 +1164,7 @@ impl PlayerView {
                 .and_then(Playing::swarm_mut)
         {
             swarm.listed = true;
-            if item.snippet.is_some() {
-                swarm.choice.list(&snippet);
-            }
+            swarm.choice.list(&snippet);
         }
         inner.item.replace(item);
         self.show_runtime();

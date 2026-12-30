@@ -37,6 +37,9 @@ const LATE: gst::ClockTime = gst::ClockTime::from_mseconds(100);
 /// The encoded bytes a pipeline holds unplayed.
 const MAX_QUEUED: u64 = 64 << 20;
 
+/// What the caps of a decoded picture start with.
+const VIDEO: &str = "video/";
+
 /// How often playback is looked at.
 const LOOK: Duration = Duration::from_millis(100);
 /// How far playback passes the last unit before it has stalled: at least
@@ -117,6 +120,8 @@ struct Inner {
     finished: Cell<bool>,
     /// It has shown a picture, or played sound alone.
     played: Cell<bool>,
+    /// It failed at what the stream holds, not at getting it.
+    undecodable: Cell<bool>,
     received: Cell<u64>,
     /// What was received by each of the last looks, and when.
     rates: RefCell<VecDeque<(Duration, u64)>>,
@@ -167,6 +172,7 @@ impl Player {
             last: Cell::default(),
             finished: Cell::default(),
             played: Cell::default(),
+            undecodable: Cell::default(),
             received: Cell::default(),
             rates: RefCell::default(),
             stalls: Cell::default(),
@@ -205,6 +211,11 @@ impl Player {
     /// Whether it ever showed a picture, or played sound alone.
     pub fn has_played(&self) -> bool {
         self.inner.played.get()
+    }
+
+    /// Whether it failed because this computer can't decode it.
+    pub fn is_undecodable(&self) -> bool {
+        self.inner.undecodable.get()
     }
 
     /// How much of the stream the pipeline has been given.
@@ -265,14 +276,20 @@ impl Player {
         }
     }
 
-    /// Pauses, or resumes at the live edge.
+    /// Pauses, or resumes at the live edge: with what is left, once nothing
+    /// comes any more.
     pub fn set_paused(&self, paused: bool) {
         self.inner.paused.set(paused);
         self.inner.end_stall();
-        if !paused {
-            self.inner.restart();
-        } else if let Some(p) = &*self.inner.pipeline.borrow() {
-            let _ = p.pipeline.set_state(gst::State::Paused);
+        if !paused && !self.inner.finished.get() {
+            return self.inner.restart();
+        }
+        if let Some(p) = &*self.inner.pipeline.borrow() {
+            let _ = p.pipeline.set_state(if paused {
+                gst::State::Paused
+            } else {
+                gst::State::Playing
+            });
         }
     }
 }
@@ -344,6 +361,8 @@ impl Inner {
         let same = *self.status.get() == status;
         if status == Status::Playing {
             self.played.set(true);
+        }
+        if matches!(status, Status::Playing | Status::Ended) {
             self.end_stall();
         }
         if !same {
@@ -361,12 +380,13 @@ impl Inner {
 
     /// Starts over after an error in a stream that played, unless it keeps
     /// failing.
-    fn retry(&self, message: String) {
+    fn retry(&self, message: String, undecodable: bool) {
         let now = now();
         let mut retries = self.retries.borrow_mut();
         retries.retain(|at| now.saturating_sub(*at) < RETRY_WINDOW);
         if !self.played.get() || retries.len() >= RETRIES || self.finished.get() {
             drop(retries);
+            self.undecodable.set(undecodable);
             return self.fail(message);
         }
         retries.push_back(now);
@@ -549,7 +569,7 @@ impl Inner {
         // In place before the pipeline starts: a sink added later would play
         // its first units by a clock and a latency it doesn't have yet.
         let branches: Vec<(&str, Vec<gst::Element>)> = [
-            (init.video, "video/", video.to_vec()),
+            (init.video, VIDEO, video.to_vec()),
             (init.audio, "audio/", audio.to_vec()),
         ]
         .into_iter()
@@ -583,13 +603,20 @@ impl Inner {
             }
         });
         let weak = pipeline.downgrade();
-        decode.connect_no_more_pads(move |_| {
+        decode.connect_no_more_pads(move |decode| {
             // A track that can't be decoded would hold the end back.
             let Some(pipeline) = weak.upgrade() else {
                 return;
             };
-            for (_, branch) in &branches {
+            for (kind, branch) in &branches {
                 if head(branch).is_some_and(|s| !s.is_linked()) {
+                    if *kind == VIDEO {
+                        gst::element_error!(
+                            decode,
+                            gst::StreamError::CodecNotFound,
+                            ("Nothing here decodes its picture")
+                        );
+                    }
                     let _ = pipeline.remove_many(branch);
                     for element in branch {
                         let _ = element.set_state(gst::State::Null);
@@ -609,13 +636,16 @@ impl Inner {
                     gst::MessageView::Eos(_) => inner.set_status(Status::Ended),
                     gst::MessageView::Error(e) => {
                         tracing::warn!(debug = ?e.debug(), "GStreamer failed");
-                        let (weak, why) = (Rc::downgrade(&inner), e.error().to_string());
+                        let error = e.error();
+                        let undecodable = error.kind::<gst::StreamError>().is_some()
+                            || error.matches(gst::CoreError::MissingPlugin);
+                        let (weak, why) = (Rc::downgrade(&inner), error.to_string());
                         // It takes this pipeline and its watch apart.
                         soon(move || {
                             if let Some(inner) = weak.upgrade()
                                 && !matches!(*inner.status.get(), Status::Failed(_))
                             {
-                                inner.retry(why);
+                                inner.retry(why, undecodable);
                             }
                         });
                     }
@@ -658,5 +688,35 @@ impl Pipeline {
         };
         let at = Duration::from(LATENCY) + pts.saturating_sub(self.first);
         Duration::from(now) + Duration::from(LATE) > at
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::api::Reply;
+
+    #[test]
+    fn what_ended_stays_so_when_resumed() {
+        gtk::init().unwrap();
+        gst::init().unwrap();
+        let api = Api::mock(|_, _| Reply::Pending);
+        let request = EgressOpenStreamRequest::default();
+        let player = Player::open(&api, request, &gtk::Picture::new());
+        for status in [Status::Ended, Status::Failed("why".into())] {
+            player.inner.finished.set(true);
+            player.inner.set_status(status.clone());
+            player.set_paused(true);
+            player.set_paused(false);
+            assert_eq!(*player.status.get(), status);
+        }
+        player.inner.finished.set(false);
+        player.set_paused(false);
+        assert_eq!(*player.status.get(), Status::Connecting);
+
+        player.inner.stall();
+        player.inner.set_status(Status::Ended);
+        assert!(player.inner.stalled_since.get().is_none());
     }
 }
