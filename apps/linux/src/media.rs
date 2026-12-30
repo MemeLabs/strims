@@ -396,6 +396,15 @@ impl Inner {
         self.restart();
     }
 
+    /// Whether `pipeline` is the one that plays: one failure can come as
+    /// several errors.
+    fn plays(&self, pipeline: &glib::WeakRef<gst::Pipeline>) -> bool {
+        let plays = self.pipeline.borrow();
+        plays
+            .as_ref()
+            .is_some_and(|p| pipeline.upgrade().as_ref() == Some(&p.pipeline))
+    }
+
     fn stall(&self) {
         if self.stalled_since.get().is_none() {
             self.stalls.set(self.stalls.get() + 1);
@@ -627,6 +636,7 @@ impl Inner {
 
         let bus = pipeline.bus().ok_or("the pipeline has no bus")?;
         let inner = Rc::downgrade(self);
+        let failed = pipeline.downgrade();
         let watch = bus
             .add_watch_local(move |_, message| {
                 let Some(inner) = inner.upgrade() else {
@@ -637,13 +647,13 @@ impl Inner {
                     gst::MessageView::Error(e) => {
                         tracing::warn!(debug = ?e.debug(), "GStreamer failed");
                         let error = e.error();
-                        let undecodable = error.kind::<gst::StreamError>().is_some()
-                            || error.matches(gst::CoreError::MissingPlugin);
+                        let undecodable = is_undecodable(&error);
                         let (weak, why) = (Rc::downgrade(&inner), error.to_string());
                         // It takes this pipeline and its watch apart.
+                        let failed = failed.clone();
                         soon(move || {
                             if let Some(inner) = weak.upgrade()
-                                && !matches!(*inner.status.get(), Status::Failed(_))
+                                && inner.plays(&failed)
                             {
                                 inner.retry(why, undecodable);
                             }
@@ -668,6 +678,19 @@ impl Inner {
             _watch: watch,
         })
     }
+}
+
+/// Whether an error says that this computer can't decode the stream. Sinks
+/// that fail and streams that break off fail their sources in general terms.
+fn is_undecodable(error: &glib::Error) -> bool {
+    use gst::StreamError;
+    let codec = error.kind::<StreamError>().is_some_and(|kind| {
+        matches!(
+            kind,
+            StreamError::CodecNotFound | StreamError::Decode | StreamError::NotImplemented
+        )
+    });
+    codec || error.matches(gst::CoreError::MissingPlugin)
 }
 
 fn millis(ms: i64) -> Duration {
@@ -696,6 +719,20 @@ impl Pipeline {
 mod tests {
     use super::*;
     use crate::api::Reply;
+
+    #[test]
+    fn only_a_decoders_failure_says_a_stream_is_undecodable() {
+        use gst::{CoreError, ResourceError, StreamError};
+        let says = |e: glib::Error| is_undecodable(&e);
+        assert!(says(glib::Error::new(StreamError::CodecNotFound, "")));
+        assert!(says(glib::Error::new(StreamError::Decode, "")));
+        assert!(says(glib::Error::new(CoreError::MissingPlugin, "")));
+        // What a source or decodebin says of a sink that failed, or of a
+        // stream that ended before its first picture.
+        assert!(!says(glib::Error::new(StreamError::Failed, "")));
+        assert!(!says(glib::Error::new(StreamError::Demux, "")));
+        assert!(!says(glib::Error::new(ResourceError::OpenWrite, "")));
+    }
 
     #[test]
     fn what_ended_stays_so_when_resumed() {
