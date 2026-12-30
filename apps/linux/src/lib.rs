@@ -10,7 +10,8 @@
 //! - [`logins`] keeps the profiles signed in to on this device.
 //! - [`prefs`] keeps this device's preferences.
 //! - [`listings`], [`networks`], [`chat`], [`command`], [`embed`], [`format`],
-//!   [`metrics`] and [`rate`] are the state behind the views, free of GTK.
+//!   [`metrics`], [`rate`] and [`share`] are the state behind the views, free of
+//!   GTK.
 //! - [`media`] plays a swarm's stream.
 //! - [`ui`] is the views.
 //! - [`picture`] compares the storybook's pictures.
@@ -34,6 +35,7 @@ pub mod node;
 pub mod picture;
 pub mod prefs;
 pub mod rate;
+pub mod share;
 pub mod store;
 pub mod stories;
 pub mod ui;

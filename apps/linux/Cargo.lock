@@ -2483,6 +2483,7 @@ dependencies = [
  "prost",
  "prost-reflect",
  "strims-base",
+ "strims-directory",
  "strims-player",
  "strims-proto",
  "strims-rpc",

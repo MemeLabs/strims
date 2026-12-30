@@ -31,6 +31,7 @@ harness = false
 
 [dependencies]
 strims-base = { path = "../../crates/strims-base" }
+strims-directory = { path = "../../crates/strims-directory" }
 strims-player = { path = "../../crates/strims-player" }
 strims-proto = { path = "../../crates/strims-proto", features = ["services", "descriptors"] }
 strims-rpc = { path = "../../crates/strims-rpc" }
