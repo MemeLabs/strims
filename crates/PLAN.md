@@ -106,6 +106,9 @@ checks it.
   - Let the user set the upload cap on a metered network, now 50 kB/s.
   - Cast its streams: serve them on the LAN for as long as a cast lasts.
   - Build it for x86_64, for emulators.
+  - Try it on Android 8, or ask for Android 9: uniffi's Kotlin calls
+    `Reference.reachabilityFence`, public from API 28 on. `lintDebug` fails on
+    it until then.
 - **Reconnecting.** A connection to a server that drops signs the user
   out; dial again and sign in with the stored credentials.
 - **Player.**
