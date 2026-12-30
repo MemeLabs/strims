@@ -31,6 +31,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -82,12 +83,15 @@ private const val PHONE = "w390dp-h844dp-port-mdpi"
 class MainLayoutTest {
   @get:Rule val compose = createComposeRule()
 
-  private val listings =
-    (1L..30).map { id ->
-      val thumbnail = ListingSnippetImage(image = Image(data_ = "$id".encodeUtf8()))
-      val snippet = ListingSnippet(title = "stream $id", channel_name = "channel $id", thumbnail = thumbnail)
-      DirectoryItem(Network(id = 1), NetworkListingsItem(id = id, snippet = snippet))
-    }
+  private fun snippet(id: Long): ListingSnippet {
+    val thumbnail = ListingSnippetImage(image = Image(data_ = "$id".encodeUtf8()))
+    return ListingSnippet(title = "stream $id", channel_name = "channel $id", thumbnail = thumbnail)
+  }
+
+  private var listings by
+    mutableStateOf(
+      (1L..30).map { DirectoryItem(Network(id = 1), NetworkListingsItem(id = it, snippet = snippet(it))) }
+    )
   private val drawer = DrawerState()
   private var player by mutableStateOf(PlayerState())
   private var left by mutableStateOf(false)
@@ -96,6 +100,7 @@ class MainLayoutTest {
   private var signedIn by mutableStateOf(true)
   private lateinit var view: View
   private val opened = mutableListOf<Long>()
+  private val viewports = mutableListOf<Int>()
 
   private fun show() =
     compose.setContent {
@@ -113,7 +118,13 @@ class MainLayoutTest {
             },
             onTogglePlaying = {},
             onToggleMuted = {},
-            stream = remember { object : StreamActions {} },
+            stream = remember {
+              object : StreamActions {
+                override fun setViewport(width: Int, height: Int) {
+                  viewports += width
+                }
+              }
+            },
             onClose = { player = PlayerState() },
             nav = { Box(it) },
             network = null,
@@ -170,6 +181,8 @@ class MainLayoutTest {
     tap("Toggle player height")
     compose.waitForIdle()
     assertEquals(800.dp, video().height)
+    drawer.open = false
+    compose.waitForIdle()
     play(2)
     compose.waitForIdle()
     assertEquals(860f * 9 / 16, video().height.value, 1f)
@@ -217,9 +230,11 @@ class MainLayoutTest {
     assertEquals(1280.dp, video().width)
     assertTrue(drawer.covered)
     press(KeyEvent.KEYCODE_R)
+    viewports.clear()
     press(KeyEvent.KEYCODE_C)
     assertEquals(1280.dp, chat().width)
     compose.onNodeWithContentDescription("Video").assertIsNotDisplayed()
+    assertTrue("$viewports", viewports.all { it <= 860 })
   }
 
   private fun back() {
@@ -288,10 +303,17 @@ class MainLayoutTest {
     compose.waitForIdle()
     field().assertDoesNotExist()
     assertEquals(860.dp, video().width)
+    tap("Full screen")
+    compose.waitForIdle()
+    assertTrue(drawer.covered)
+    compose.runOnUiThread { drawer.reveal() }
+    compose.waitForIdle()
+    assertFalse(drawer.covered)
+    assertEquals(860.dp, video().width)
   }
 
   @Test
-  fun `the directory's pictures are dropped under the drawer and load again as it closes`() {
+  fun `the directory keeps still under the drawer and catches up as it closes`() {
     var loads = 0
     SingletonImageLoader.setUnsafe { context ->
       ImageLoader.Builder(context)
@@ -304,17 +326,101 @@ class MainLayoutTest {
     val first = loads
     assertTrue(first > 0)
     drawer.open = true
-    compose.mainClock.advanceTimeBy(500)
+    compose.waitForIdle()
+    listings = listings.map { it.copy(item = it.item.copy(snippet = snippet(it.item.id + 100))) }
     compose.waitForIdle()
     assertEquals(first, loads)
     drawer.open = false
     compose.waitForIdle()
     assertEquals(2 * first, loads)
+    compose.onNodeWithContentDescription("stream 101").assertExists()
   }
 
-  private fun press(key: Int) {
+  @Test
+  fun `a screen reader finds only what is on top`() {
+    show()
+    val tile = compose.onNodeWithContentDescription("stream 2")
+    val footer = compose.onNodeWithContentDescription("Settings")
+    drawer.open = true
+    compose.waitForIdle()
+    tile.assertDoesNotExist()
+    footer.assertDoesNotExist()
+    drawer.open = false
+    compose.waitForIdle()
+    tile.assertExists()
+    tap("Search")
+    compose.waitForIdle()
+    for (node in listOf(tile, footer, compose.onNodeWithTag("chat"))) node.assertDoesNotExist()
+  }
+
+  @Test
+  fun `the layout's keys are alt's alone`() {
+    show()
+    play(1)
+    compose.waitForIdle()
+    val before = chat()
+    val alt = KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON
+    for (key in listOf(KeyEvent.KEYCODE_Y, KeyEvent.KEYCODE_R, KeyEvent.KEYCODE_C)) {
+      for (more in listOf(KeyEvent.META_CTRL_ON, KeyEvent.META_SHIFT_ON, KeyEvent.META_META_ON)) press(key, alt or more)
+      press(key, 0)
+      assertEquals(before, chat())
+    }
+  }
+
+  @Test
+  @Config(qualifiers = "w1280dp-h1000dp-land-mdpi")
+  fun `the layout suits any window, and follows as it's resized`() {
+    show()
+    play(1)
+    for ((window, beside) in
+      listOf(
+        DpSize(600.dp, 900.dp) to false,
+        DpSize(900.dp, 600.dp) to true,
+        DpSize(400.dp, 400.dp) to false,
+        DpSize(600.dp, 500.dp) to true,
+        DpSize(599.dp, 500.dp) to false,
+      )) {
+      size = window
+      compose.waitForIdle()
+      assertEquals(1, chats)
+      if (beside) {
+        assertEquals("$window", DpRect(window.width - 260.dp, 0.dp, window.width, window.height), chat())
+        assertEquals("$window", window.width - 260.dp, video().width)
+      } else {
+        assertEquals("$window", window.width, chat().width)
+        assertEquals("$window", video().bottom, chat().top)
+        assertEquals("$window", window.height, chat().bottom)
+        assertTrue("$window", video().height <= window.height * 0.41f)
+      }
+    }
+  }
+
+  @Test
+  fun `search closed and opened again at once stays open where it was`() {
+    show()
+    search("stream 7")
+    compose.mainClock.autoAdvance = false
+    fun partWay() {
+      compose.waitForIdle()
+      compose.mainClock.advanceTimeBy(80)
+      assertTrue(compose.onNodeWithText("Cancel").getBoundsInRoot().top > 0.dp)
+    }
+    repeat(3) {
+      compose.onNodeWithText("Cancel").performSemanticsAction(SemanticsActions.OnClick)
+      partWay()
+      compose.onNode(hasContentDescription("Search") and !hasSetTextAction())
+        .performSemanticsAction(SemanticsActions.OnClick)
+      partWay()
+    }
+    compose.mainClock.autoAdvance = true
+    compose.waitForIdle()
+    field().assertTextContains("stream 7")
+    assertEquals(0.dp, compose.onNodeWithText("Cancel").getBoundsInRoot().top)
+  }
+
+  private fun press(key: Int, meta: Int = KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON) {
     for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
-      val event = KeyEvent(0, 0, action, key, 0, KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON)
+      val event = KeyEvent(0, 0, action, key, 0, meta)
       compose.runOnUiThread {
         // As the window does with a key.
         if (!view.rootView.dispatchKeyEvent(event)) {

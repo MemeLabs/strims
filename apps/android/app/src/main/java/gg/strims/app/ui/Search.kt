@@ -36,10 +36,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -105,7 +103,7 @@ internal fun nextResult(selected: Int, step: Int, count: Int): Int =
 
 /**
  * Finds streams in every network by title or channel, or by a link to one elsewhere, over the whole screen while
- * [open]. Pulled down it closes; [onPull] tells whether it's off its place.
+ * [open]. Pulled down it closes.
  */
 @Composable
 fun Search(
@@ -115,7 +113,6 @@ fun Search(
   onOpen: (DirectoryItem) -> Unit,
   onClose: () -> Unit,
   initialQuery: String = "",
-  onPull: (Boolean) -> Unit = {},
 ) {
   var query by
     rememberSaveable(stateSaver = TextFieldValue.Saver) {
@@ -127,12 +124,6 @@ fun Search(
     exit = slideOutVertically(tween(200)) { it },
   ) {
     val pull = rememberPull(open, onClose)
-    val currentOnPull by rememberUpdatedState(onPull)
-    val pulled by remember(pull) { derivedStateOf { pull.offset > 0 } }
-    DisposableEffect(pulled) {
-      currentOnPull(pulled)
-      onDispose { currentOnPull(false) }
-    }
     // Taps between the results stay off the directory below.
     Box(
       Modifier.fillMaxSize()

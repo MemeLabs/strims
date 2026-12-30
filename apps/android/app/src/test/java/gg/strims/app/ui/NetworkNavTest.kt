@@ -65,11 +65,13 @@ class NetworkNavTest {
   }
 
   @Test
-  fun `a short hold picks a network up, and dropped beside the bar it goes back`() {
+  fun `a short hold picks a network up, and dropped off the list it goes back`() {
     hold(150, Offset(0f, 55f))
     assertEquals(listOf("move 0 1"), calls)
-    hold(150, Offset(40f, 55f))
+    for (off in listOf(Offset(40f, 55f), Offset(0f, 155f), Offset(0f, -55f))) hold(150, off)
     assertEquals(listOf("move 0 1"), calls)
+    hold(150, Offset(0f, 145f))
+    assertEquals(listOf("move 0 1", "move 0 2"), calls)
   }
 
   @Test

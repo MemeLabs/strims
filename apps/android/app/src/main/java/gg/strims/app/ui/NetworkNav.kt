@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -118,7 +119,20 @@ fun NetworkNav(
   val reorder = remember { Reorder() }
   val itemPx = with(LocalDensity.current) { ITEM_HEIGHT.toPx() }
   val from = networks.indexOfFirst { it.id == reorder.id }
-  val outside = with(LocalDensity.current) { abs(reorder.aside) > (NETWORK_NAV_WIDTH / 2).toPx() }
+  val density = LocalDensity.current
+  // Half off the list to a side, or all of it past an end or out of sight.
+  val outside by
+    remember(from, networks.size, density) {
+      derivedStateOf {
+        with(density) {
+          val top = from * itemPx + reorder.drag
+          val seen = scroll.value - LIST_PADDING.toPx()
+          abs(reorder.aside) > (NETWORK_NAV_WIDTH / 2).toPx() ||
+            top <= maxOf(0f, seen) - itemPx ||
+            top >= minOf(networks.size * itemPx, seen + scroll.viewportSize)
+        }
+      }
+    }
   val to = if (from < 0 || outside) from else dragTarget(from, reorder.drag / itemPx, networks.size)
   val system = LocalViewConfiguration.current
   val quickHold =

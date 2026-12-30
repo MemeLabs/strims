@@ -34,7 +34,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -55,6 +54,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -67,7 +67,6 @@ import androidx.media3.common.Player
 import gg.strims.app.player.PlayerState
 import gg.strims.app.session.DirectoryItem
 import gg.strims.network.v1.directory.Network
-import kotlinx.coroutines.delay
 
 private val FOOTER_SIZE = 48.dp
 private val CHAT_WIDTH = 260.dp
@@ -77,7 +76,6 @@ private const val LANDSCAPE_RATIO = 1.2f
 
 /** From this ratio on, as with a phone's keyboard up in landscape, the video has no room for its details. */
 private const val SHALLOW_RATIO = 3f
-private const val PANEL_MS = 200L
 
 /**
  * The networks and the directory, [network]'s or with null every network's, and the drawer over
@@ -117,15 +115,14 @@ fun MainLayout(
   if (fullscreen || embedFullscreen.showing) Fullscreen(landscape = state.aspectRatio > 1)
   var searching by rememberSaveable { mutableStateOf(initialSearch != null) }
   var settingsOpen by rememberSaveable { mutableStateOf(initialSettings) }
-  var searchPulled by remember { mutableStateOf(false) }
   // The video at the height of the screen, its details scrolled off below.
   var fullHeight by rememberSaveable { mutableStateOf(false) }
   var chatHidden by rememberSaveable { mutableStateOf(false) }
   var chatAlone by rememberSaveable { mutableStateOf(false) }
   val showVideo = hasVideo && !chatAlone
   val showChat = !showVideo || !chatHidden
-  val covered = fullscreen || embedFullscreen.showing || searching || settingsOpen || !showChat
-  SideEffect { drawer.covered = covered }
+  val underPanel = fullscreen || embedFullscreen.showing || searching || settingsOpen
+  SideEffect { drawer.covered = underPanel || !showChat }
   BackHandler(network != null, onHome)
   BackHandler(drawer.open && !fullscreen) { drawer.open = false }
   BackHandler(searching) { searching = false }
@@ -176,19 +173,22 @@ fun MainLayout(
   }
   LaunchedEffect(drawer.reveals) {
     if (drawer.reveals == 0) return@LaunchedEffect
+    fullscreen = false
     searching = false
     settingsOpen = false
     fullHeight = false
     chatAlone = false
   }
 
+  val shown =
+    remember(listings, network) { if (network == null) listings else listings.filter { it.network.id == network } }
+  // Out of sight it loads no new pictures.
+  val kept = kept(shown, (drawer.open && !drawer.dragging) || searching || settingsOpen)
   val directory = @Composable {
     Row(Modifier.fillMaxSize()) {
       val networks = @Composable { nav(Modifier.fillMaxHeight().width(NETWORK_NAV_WIDTH)) }
       if (!chatOnLeft) networks()
-      val shown = if (network == null) listings else listings.filter { it.network.id == network }
-      val hidden = settled((drawer.open && !drawer.dragging) || (searching && !searchPulled) || settingsOpen)
-      CompositionLocalProvider(LocalImagesLoad provides !hidden) { Directory(shown, open, Modifier.weight(1f)) }
+      Directory(kept, open, Modifier.weight(1f))
       if (chatOnLeft) networks()
     }
   }
@@ -233,81 +233,86 @@ fun MainLayout(
       .onPreviewKeyEvent { shortcuts(it.nativeKeyEvent) }
   ) {
     BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(safe).clipToBounds()) {
-      if (maxWidth / maxHeight >= LANDSCAPE_RATIO) {
-        val beside = if (chatOnLeft) PaddingValues(end = FOOTER_SIZE) else PaddingValues(start = FOOTER_SIZE)
-        Box(Modifier.fillMaxSize().padding(beside)) { directory() }
-        Footer(
-          vertical = true,
-          onHome,
-          { searching = true },
-          { settingsOpen = true },
-          Modifier.align(if (chatOnLeft) Alignment.CenterEnd else Alignment.CenterStart)
-            .fillMaxHeight()
-            .width(FOOTER_SIZE),
-        )
-        val width = maxWidth
-        val height = maxHeight
-        val keyboard = WindowInsets.ime.exclude(safe)
-        Drawer(drawer) {
-          val room: Density.() -> Dp = { height - keyboard.getBottom(this).toDp() }
-          val density = LocalDensity.current
-          // Derived, as the keyboard slides in and out over many frames.
-          val shallow by
-            remember(width, height, keyboard, density) {
-              derivedStateOf { width / density.room() >= SHALLOW_RATIO }
-            }
-          Row(Modifier.fillMaxSize().imePadding()) {
-            val chatWidth = if (shallow || width >= WIDE_LAYOUT) WIDE_CHAT_WIDTH else CHAT_WIDTH
-            val chatModifier =
-              when {
-                !showChat -> Modifier.aside().width(chatWidth)
-                showVideo -> Modifier.width(chatWidth)
-                else -> Modifier.weight(1f)
+      val width = maxWidth
+      val height = maxHeight
+      Box(Modifier.fillMaxSize().silent(underPanel)) {
+        if (width / height >= LANDSCAPE_RATIO) {
+          val beside = if (chatOnLeft) PaddingValues(end = FOOTER_SIZE) else PaddingValues(start = FOOTER_SIZE)
+          Box(Modifier.fillMaxSize().padding(beside).silent(drawer.shown)) { directory() }
+          Footer(
+            vertical = true,
+            onHome,
+            { searching = true },
+            { settingsOpen = true },
+            Modifier.align(if (chatOnLeft) Alignment.CenterEnd else Alignment.CenterStart)
+              .fillMaxHeight()
+              .width(FOOTER_SIZE)
+              .silent(drawer.shown),
+          )
+          val keyboard = WindowInsets.ime.exclude(safe)
+          Drawer(drawer) {
+            val room: Density.() -> Dp = { height - keyboard.getBottom(this).toDp() }
+            val density = LocalDensity.current
+            // Derived, as the keyboard slides in and out over many frames.
+            val shallow by
+              remember(width, height, keyboard, density) {
+                derivedStateOf { width / density.room() >= SHALLOW_RATIO }
               }
-            if (chatOnLeft) movedChat(chatModifier)
-            if (hasVideo) {
-              Stage(
-                current?.takeIf { it.item.snippet != null && !shallow },
-                state.aspectRatio,
-                if (embed != null) EMBED_BAR_HEIGHT else 0.dp,
-                room,
-                fullHeight,
-                onToggleHeight = { fullHeight = !fullHeight },
-                if (showVideo) Modifier.weight(1f) else Modifier.aside(),
-                placed,
-              )
-            }
-            if (!chatOnLeft) movedChat(chatModifier)
-          }
-        }
-      } else {
-        val videoHeight =
-          minOf(maxWidth / state.aspectRatio, maxHeight * 0.4f) + if (embed != null) EMBED_BAR_HEIGHT else 0.dp
-        Box(Modifier.fillMaxSize().padding(bottom = FOOTER_SIZE)) { directory() }
-        Drawer(drawer) {
-          Column(Modifier.fillMaxSize()) {
-            if (hasVideo) {
-              val size =
+            Row(Modifier.fillMaxSize().imePadding()) {
+              val chatWidth = if (shallow || width >= WIDE_LAYOUT) WIDE_CHAT_WIDTH else CHAT_WIDTH
+              val chatModifier =
                 when {
-                  !showVideo -> Modifier.aside().height(videoHeight)
-                  showChat -> Modifier.height(videoHeight)
+                  !showChat -> Modifier.aside().width(chatWidth)
+                  showVideo -> Modifier.width(chatWidth)
                   else -> Modifier.weight(1f)
                 }
-              Box(size.fillMaxWidth().background(Color.Black)) { placed(Modifier.fillMaxSize()) }
+              if (chatOnLeft) movedChat(chatModifier)
+              if (hasVideo) {
+                Stage(
+                  current?.takeIf { it.item.snippet != null && !shallow },
+                  state.aspectRatio,
+                  if (embed != null) EMBED_BAR_HEIGHT else 0.dp,
+                  room,
+                  fullHeight,
+                  onToggleHeight = { fullHeight = !fullHeight },
+                  // Aside at its size beside chat: a larger one would ask for a better rendition.
+                  if (showVideo) Modifier.weight(1f)
+                  else Modifier.aside().width((width - chatWidth).coerceAtLeast(0.dp)),
+                  placed,
+                )
+              }
+              if (!chatOnLeft) movedChat(chatModifier)
             }
-            movedChat(if (showChat) Modifier.weight(1f) else Modifier.aside())
           }
-        }
-        val y by animateDpAsState(if (drawer.shown) 60.dp else 0.dp, tween(200, easing = LinearEasing))
-        Box(Modifier.fillMaxSize()) {
-          if (y < 60.dp) {
-            Footer(
-              vertical = false,
-              onHome,
-              { searching = true },
-              { settingsOpen = true },
-              Modifier.align(Alignment.BottomCenter).offset(y = y).fillMaxWidth().height(FOOTER_SIZE),
-            )
+        } else {
+          val videoHeight =
+            minOf(width / state.aspectRatio, height * 0.4f) + if (embed != null) EMBED_BAR_HEIGHT else 0.dp
+          Box(Modifier.fillMaxSize().padding(bottom = FOOTER_SIZE).silent(drawer.shown)) { directory() }
+          Drawer(drawer) {
+            Column(Modifier.fillMaxSize()) {
+              if (hasVideo) {
+                val size =
+                  when {
+                    !showVideo -> Modifier.aside().height(videoHeight)
+                    showChat -> Modifier.height(videoHeight)
+                    else -> Modifier.weight(1f)
+                  }
+                Box(size.fillMaxWidth().background(Color.Black)) { placed(Modifier.fillMaxSize()) }
+              }
+              movedChat(if (showChat) Modifier.weight(1f) else Modifier.aside())
+            }
+          }
+          val y by animateDpAsState(if (drawer.shown) 60.dp else 0.dp, tween(200, easing = LinearEasing))
+          Box(Modifier.fillMaxSize()) {
+            if (y < 60.dp) {
+              Footer(
+                vertical = false,
+                onHome,
+                { searching = true },
+                { settingsOpen = true },
+                Modifier.align(Alignment.BottomCenter).offset(y = y).fillMaxWidth().height(FOOTER_SIZE),
+              )
+            }
           }
         }
       }
@@ -318,7 +323,6 @@ fun MainLayout(
         open,
         onClose = { searching = false },
         initialSearch.orEmpty(),
-        onPull = { searchPulled = it },
       )
       settings(settingsOpen) { settingsOpen = false }
     }
@@ -365,21 +369,21 @@ private fun Stage(
     if (item != null) VideoMeta(item.item, onToggleHeight)
   }
 
+/** Keeps what is under something else, if [covered], from screen readers, which would read it all the same. */
+private fun Modifier.silent(covered: Boolean) = if (covered) clearAndSetSemantics {} else this
+
 /** Off the screen and taking no room, but still running. Views, such as an embed's, only follow what is placed. */
 private fun Modifier.aside() = layout { measurable, constraints ->
   val placeable = measurable.measure(constraints)
   layout(0, 0) { placeable.place(2 * constraints.maxWidth, 0) }
 }
 
-/** [value], true only once it has been so for as long as a panel takes to slide in. */
+/** [value], or while [hold] what it was before. */
 @Composable
-private fun settled(value: Boolean): Boolean {
-  var settled by remember { mutableStateOf(false) }
-  LaunchedEffect(value) {
-    if (value) delay(PANEL_MS)
-    settled = value
-  }
-  return value && settled
+private fun <T> kept(value: T, hold: Boolean): T {
+  var last by remember { mutableStateOf(value) }
+  if (!hold) last = value
+  return last
 }
 
 private val SHORTCUTS = setOf(KeyEvent.KEYCODE_Y, KeyEvent.KEYCODE_R, KeyEvent.KEYCODE_C)
