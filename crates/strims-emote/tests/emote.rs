@@ -18,8 +18,8 @@ use std::sync::{Arc, LazyLock};
 use proptest::prelude::*;
 use strims_base::time::Duration;
 use strims_emote::{
-    Emote, EmoteError, Glyph, Glyphs, Image, Layer, LineMetrics, MAX_MODIFIERS, Modifier, NoGlyphs,
-    Options, Source, Sprite, Textures, flatten,
+    Emote, EmoteError, Glyph, Glyphs, Image, Layer, LineMetrics, MAX_MODIFIERS, Modifier,
+    ModifierSource, NoGlyphs, Options, Source, Sprite, Textures, flatten,
 };
 
 struct Sheet {
@@ -40,7 +40,8 @@ static SHEETS: LazyLock<Vec<Sheet>> = LazyLock::new(|| {
         serde_json::from_str(include_str!("data/modifiers.json")).unwrap();
     let number = |v: &serde_json::Value| v.as_u64().unwrap() as u32;
     all.iter()
-        .map(|m| {
+        .zip(0..)
+        .map(|(m, order)| {
             let lines = m["css"]
                 .as_array()
                 .unwrap()
@@ -52,13 +53,14 @@ static SHEETS: LazyLock<Vec<Sheet>> = LazyLock::new(|| {
                 .map(|(name, s)| (name.clone(), image(number(&s[0]), number(&s[1]))))
                 .collect();
             let name = m["name"].as_str().unwrap().to_owned();
-            let modifier = Modifier::parse(
-                &name,
-                &css,
-                &assets,
-                number(&m["priority"]),
-                number(&m["extra_wraps"]),
-            )
+            let modifier = Modifier::parse(ModifierSource {
+                name: &name,
+                css: &css,
+                assets: &assets,
+                priority: number(&m["priority"]),
+                extra_wraps: number(&m["extra_wraps"]),
+                order,
+            })
             .expect(&name);
             Sheet {
                 name,
@@ -68,6 +70,19 @@ static SHEETS: LazyLock<Vec<Sheet>> = LazyLock::new(|| {
         })
         .collect()
 });
+
+/// A modifier without assets.
+fn modifier(name: &str, css: &str, order: u64) -> Arc<Modifier> {
+    let source = ModifierSource {
+        name,
+        css,
+        assets: &BTreeMap::new(),
+        priority: 0,
+        extra_wraps: 0,
+        order,
+    };
+    Arc::new(Modifier::parse(source).unwrap())
+}
 
 fn named(names: &str) -> Vec<Arc<Modifier>> {
     let find = |n: &str| {
@@ -387,7 +402,15 @@ fn emotes_are_bounded() {
         new(vec![(image(4, 4), 1.0)], None, &many),
         EmoteError::TooManyModifiers
     );
-    let deep = Modifier::parse("deep", "", &BTreeMap::new(), 0, u32::MAX).unwrap();
+    let deep = Modifier::parse(ModifierSource {
+        name: "deep",
+        css: "",
+        assets: &BTreeMap::new(),
+        priority: 0,
+        extra_wraps: u32::MAX,
+        order: 0,
+    })
+    .unwrap();
     assert_eq!(
         new(vec![(image(4, 4), 1.0)], None, &[Arc::new(deep)]),
         EmoteError::TooManyModifiers
@@ -401,7 +424,15 @@ fn survive(css: &str, ms: i64, scale: f32) {
         ("a.png".to_owned(), image(3, 9)),
     ]
     .into();
-    let Ok(modifier) = Modifier::parse("m", css, &assets, 0, 1) else {
+    let source = ModifierSource {
+        name: "m",
+        css,
+        assets: &assets,
+        priority: 0,
+        extra_wraps: 1,
+        order: 0,
+    };
+    let Ok(modifier) = Modifier::parse(source) else {
         return;
     };
     let modifiers = [
@@ -429,6 +460,30 @@ fn survive(css: &str, ms: i64, scale: f32) {
 }
 
 #[test]
+fn the_last_rule_counts() {
+    let opacity = |modifiers: &[Arc<Modifier>]| {
+        let source = Source {
+            name: "a",
+            images: vec![(image(24, 24), 1.0)],
+            sprite: None,
+        };
+        let mut emote = Emote::new(source, modifiers, FOREVER).unwrap();
+        emote.layers(Duration::ZERO, 1.0, &mut Textures::new(), &mut NoGlyphs)[0].opacity
+    };
+    let last = ".this .chat__emote { opacity: 0.25 } .this .chat__emote { opacity: 0.5 }";
+    assert_eq!(opacity(&[modifier("last", last, 0)]), 0.5);
+    let frames = ".this .chat__emote { animation: a 1s infinite }
+        @keyframes a { 0%, 100% { opacity: 0.25 } } @keyframes a { 0%, 100% { opacity: 0.5 } }";
+    assert_eq!(opacity(&[modifier("frames", frames, 0)]), 0.5);
+
+    // Between modifiers it's the room's order, not the typed one.
+    let under = modifier("under", ".this .chat__emote { opacity: 0.25 }", 3);
+    let over = modifier("over", ".this .chat__emote { opacity: 0.5 }", 7);
+    assert_eq!(opacity(&[under.clone(), over.clone()]), 0.5);
+    assert_eq!(opacity(&[over, under]), 0.5);
+}
+
+#[test]
 fn a_frame_has_a_budget() {
     // Each pseudo-element is a group of its own, magnified to the largest
     // texture and blurred over and over.
@@ -437,8 +492,7 @@ fn a_frame_has_a_budget() {
         ".this {{ transform: scale(1e9) }} .this::before, .this::after {{ content: ''; position: absolute; left: 0; right: 0;
            top: 0; bottom: 0; background: linear-gradient(red, blue); filter: {blurs} }}",
     );
-    let heavy = Modifier::parse("heavy", &css, &BTreeMap::new(), 0, 0).unwrap();
-    let modifiers = [Arc::new(heavy), named("love")[0].clone()];
+    let modifiers = [modifier("heavy", &css, 0), named("love")[0].clone()];
     let source = Source {
         name: "a",
         images: vec![(image(24, 24), 1.0)],

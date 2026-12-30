@@ -63,28 +63,41 @@ const refused: Record<string, string> = {
   asset: '.this { transform: scale(2); background: url("http://www.example.com/test.png"); }',
 };
 
-const refusedMessages = Object.keys(refused).map((name) =>
-  chatMessage("soadsoap", `${name}: PeepoRun:${name}`, (e) => ({
-    emotes: [e.emote("PeepoRun", [name])],
-  }))
-);
+// Of rules that weigh the same the last one counts, in a sheet and between
+// the room's modifiers, however they're typed.
+const ordered: Record<string, string> = {
+  last: ".this { transform: scale(2); } .this { transform: rotate(180deg); }",
+  under: ".this .chat__emote { opacity: 0.1; }",
+  over: ".this .chat__emote { opacity: 1; }",
+};
 
-const refusedBundle = async () => {
+const modifierMessages = (...stacks: string[]) =>
+  stacks.map((stack) =>
+    chatMessage("soadsoap", `${stack}: PeepoRun:${stack}`, (e) => ({
+      emotes: [e.emote("PeepoRun", stack.split(":"))],
+    }))
+  );
+
+const modifierBundle = (sheets: Record<string, string>) => async () => {
   const bundle = await assetBundle();
-  bundle.modifiers = Object.entries(refused).map(
+  bundle.modifiers = Object.entries(sheets).map(
     ([name, css], i) => new Modifier({ id: BigInt(9000 + i), name, styleSheet: { css } })
   );
   return bundle;
 };
 
-const Refused: React.FC = () => (
-  <MockChat chat={() => new ChatService(replay([]), { assetBundle: refusedBundle })}>
+interface ModifiedProps {
+  sheets: Record<string, string>;
+  stacks: string[];
+  caption: string;
+}
+
+const Modified: React.FC<ModifiedProps> = ({ sheets, stacks, caption }) => (
+  <MockChat chat={() => new ChatService(replay([]), { assetBundle: modifierBundle(sheets) })}>
     <RoomProvider>
       <RoomStyles className="chat_story chat_story--messages">
-        <p className="chat_story__caption">
-          modifiers whose style sheets are refused: plain emotes
-        </p>
-        <MessageList messages={refusedMessages} />
+        <p className="chat_story__caption">{caption}</p>
+        <MessageList messages={modifierMessages(...stacks)} />
       </RoomStyles>
     </RoomProvider>
   </MockChat>
@@ -183,7 +196,26 @@ const stories: Story[] = [
       />
     ),
   },
-  { name: "Refused modifiers", component: Refused },
+  {
+    name: "Refused modifiers",
+    component: () => (
+      <Modified
+        sheets={refused}
+        stacks={Object.keys(refused)}
+        caption="modifiers whose style sheets are refused: plain emotes"
+      />
+    ),
+  },
+  {
+    name: "Rule order",
+    component: () => (
+      <Modified
+        sheets={ordered}
+        stacks={["last", "under:over", "over:under"]}
+        caption="the last rule counts: upside down and not large, then opaque twice"
+      />
+    ),
+  },
 ];
 
 export default stories;

@@ -30,10 +30,26 @@ const REACH: f32 = 160.0;
 /// The web's own rules (src/components/Chat/Emote.scss).
 const BASE: &str = include_str!("base.css");
 
+/// A modifier as its room describes it.
+#[derive(Clone, Copy, Debug)]
+pub struct ModifierSource<'a> {
+    pub name: &'a str,
+    pub css: &'a str,
+    /// The style sheet's images by name.
+    pub assets: &'a BTreeMap<String, Image>,
+    /// The higher, the nearer the emote.
+    pub priority: u32,
+    pub extra_wraps: u32,
+    /// Its place among the room's modifiers. Of two modifiers' rules that
+    /// weigh the same, the later modifier's counts, whichever is typed first.
+    pub order: u64,
+}
+
 /// A modifier's style sheet, read.
 #[derive(Clone, Debug)]
 pub struct Modifier {
     name: String,
+    order: u64,
     priority: u32,
     extra_wraps: u32,
     sheet: Sheet,
@@ -42,18 +58,21 @@ pub struct Modifier {
 impl Modifier {
     /// Reads a modifier's CSS under the web's rules: every selector starts
     /// with `.this`, boxes are positioned relative or absolute, and every
-    /// image is one of `assets`. A sheet that breaks one is refused whole.
-    pub fn parse(
-        name: &str,
-        css: &str,
-        assets: &BTreeMap<String, Image>,
-        priority: u32,
-        extra_wraps: u32,
-    ) -> Result<Modifier, SheetError> {
+    /// image is one of the assets. A sheet that breaks one is refused whole.
+    pub fn parse(source: ModifierSource<'_>) -> Result<Modifier, SheetError> {
+        let ModifierSource {
+            name,
+            css,
+            assets,
+            priority,
+            extra_wraps,
+            order,
+        } = source;
         let class = Arc::from(format!("chat__emote_container--{name}"));
         let sheet = Sheet::scoped(css, &class, assets)?;
         Ok(Modifier {
             name: name.to_owned(),
+            order,
             priority,
             extra_wraps,
             sheet,
@@ -318,6 +337,7 @@ impl Emote {
         };
         let base = Sheet::global(BASE).unwrap_or_default();
         let mut sheets = vec![&base];
+        unique.sort_by_key(|m| m.order);
         sheets.extend(unique.iter().map(|m| &m.sheet));
         let mut nodes: Vec<Styled> = Vec::new();
         for n in 1..=path.len() {

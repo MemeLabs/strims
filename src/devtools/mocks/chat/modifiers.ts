@@ -22,9 +22,6 @@ import { imageBytes } from "../images";
 
 // chat-gui's modifiers (assets/chat/css/generify.scss) as style sheets.
 //
-// Rules of one specificity never set the same property: StyleSheet's order
-// among them isn't the sheet's.
-//
 // chat-gui wraps an emote in a line box LINE px tall that ends where the
 // emote does and is 2px wider on either side. The wrapper here is the
 // emote's own box, so offsets are taken from its bottom edge.

@@ -74,7 +74,7 @@ interface EmoteState {
 
 interface ModifierState {
   uris: Map<string, string>;
-  name: string;
+  rules: string[];
 }
 
 type Prop = [string, string];
@@ -97,7 +97,7 @@ const deleteMatchingCSSRules = (sheet: CSSStyleSheet, filter: (rule: CSSRule) =>
 
 const insertRule = (sheet: CSSStyleSheet, rule: string) => {
   try {
-    sheet.insertRule(rule);
+    sheet.insertRule(rule, sheet.cssRules.length);
   } catch (e) {
     // eslint-disable-next-line no-console
     console.warn(e);
@@ -120,6 +120,9 @@ const StyleSheet: React.FC<StyleSheetProps> = ({
   extraContainerRules = {},
 }) => {
   const ref = useRef<HTMLStyleElement>(null);
+  // Its own sheet after the rest, so that modifiers count over emotes that
+  // load later.
+  const modifiersRef = useRef<HTMLStyleElement>(null);
   const [, setEmotes] = useState(new Map<Emote, EmoteState>());
   const scope = `chat-${id}`;
 
@@ -350,35 +353,34 @@ const StyleSheet: React.FC<StyleSheetProps> = ({
     };
 
     setModifiers((prev) => {
-      const next = new Map(prev);
       const modifiers = Array.from(styles.modifiers.values());
-      const added = modifiers.filter((e) => !prev.has(e));
       const removed = Array.from(prev.entries()).filter(([e]) => !modifiers.includes(e));
+      if (removed.length === 0 && modifiers.every((m) => prev.has(m))) {
+        return prev;
+      }
 
-      for (const [m, { name, uris }] of removed) {
+      for (const [, { uris }] of removed) {
         for (const uri of uris.values()) {
           URL.revokeObjectURL(uri);
         }
-        next.delete(m);
-        deleteMatchingCSSRules(
-          ref.current.sheet,
-          (r) =>
-            r.cssText.includes(`#${scope} .chat__emote_container--${name}`) ||
-            r.cssText.includes(`@keyframes anim_${scope}_${name}--`)
-        );
       }
-      for (const m of added) {
-        const { name, styleSheet } = m;
+      // All of them are laid again, so that an edited modifier's rules keep
+      // their place in the room's order.
+      deleteMatchingCSSRules(modifiersRef.current.sheet, () => true);
+
+      const load = ({ name, styleSheet }: Modifier): ModifierState => {
         const uris = new Map(
           styleSheet?.assets.map(({ name, image }) => [name, createImageObjectURL(image)])
         );
-
-        const rules = sanitizeStyleSheet(styleSheet?.css, name, uris);
-        for (const rule of rules) {
-          insertRule(ref.current.sheet, rule);
+        return { uris, rules: sanitizeStyleSheet(styleSheet?.css, name, uris) };
+      };
+      const next = new Map<Modifier, ModifierState>();
+      for (const m of modifiers) {
+        const state = prev.get(m) ?? load(m);
+        for (const rule of state.rules) {
+          insertRule(modifiersRef.current.sheet, rule);
         }
-
-        next.set(m, { name, uris });
+        next.set(m, state);
       }
 
       return next;
@@ -468,7 +470,12 @@ const StyleSheet: React.FC<StyleSheetProps> = ({
       });
   }, []);
 
-  return <style ref={ref} />;
+  return (
+    <>
+      <style ref={ref} />
+      <style ref={modifiersRef} />
+    </>
+  );
 };
 
 export default StyleSheet;

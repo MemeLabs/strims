@@ -30,7 +30,8 @@ use std::time::Instant;
 use prost::Message;
 use strims_base::time::Duration;
 use strims_emote::{
-    Emote, Glyph, Glyphs, Image, LineMetrics, Modifier, Options, Source, Sprite, Textures, flatten,
+    Emote, Glyph, Glyphs, Image, LineMetrics, Modifier, ModifierSource, Options, Source, Sprite,
+    Textures, flatten,
 };
 use strims_proto::chat::v1 as chat;
 use strims_proto::chat::v1::emote_effect::Effect;
@@ -136,7 +137,7 @@ impl Room {
             images: BTreeMap::new(),
             modifiers: BTreeMap::new(),
         };
-        for m in &bundle.modifiers {
+        for (m, order) in bundle.modifiers.iter().zip(0..) {
             let sheet = m.style_sheet.clone().unwrap_or_default();
             let mut assets = BTreeMap::new();
             for a in &sheet.assets {
@@ -144,8 +145,14 @@ impl Room {
                 let svg = || decode(&std::fs::read(web.join(format!("{}.png", a.name))).ok()?);
                 assets.insert(a.name.clone(), decode(data).or_else(svg).expect(&a.name));
             }
-            let parsed =
-                Modifier::parse(&m.name, &sheet.css, &assets, m.priority, m.extra_wrap_count);
+            let parsed = Modifier::parse(ModifierSource {
+                name: &m.name,
+                css: &sheet.css,
+                assets: &assets,
+                priority: m.priority,
+                extra_wraps: m.extra_wrap_count,
+                order,
+            });
             let parsed = parsed.unwrap_or_else(|e| panic!("{}: {e}", m.name));
             if !parsed.unsupported().is_empty() {
                 println!("{}: skips {}", m.name, parsed.unsupported().join(", "));

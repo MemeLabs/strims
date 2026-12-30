@@ -85,6 +85,8 @@ const nativeReference = ["FeelsGoodMan", "PeepoRun"].flatMap((name) =>
     ["love", "wide"],
     ["wide", "gold"],
     ["angel", "love", "spin"],
+    ["slow", "fast"],
+    ["fast", "slow"],
   ].map((modifiers) => ({ name, modifiers }))
 );
 

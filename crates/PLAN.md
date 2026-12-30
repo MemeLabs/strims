@@ -24,8 +24,8 @@ on it is in `CONVENTIONS.md`.
   `Options::redraw_interval` from it.
 - `strims-emote` shows one frame of an animated PNG, so rain, snow and
   noir hold still: take an image's frames and their times from the host.
-- `strims-emote` ignores emotes' own CSS (`EmoteEffect.CustomCSS`), as
-  the web does.
+- `strims-emote` doesn't draw emotes' own CSS (`EmoteEffect.CustomCSS`),
+  which the web applies as a modifier of the emote's.
 
 ### Video
 - **Services.**
