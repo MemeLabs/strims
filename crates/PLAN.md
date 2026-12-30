@@ -124,9 +124,7 @@ on it is in `CONVENTIONS.md`.
     posts the `WebAssembly.Module` to each, which needs the loader to
     export the asset URL;
   - `wasm-opt` in the release build; the shipped module is 5.3 MB, 1.6 MB
-    gzipped;
-  - WebRTC on strims-svc nodes, whose `AppConfig` has no WebRTC settings;
-    until then browsers reach them over WebSocket only.
+    gzipped.
 - `strims-svc` runs one profile's node per process, on redb, and serves
   the UI's frontend over WebSocket. Remaining:
   - a Postgres `Kv`;

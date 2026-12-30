@@ -57,8 +57,8 @@ use strims_base::time::Time;
 use strims_crypto::key_from_seed;
 use strims_node::{
     Clock, DeliveryMode, HostId, LinkKind, NetworkId, NetworkOptions, Node, NodeConfig, NodeEvent,
-    NodeEvents, SimClock, SwarmId, SwarmKey, SwarmOptions, TcpOptions, TurmoilNet, WebRtcConfig,
-    WriterOptions,
+    NodeEvents, OldLinks, SimClock, SwarmId, SwarmKey, SwarmOptions, TcpOptions, TurmoilNet,
+    WebRtcConfig, WriterOptions,
 };
 use strims_proto::types::Key;
 use tokio::sync::mpsc;
@@ -189,6 +189,8 @@ struct World {
     nodes: Rc<RefCell<BTreeMap<&'static str, Node>>>,
     /// Set by a when the WebRTC link is up: b shuts down.
     stop_b: Rc<Cell<bool>>,
+    /// Changes a's WebRTC listen address halfway through the stream.
+    relisten: bool,
     log: std_mpsc::Sender<Datagram>,
 }
 
@@ -466,7 +468,17 @@ async fn seed_host(w: World) -> turmoil::Result {
     assert_eq!((d.src, d.hops), (c, 1));
 
     let mut writer = h.writer.take().unwrap();
-    for chunk in w.stream().chunks(64 * 1024) {
+    let stream = w.stream();
+    let chunks = stream.chunks(64 * 1024);
+    let half = chunks.len() / 2;
+    for (i, chunk) in chunks.enumerate() {
+        if w.relisten && i == half {
+            let addr = format!("0.0.0.0:{}", UDP_PORT + 1).parse().unwrap();
+            let set = h.node.set_webrtc_listen(vec![addr], OldLinks::Drain);
+            let set = set.await.unwrap();
+            assert_eq!(set.len(), 2, "the stream's link keeps the old socket");
+            h.log(format!("sockets {set:?}"));
+        }
         writer.write(chunk).await.unwrap();
         tokio::time::sleep(StdDuration::from_millis(10)).await;
     }
@@ -557,6 +569,10 @@ struct Run {
 
 /// Runs the scenario.
 fn run(seed: u64) -> Run {
+    run_with(seed, false)
+}
+
+fn run_with(seed: u64, relisten: bool) -> Run {
     let (log, rx) = std_mpsc::channel();
     let w = World {
         seed,
@@ -564,6 +580,7 @@ fn run(seed: u64) -> Run {
         ids: Rc::new(RefCell::new(BTreeMap::new())),
         nodes: Rc::new(RefCell::new(BTreeMap::new())),
         stop_b: Rc::new(Cell::new(false)),
+        relisten,
         log,
     };
     // str0m's thread-local generator (SDP session ids, ICE tie-breakers,
@@ -682,6 +699,16 @@ fn webrtc_upgrade_same_seed_same_trace() {
     );
 }
 
+/// The stream crosses a change of the listen address whole, and the run
+/// replays.
+#[test]
+fn webrtc_relisten_same_seed_same_trace() {
+    let (a, b) = (run_with(7, true), run_with(7, true));
+    assert!(a.trace.iter().any(|l| l.contains("draining: true")));
+    assert_eq!(a.trace, b.trace, "same seed, different node traces");
+    assert_eq!(digest(&a), digest(&b));
+}
+
 // --- no path between a and c ---------------------------------------------------
 
 async fn partitioned_seed(w: World) -> turmoil::Result {
@@ -793,6 +820,7 @@ fn webrtc_exchange_without_a_path() {
         ids: Rc::new(RefCell::new(BTreeMap::new())),
         nodes: Rc::new(RefCell::new(BTreeMap::new())),
         stop_b: Rc::new(Cell::new(false)),
+        relisten: false,
         log,
     };
     strims_node::seed_str0m_thread_rng(w.seed);

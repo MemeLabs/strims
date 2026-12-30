@@ -80,6 +80,8 @@ const (
 	ErrorCode_NO_PROFILE_KEY ErrorCode = 3022
 	// The process runs another profile's node, and it runs one at a time.
 	ErrorCode_PROFILE_RUNNING ErrorCode = 3023
+	// A change of the same kind is in progress.
+	ErrorCode_BUSY ErrorCode = 3024
 )
 
 // Enum value maps for ErrorCode.
@@ -110,6 +112,7 @@ var (
 		3021: "ENTROPY",
 		3022: "NO_PROFILE_KEY",
 		3023: "PROFILE_RUNNING",
+		3024: "BUSY",
 	}
 	ErrorCode_value = map[string]int32{
 		"UNDEFINED":       0,
@@ -137,6 +140,7 @@ var (
 		"ENTROPY":         3021,
 		"NO_PROFILE_KEY":  3022,
 		"PROFILE_RUNNING": 3023,
+		"BUSY":            3024,
 	}
 )
 
@@ -171,7 +175,7 @@ var File_node_errors_errors_proto protoreflect.FileDescriptor
 
 const file_node_errors_errors_proto_rawDesc = "" +
 	"\n" +
-	"\x18node/errors/errors.proto\x12\x12strims.node.errors*\x8d\x03\n" +
+	"\x18node/errors/errors.proto\x12\x12strims.node.errors*\x98\x03\n" +
 	"\tErrorCode\x12\r\n" +
 	"\tUNDEFINED\x10\x00\x12\f\n" +
 	"\aSTOPPED\x10\xb8\x17\x12\a\n" +
@@ -200,7 +204,8 @@ const file_node_errors_errors_proto_rawDesc = "" +
 	"\x0eREWIND_REFUSED\x10\xcc\x17\x12\f\n" +
 	"\aENTROPY\x10\xcd\x17\x12\x13\n" +
 	"\x0eNO_PROFILE_KEY\x10\xce\x17\x12\x14\n" +
-	"\x0fPROFILE_RUNNING\x10\xcf\x17BZ\n" +
+	"\x0fPROFILE_RUNNING\x10\xcf\x17\x12\t\n" +
+	"\x04BUSY\x10\xd0\x17BZ\n" +
 	"\x15gg.strims.node.errorsZ:github.com/MemeLabs/strims/pkg/apis/node/errors;nodeerrors\xba\x02\x04SNODb\x06proto3"
 
 var (

@@ -13,12 +13,13 @@
 //!   node --send_tx (to, bytes)--> writer task --> socket
 //! ```
 
+use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration as StdDuration;
 
 use strims_webrtc::stun::StunServer;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 use crate::clock::Clock;
 use crate::link::{Input, with_timeout};
@@ -77,6 +78,16 @@ pub(crate) async fn reader<N: Net, C: Clock>(
                 }
             }
         }
+    }
+}
+
+/// Runs `reader` until the socket's [`UdpIo`](strims_node_core::UdpIo),
+/// which holds the other end of `gone`, drops its guard.
+pub(crate) async fn until_gone(gone: oneshot::Receiver<()>, reader: impl Future<Output = ()>) {
+    tokio::select! {
+        biased;
+        _ = gone => {}
+        () = reader => {}
     }
 }
 

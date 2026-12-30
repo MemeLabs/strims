@@ -37,9 +37,10 @@ use strims_vnic::{CandidateError, LinkCandidatePool, LinkConfig, LinkKind, PeerK
 use strims_vpn::ExchangeId;
 
 use super::{DialError, LinkSlot, LinkTransport, State, VnicHost};
+use crate::error::NodeError;
 use crate::exchange::{Candidate, CandidateState};
 use crate::rtc::pace::{ChannelPacer, HostPacer, HostSum};
-use crate::rtc::{RtcConn, RtcEndpoint, RtcEvent, RtcInput};
+use crate::rtc::{OldLinks, RtcConn, RtcEndpoint, RtcEvent, RtcInput, UdpIo, WebRtcSocket};
 
 /// An in-process data channel's write state.
 #[derive(Debug)]
@@ -285,6 +286,47 @@ impl State {
         if let Some(rtc) = &mut self.rtc {
             rtc.ep.set_stun_servers(addrs);
         }
+    }
+
+    /// [`RtcEndpoint::begin_listen`].
+    pub(crate) fn begin_webrtc_listen(
+        &mut self,
+        listen: &[std::net::SocketAddr],
+    ) -> Result<Vec<std::net::SocketAddr>, NodeError> {
+        match &mut self.rtc {
+            Some(rtc) => rtc.ep.begin_listen(listen),
+            None => Err(NodeError::Unsupported("webrtc is off")),
+        }
+    }
+
+    /// [`RtcEndpoint::listen`]; returns the sockets then.
+    pub(crate) fn webrtc_listen(
+        &mut self,
+        now: Time,
+        listen: &[std::net::SocketAddr],
+        bound: Vec<UdpIo>,
+        old: OldLinks,
+    ) -> Vec<WebRtcSocket> {
+        if let Some(rtc) = &mut self.rtc {
+            rtc.ep.listen(now, listen, bound, old);
+            self.process_events(now);
+        }
+        self.webrtc_sockets()
+    }
+
+    /// [`RtcEndpoint::cancel_listen`].
+    pub(crate) fn cancel_webrtc_listen(&mut self, now: Time) {
+        if let Some(rtc) = &mut self.rtc {
+            rtc.ep.cancel_listen();
+            self.process_events(now);
+        }
+    }
+
+    pub(crate) fn webrtc_sockets(&self) -> Vec<WebRtcSocket> {
+        self.rtc
+            .as_ref()
+            .map(|r| r.ep.sockets())
+            .unwrap_or_default()
     }
 
     /// A signal about a connection outside the node task.

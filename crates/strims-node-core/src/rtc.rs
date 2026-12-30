@@ -38,7 +38,10 @@ use std::task::Poll;
 use strims_base::rng::DetRng;
 use strims_base::time::{Stamp, Time};
 use strims_vnic::webrtc::{RemoteDescriptionAction, SessionDescription};
+use tokio::sync::mpsc;
 
+use crate::driver::TaskGuard;
+use crate::error::NodeError;
 use crate::event::DriverMetrics;
 
 pub mod pace;
@@ -108,6 +111,44 @@ pub enum RtcSignal {
     Connected,
     /// The connection failed or closed, and why.
     Closed(String),
+}
+
+/// What [`Node::set_webrtc_listen`](crate::Node::set_webrtc_listen) does
+/// with the links on a socket it takes away.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OldLinks {
+    /// They run on, and the socket stays open until the last ends.
+    #[default]
+    Drain,
+    /// They close now, and the socket with them.
+    Close,
+}
+
+/// A UDP socket of the WebRTC interface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WebRtcSocket {
+    /// Its address, as bound.
+    pub addr: SocketAddr,
+    /// It takes no new connections, and closes when its last ends.
+    pub draining: bool,
+}
+
+/// The node task's half of one UDP socket. Dropping it closes the socket,
+/// once the datagrams queued are sent.
+#[derive(Debug)]
+pub struct UdpIo {
+    /// The driver's name for the socket ([`RtcEndpoint::handle_datagram`]),
+    /// never used for another.
+    pub id: usize,
+    /// The socket's bound address: `dst` of what it reads, `source` of what
+    /// it sends.
+    pub addr: SocketAddr,
+    /// To the writer task; at most `WebRtcConfig::udp_send_queue` waiting.
+    pub send_tx: mpsc::Sender<(SocketAddr, Vec<u8>)>,
+    /// Read buffers back to the reader task.
+    pub read_free_tx: mpsc::Sender<Vec<u8>>,
+    /// Ends the reader task.
+    pub reader: TaskGuard,
 }
 
 /// Every WebRTC connection of one node, as a sans-IO state machine.
@@ -201,6 +242,30 @@ pub trait RtcEndpoint: Send + Debug {
     /// server-reflexive candidates from them.
     fn set_stun_servers(&mut self, addrs: Vec<SocketAddr>) {
         let _ = addrs;
+    }
+
+    /// Starts a change of the listen addresses to `listen`: checks them, and
+    /// returns those with no socket yet, for the driver to bind. The
+    /// endpoint keeps every socket it has until [`RtcEndpoint::listen`] or
+    /// [`RtcEndpoint::cancel_listen`] ends the change.
+    fn begin_listen(&mut self, listen: &[SocketAddr]) -> Result<Vec<SocketAddr>, NodeError> {
+        let _ = listen;
+        Err(NodeError::Unsupported("webrtc listen addresses"))
+    }
+
+    /// Ends the change: connections created afterwards are on the sockets
+    /// of `listen` and those just `bound`, and `old` says what becomes of
+    /// those on the others.
+    fn listen(&mut self, now: Time, listen: &[SocketAddr], bound: Vec<UdpIo>, old: OldLinks) {
+        let _ = (now, listen, bound, old);
+    }
+
+    /// Ends the change with the listen addresses as they were.
+    fn cancel_listen(&mut self) {}
+
+    /// The UDP sockets.
+    fn sockets(&self) -> Vec<WebRtcSocket> {
+        Vec::new()
     }
 
     /// A signal from the driver ([`RtcInput`]).

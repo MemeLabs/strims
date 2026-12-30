@@ -869,3 +869,80 @@ fn signalling_misuse_is_rejected() {
         &[0x16, 0xfe, 0xfd, 0, 0]
     ));
 }
+
+/// A retired socket keeps the connections it has, and those made afterwards
+/// offer only the others.
+#[test]
+fn a_retired_socket_carries_its_connections_on() {
+    let mut sim = Sim::new(21, LAN);
+    let a = sim.add_node(&["10.0.0.1:5000"], no_stun());
+    let b = sim.add_node(&["10.0.0.2:5000"], no_stun());
+    let c = sim.add_node(&["10.0.0.3:5000"], no_stun());
+    let [old, new] = ["10.0.0.1:5000", "10.0.0.1:5001"].map(|s| s.parse().unwrap());
+    let (ca, cb) = sim.connect(a, b);
+    sim.run_until(Duration::from_secs(30), |s| {
+        s.is_open(a, ca) && s.is_open(b, cb)
+    });
+    sim.nodes[a].addrs.push(new);
+    sim.nodes[a].ep.add_local_addr(new);
+    sim.nodes[a].ep.retire_local_addr(old);
+
+    let (da, dc) = sim.connect(a, c);
+    let now = sim.now;
+    let Poll::Ready(Ok(offer)) = sim.nodes[a].ep.poll_local_description(now, da) else {
+        panic!("the offer was made");
+    };
+    assert!(offer.sdp.contains(" 5001 typ host"), "{}", offer.sdp);
+    assert!(!offer.sdp.contains(" 5000 typ host"), "{}", offer.sdp);
+
+    sim.nodes[a].links.get_mut(&ca).unwrap().out = payload(1, 200_000);
+    sim.nodes[a].links.get_mut(&da).unwrap().out = payload(2, 200_000);
+    sim.run_until(Duration::from_secs(60), |s| {
+        s.link(b, cb).received.len() >= 200_000 && s.link(c, dc).received.len() >= 200_000
+    });
+    let on = |s: &Sim, addr| s.nodes[a].ep.connections_on(addr).collect::<Vec<_>>();
+    assert_eq!(on(&sim, old), [ca]);
+    assert_eq!(on(&sim, new), [da]);
+
+    let now = sim.now;
+    sim.nodes[a].ep.close(now, ca);
+    sim.run_until(Duration::from_secs(60), |s| on(s, old).is_empty());
+    assert!(sim.is_open(a, da));
+}
+
+/// Releasing a socket a connection isn't on leaves it up, sending nothing
+/// from that socket.
+#[test]
+fn a_released_spare_socket_leaves_the_connection_up() {
+    let mut sim = Sim::new(22, LAN);
+    let a = sim.add_node(&["10.0.0.1:5000", "10.0.0.1:5001"], no_stun());
+    let b = sim.add_node(&["10.0.0.2:5000"], no_stun());
+    let (ca, cb) = sim.connect(a, b);
+    sim.run_until(Duration::from_secs(30), |s| {
+        s.is_open(a, ca) && s.is_open(b, cb)
+    });
+    // Its selected pair may still move just after it opens.
+    let settled = sim.now + Duration::from_secs(5);
+    sim.run_until(Duration::from_secs(10), |s| s.now >= settled);
+    let spares: Vec<SocketAddr> = sim.nodes[a]
+        .addrs
+        .iter()
+        .copied()
+        .filter(|s| sim.nodes[a].ep.connections_on(*s).next().is_none())
+        .collect();
+    let [spare] = spares[..] else {
+        panic!("one selected socket: {spares:?}");
+    };
+    sim.nodes[a].ep.release_local_addr(spare);
+    // `Sim::settle` refuses a datagram from a socket the node hasn't.
+    sim.nodes[a].addrs.retain(|s| *s != spare);
+
+    let later = sim.now + Duration::from_secs(60);
+    sim.run_until(Duration::from_secs(61), |s| s.now >= later);
+    sim.nodes[a].links.get_mut(&ca).unwrap().out = payload(3, 200_000);
+    sim.nodes[b].links.get_mut(&cb).unwrap().out = payload(4, 200_000);
+    sim.run_until(Duration::from_secs(60), |s| {
+        s.link(b, cb).received.len() >= 200_000 && s.link(a, ca).received.len() >= 200_000
+    });
+    assert!(sim.nodes[a].closed.is_empty() && sim.nodes[b].closed.is_empty());
+}

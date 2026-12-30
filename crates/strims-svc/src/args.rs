@@ -13,7 +13,7 @@ use rustls::pki_types::pem::PemObject;
 use strims_base::time::Duration;
 use strims_node::app::{AppConfig, PsiMode};
 use strims_node::codec::FfmpegConfig;
-use strims_node::{CaptureConfig, WebRtcEndpointConfig};
+use strims_node::{CaptureConfig, WebRtcEndpointConfig, WebRtcListenError, check_webrtc_listen};
 use strims_svc::{
     BootstrapConfig, Config, DEFAULT_API_LISTEN, Db, ProfileLogin, ServerConfig, Service,
     TlsConfig, cli,
@@ -63,7 +63,9 @@ options:
                             --public-ip if that is of its family (a 1:1
                             NAT), else at this address, so an unspecified
                             one needs --public-ip. On a host with several
-                            addresses of a family, bind the one peers reach
+                            addresses of a family, bind the one peers reach.
+                            The API's WebRTCFrontend.SetListen changes them
+                            until the node restarts
   --ice-server <url>        a stun: URL the node's WebRTC learns its public
                             address from, in place of the built-in ones;
                             repeatable; none for host candidates only
@@ -443,29 +445,13 @@ fn webrtc(
     listen: &[SocketAddr],
     ice_servers: Vec<String>,
 ) -> Result<(), String> {
-    let mut sockets: Vec<(SocketAddr, SocketAddr)> = Vec::new();
-    for &addr in listen {
-        let advertised = webrtc_candidate(addr, app.public_ip)?;
-        for &(other, other_advertised) in &sockets {
-            if binds_over(other, addr) || binds_over(addr, other) {
-                return Err(format!(
-                    "--webrtc-listen {other} and {addr} can't both bind their port"
-                ));
-            }
-            if addr.port() != 0 && advertised == other_advertised {
-                return Err(format!(
-                    "--webrtc-listen {other} and {addr} both advertise {advertised}"
-                ));
-            }
-        }
-        sockets.push((addr, advertised));
-    }
     if listen.is_empty() {
         if !ice_servers.is_empty() {
             return Err("--ice-server needs --webrtc-listen".to_owned());
         }
         return Ok(());
     }
+    check_webrtc_listen(listen, app.public_ip).map_err(webrtc_listen_error)?;
     app.webrtc.enabled = true;
     app.webrtc.listen = listen.iter().map(ToString::to_string).collect();
     if ice_servers.is_empty() {
@@ -493,70 +479,23 @@ fn webrtc(
     Ok(())
 }
 
-/// The address the host candidates of a WebRTC socket on `addr` advertise:
-/// `public_ip` when it is of `addr`'s family (a 1:1 NAT), else `addr`.
-fn webrtc_candidate(addr: SocketAddr, public_ip: Option<IpAddr>) -> Result<SocketAddr, String> {
-    let ip = addr.ip();
-    if let IpAddr::V6(v6) = ip
-        && let Some(v4) = v6.to_ipv4_mapped()
-    {
-        return Err(format!(
-            "--webrtc-listen {addr}: give the IPv4 address, {v4}"
-        ));
-    }
-    let public = public_ip.filter(|p| p.is_ipv4() == ip.is_ipv4());
-    match public {
-        None if ip.is_unspecified() => {
-            return Err(format!(
-                "--webrtc-listen {addr} is unspecified: give a concrete ip, or --public-ip of its family"
-            ));
+/// `e` in the command line's terms.
+fn webrtc_listen_error(e: WebRtcListenError) -> String {
+    use WebRtcListenError as E;
+    match e {
+        E::Unspecified(addr) => format!(
+            "--webrtc-listen {addr} is unspecified: give a concrete ip, or --public-ip of its family"
+        ),
+        E::Loopback(addr) => format!(
+            "--webrtc-listen {addr} is loopback, which traffic to --public-ip never reaches"
+        ),
+        E::PublicIp(ip) => {
+            format!("--public-ip {ip} can't be a WebRTC host candidate's address")
         }
-        Some(_) if ip.is_loopback() => {
-            return Err(format!(
-                "--webrtc-listen {addr} is loopback, which traffic to --public-ip never reaches"
-            ));
-        }
-        _ => {}
-    }
-    if !ip.is_unspecified() && !candidate_ip(ip) {
-        return Err(format!(
-            "--webrtc-listen {addr}: ICE takes no link-local, multicast or broadcast address"
-        ));
-    }
-    if let Some(p) = public
-        && !candidate_ip(p)
-    {
-        return Err(format!(
-            "--public-ip {p} can't be a WebRTC host candidate's address"
-        ));
-    }
-    Ok(SocketAddr::new(public.unwrap_or(ip), addr.port()))
-}
-
-/// Whether ICE takes `ip` as a host candidate's: the `is` crate's rule, and
-/// no IPv6 link-local address, whose scope a candidate can't carry, nor an
-/// IPv4-mapped one, which pairs with no IPv4 peer.
-fn candidate_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v) => {
-            !(v.is_unspecified() || v.is_link_local() || v.is_broadcast() || v.is_multicast())
-        }
-        IpAddr::V6(v) => {
-            !(v.is_unspecified()
-                || v.is_unicast_link_local()
-                || v.is_multicast()
-                || v.to_ipv4_mapped().is_some())
+        E::Empty | E::Overlap(..) | E::SameCandidate(..) | E::Mapped(..) | E::NoCandidate(_) => {
+            format!("--webrtc-listen {e}")
         }
     }
-}
-
-/// Whether a socket on `wild` takes `other`'s port from it: one port, not
-/// 0, and one address, or `wild` unspecified and of `other`'s family. `[::]`
-/// is of both, as Linux binds it dual-stack.
-fn binds_over(wild: SocketAddr, other: SocketAddr) -> bool {
-    let takes = wild.ip() == other.ip()
-        || (wild.ip().is_unspecified() && (wild.is_ipv6() || other.is_ipv4()));
-    wild.port() != 0 && wild.port() == other.port() && takes
 }
 
 /// A `--server` value: `<name>=<host:port>[,cert=<path>,key=<path>]`.

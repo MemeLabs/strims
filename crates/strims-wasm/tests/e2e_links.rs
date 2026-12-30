@@ -140,7 +140,7 @@ impl Native {
             c.webrtc = WebRtcConfig::local([format!("{ip}:0")])
         })
         .await;
-        assert_eq!(n.node.info().webrtc_addrs.len(), 1);
+        assert_eq!(n.node.webrtc_sockets().await.unwrap().len(), 1);
         n
     }
 

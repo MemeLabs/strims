@@ -1,0 +1,45 @@
+// Copyright 2026 Strims contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+syntax = "proto3";
+
+package strims.vnic.v1;
+
+option go_package = "github.com/MemeLabs/strims/pkg/apis/vnic/v1;vnicv1";
+option java_package = "gg.strims.vnic.v1";
+option swift_prefix = "SVN";
+
+// A UDP socket the running node takes WebRTC links on.
+message WebRTCSocket {
+  // ip:port, as bound.
+  string address = 1;
+  // It takes no new links, and closes when its last ends.
+  bool draining = 2;
+}
+
+message GetWebRTCListenRequest {}
+
+message GetWebRTCListenResponse {
+  repeated WebRTCSocket sockets = 1;
+}
+
+// Replaces the addresses the running node takes WebRTC links on. They
+// aren't stored: a restarted node is back on those it is configured with.
+// If one can't be bound, nothing changes.
+message SetWebRTCListenRequest {
+  // The whole set, each ip:port; port 0 picks one.
+  repeated string addresses = 1;
+  // Close the links on the sockets that go. Unset, they run on, and each
+  // socket stays open until its last link ends.
+  bool close_links = 2;
+}
+
+message SetWebRTCListenResponse {
+  repeated WebRTCSocket sockets = 1;
+}
+
+// The running node's WebRTC interface.
+service WebRTCFrontend {
+  rpc GetListen(GetWebRTCListenRequest) returns (GetWebRTCListenResponse);
+  rpc SetListen(SetWebRTCListenRequest) returns (SetWebRTCListenResponse);
+}

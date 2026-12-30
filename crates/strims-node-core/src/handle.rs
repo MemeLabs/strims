@@ -27,10 +27,11 @@ use strims_vpn::{
 use tokio::sync::{mpsc, oneshot};
 
 use crate::config::{NetworkOptions, NodeConfig};
-use crate::driver::{Call, Command, Interfaces};
+use crate::driver::{Call, Command, Interfaces, ListenChange};
 use crate::error::{NodeError, ReadError};
 use crate::event::{NodeEvent, NodeMetrics, PeerInfo};
 use crate::rpc::{PeerRpc, RpcChannel};
+use crate::rtc::{OldLinks, WebRtcSocket};
 use crate::state::{PublisherId, ReadReply, ReaderId, RewindReply, State, WriteOp, WriteReply};
 use crate::vpn_port::VpnPort;
 
@@ -52,9 +53,6 @@ pub struct NodeInfo {
     pub tcp_uri: Option<String>,
     /// `ws://<host>:<port>/<hex profile key>`.
     pub ws_uri: Option<String>,
-    /// The WebRTC interface's UDP sockets, as bound (empty when it is
-    /// off).
-    pub webrtc_addrs: Vec<SocketAddr>,
 }
 
 /// A running node. Cloning shares the node; it stops on
@@ -239,6 +237,47 @@ impl Node {
     /// per link like its RPC pair.
     pub async fn take_peer_broker(&self, host_id: ID) -> Result<RpcChannel, NodeError> {
         self.call(move |s, _| s.take_peer_broker(&host_id)).await?
+    }
+
+    /// The WebRTC interface's UDP sockets: none when it is off, and none in
+    /// a browser or over modelled channels. A query, as [`Node::peers`].
+    pub async fn webrtc_sockets(&self) -> Result<Vec<WebRtcSocket>, NodeError> {
+        self.query(|s, _| s.webrtc_sockets()).await
+    }
+
+    /// Replaces the WebRTC interface's listen addresses
+    /// ([`WebRtcConfig::listen`](crate::WebRtcConfig::listen)) while the node
+    /// runs, and returns its sockets then.
+    ///
+    /// `listen` is the whole set. An address with a socket, a draining one
+    /// included, keeps it; port 0 always binds another. The new sockets are
+    /// bound first, and if one can't be, nothing changes. So an address that
+    /// overlaps an open socket's on its port (`0.0.0.0:9002`, then
+    /// `10.0.0.2:9002`) is in use, whatever `old_links` says.
+    ///
+    /// Connections made afterwards are on the new set. `old_links` says what
+    /// becomes of the links on the sockets that go: a link can't change
+    /// sockets.
+    ///
+    /// Neither the public IP that host candidates advertise nor the ICE
+    /// servers change, and a node started without WebRTC stays without.
+    /// Fails with [`NodeError::Busy`] while another change is in progress;
+    /// dropping the future doesn't stop its change.
+    pub async fn set_webrtc_listen(
+        &self,
+        listen: Vec<SocketAddr>,
+        old_links: OldLinks,
+    ) -> Result<Vec<WebRtcSocket>, NodeError> {
+        let (done, rx) = oneshot::channel();
+        self.tx
+            .send(Command::ListenWebRtc(ListenChange {
+                listen,
+                old: old_links,
+                done,
+            }))
+            .await
+            .map_err(|_| NodeError::Stopped)?;
+        rx.await.map_err(|_| NodeError::Stopped)?
     }
 
     /// Changes the upload cap (see [`NodeConfig::rate_limit`]), and with

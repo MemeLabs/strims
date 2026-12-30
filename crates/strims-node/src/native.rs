@@ -10,7 +10,9 @@
 //! WebSocket accept loops, each UDP socket's reader and writer (on a net
 //! that models data channels, the channels' driver instead), and the STUN
 //! resolver at start; a link's reader then its writer when the link is
-//! attached; the queued dials after each pass.
+//! attached; the queued dials after each pass. A change of the WebRTC
+//! listen addresses spawns a task that binds the new sockets, then spawns
+//! their readers and writers.
 
 use std::future::Future;
 use std::net::SocketAddr;
@@ -21,7 +23,7 @@ use strims_base::time::{Duration, Time};
 use strims_node_core::{
     DialId, IdleOk, Inputs, Interfaces, LinkChannels, LinkKey, LinkTap, LinkTasks, Node,
     NodeConfig, NodeError, NodeEvents, NodeIo, NodeSetup, RtcFactory, SetupStep, SpawnNode,
-    TaskGuard, WriteWait,
+    TaskGuard, WebRtcConfig, WriteWait,
 };
 use strims_vnic::DialTarget;
 use strims_vnic::tcp::{TcpError, format_tcp_uri};
@@ -35,11 +37,11 @@ use tokio_tungstenite::WebSocketStream;
 
 use crate::clock::{Clock, SimClock, SystemClock};
 use crate::ingress::{LinkIngress, Registration, Served};
-use crate::link::{self, Transport};
+use crate::link::{self, Input, Transport};
 use crate::link_tls::LinkTls;
 use crate::model_rtc;
 use crate::net::Net;
-use crate::rtc::{NativeRtc, UdpTasks, bind_webrtc};
+use crate::rtc::{NativeRtc, UdpTasks, bind_socket, bind_webrtc};
 use crate::transport::{self, IoConfig};
 use crate::udp;
 
@@ -110,6 +112,9 @@ pub(crate) struct NativeIo<N: Net, C: Clock> {
     registration: Option<Registration<N>>,
     /// The WebRTC sockets' tasks, spawned when the loop starts.
     udp_tasks: Vec<UdpTasks<N>>,
+    webrtc: WebRtcConfig,
+    /// The next UDP socket's id.
+    next_socket: usize,
     /// STUN servers to resolve, and how often.
     stun: Option<(Vec<StunServer>, std::time::Duration)>,
     /// The modelled channels' driver, spawned when the loop starts, on a
@@ -190,21 +195,19 @@ impl<N: Net, C: Clock> NativeIo<N, C> {
                 .ok()
         });
 
-        let (rtc, udp_tasks, webrtc_addrs, stun, model_rtc) = if !config.webrtc.enabled {
-            (None, Vec::new(), Vec::new(), None, None)
+        let (rtc, udp_tasks, stun, model_rtc) = if !config.webrtc.enabled {
+            (None, Vec::new(), None, None)
         } else if net.models_channels() {
             let (factory, model) = model_rtc::bind(&net, config).await?;
-            let addrs = vec![model.advertised];
-            (Some(factory), Vec::new(), addrs, None, Some(model))
+            (Some(factory), Vec::new(), None, Some(model))
         } else {
             let (setup, udp_tasks) = bind_webrtc(&net, config).await?;
-            let webrtc_addrs = setup.sockets.iter().map(|s| s.addr).collect();
             let servers = setup.config.stun_servers();
             let refresh = config.webrtc.stun_refresh.to_std().unwrap_or_default();
             let stun = (!servers.is_empty()).then_some((servers, refresh));
             let factory: RtcFactory =
                 Box::new(move |now, rng| Box::new(NativeRtc::new(setup, now, rng)));
-            (Some(factory), udp_tasks, webrtc_addrs, stun, None)
+            (Some(factory), udp_tasks, stun, None)
         };
         let io = IoConfig {
             tcp: config.tcp,
@@ -221,7 +224,6 @@ impl<N: Net, C: Clock> NativeIo<N, C> {
                 ws_addr,
                 tcp_uri,
                 ws_uri,
-                webrtc_addrs,
                 rtc,
                 reads_unsent: net.reads_unsent(),
             },
@@ -233,13 +235,35 @@ impl<N: Net, C: Clock> NativeIo<N, C> {
                 ws_listener,
                 ingress,
                 registration: None,
+                next_socket: udp_tasks.len(),
                 udp_tasks,
+                webrtc: config.webrtc.clone(),
                 stun,
                 model_rtc,
                 tasks: Vec::new(),
             },
         ))
     }
+}
+
+/// Spawns a UDP socket's reader, then its writer; the reader's handle.
+fn spawn_udp<N: Net, C: Clock>(
+    net: &N,
+    clock: &C,
+    t: UdpTasks<N>,
+    inputs: &Inputs<Transport<N>>,
+) -> AbortHandle {
+    let reader = udp::reader(
+        net.clone(),
+        clock.clone(),
+        t.socket,
+        t.sock.clone(),
+        t.free_rx,
+        inputs.clone(),
+    );
+    let h = tokio::spawn(udp::until_gone(t.gone, reader));
+    tokio::spawn(udp::writer(net.clone(), t.sock, t.send_rx));
+    h.abort_handle()
 }
 
 fn abort_guard(h: AbortHandle) -> TaskGuard {
@@ -298,16 +322,8 @@ impl<N: Net, C: Clock> NodeIo for NativeIo<N, C> {
                 Some(ingress.register(self.net.clone(), self.io.clone(), inputs.clone()));
         }
         for t in std::mem::take(&mut self.udp_tasks) {
-            let h = tokio::spawn(udp::reader(
-                self.net.clone(),
-                self.clock.clone(),
-                t.socket,
-                t.sock.clone(),
-                t.free_rx,
-                inputs.clone(),
-            ));
-            self.tasks.push(h.abort_handle());
-            tokio::spawn(udp::writer(self.net.clone(), t.sock, t.send_rx));
+            let reader = spawn_udp(&self.net, &self.clock, t, inputs);
+            self.tasks.push(reader);
         }
         if let Some(m) = self.model_rtc.take() {
             let h = tokio::spawn(model_rtc::run(self.net.clone(), m, inputs.clone()));
@@ -332,6 +348,43 @@ impl<N: Net, C: Clock> NodeIo for NativeIo<N, C> {
             self.io.clone(),
             inputs.clone(),
         ));
+    }
+
+    fn bind_udp(
+        &mut self,
+        addrs: Vec<SocketAddr>,
+        inputs: &Inputs<Transport<N>>,
+    ) -> Result<(), NodeError> {
+        let first = self.next_socket;
+        self.next_socket += addrs.len();
+        let (net, clock) = (self.net.clone(), self.clock.clone());
+        let (webrtc, inputs) = (self.webrtc.clone(), inputs.clone());
+        tokio::spawn(async move {
+            let (mut ios, mut tasks) = (Vec::new(), Vec::new());
+            for (id, addr) in (first..).zip(addrs) {
+                match bind_socket(&net, &webrtc, id, addr.to_string()).await {
+                    Ok((io, task)) => {
+                        ios.push(io);
+                        tasks.push(task);
+                    }
+                    Err(e) => {
+                        // The change's other sockets are free again before
+                        // its caller hears of it.
+                        drop((ios, tasks));
+                        let _ = inputs.send(Input::UdpBound(Err(e))).await;
+                        return;
+                    }
+                }
+            }
+            if inputs.send(Input::UdpBound(Ok(ios))).await.is_err() {
+                return;
+            }
+            // Each reader ends with its `UdpIo`.
+            for t in tasks {
+                spawn_udp(&net, &clock, t, &inputs);
+            }
+        });
+        Ok(())
     }
 
     fn spawn_link(

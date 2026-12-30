@@ -97,6 +97,7 @@ fn variant(i: &Input<WasmTransport>) -> &'static str {
         Input::Datagram { .. } => "Datagram",
         Input::StunServers(_) => "StunServers",
         Input::Signal(_) => "Signal",
+        Input::UdpBound(_) => "UdpBound",
     }
 }
 
@@ -230,7 +231,7 @@ async fn a_browser_node_starts_reports_and_shuts_down() {
         (None, None)
     );
     assert!(info.tcp_addr.is_none() && info.ws_addr.is_none());
-    assert!(info.webrtc_addrs.is_empty());
+    assert!(node.webrtc_sockets().await.unwrap().is_empty());
 
     let metrics = node.metrics().await.unwrap();
     assert!(metrics.links.is_empty());

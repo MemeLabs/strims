@@ -13,11 +13,15 @@
 
 mod support;
 
+use strims_proto::ErrorCoded;
 use strims_proto::auth::v1::{
     AuthFrontendClient, SignInRequest, SignUpRequest, linked_profile, sign_in_request,
 };
 use strims_proto::network::v1::bootstrap::{BootstrapFrontendClient, GetConfigRequest};
 use strims_proto::network::v1::{ListNetworksRequest, NetworkFrontendClient};
+use strims_proto::vnic::v1::{
+    GetWebRtcListenRequest, SetWebRtcListenRequest, WebRtcFrontendClient,
+};
 use support::*;
 
 #[test]
@@ -106,6 +110,52 @@ fn session_cookies_persist_logins() {
                 .await
                 .is_err()
         );
+        svc.stop().await;
+    });
+}
+
+#[test]
+fn the_webrtc_listen_addresses_change_while_the_node_runs() {
+    run(async {
+        let mut config = local_config();
+        config.app.webrtc = strims_node::WebRtcConfig::local(["127.0.0.1:0".to_owned()]);
+        let svc = strims_svc::Svc::start(config).await.unwrap();
+        let ui = connect_ui(&svc).await;
+        AuthFrontendClient::new(ui.client.clone())
+            .sign_up(&SignUpRequest {
+                name: "alice".into(),
+                password: "pw".into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let webrtc = WebRtcFrontendClient::new(ui.client.clone());
+        let get = || async {
+            let r = webrtc.get_listen(&GetWebRtcListenRequest {}).await;
+            r.unwrap().sockets
+        };
+        let set = |address: &str| {
+            let req = SetWebRtcListenRequest {
+                addresses: vec![address.to_owned()],
+                close_links: false,
+            };
+            let webrtc = &webrtc;
+            async move { webrtc.set_listen(&req).await }
+        };
+        let before = get().await;
+        assert_eq!(before.len(), 1);
+
+        let after = set("127.0.0.1:0").await.unwrap().sockets;
+        assert_eq!(after.len(), 1, "no link holds the old socket");
+        assert_ne!(after, before);
+        assert_eq!(get().await, after);
+
+        for bad in ["localhost:1", "0.0.0.0:0"] {
+            let e = set(bad).await.unwrap_err();
+            let code = strims_proto::node::errors::ErrorCode::Config;
+            assert_eq!(e.code(), i32::from(code), "{bad}: {e}");
+        }
+        assert_eq!(get().await, after);
         svc.stop().await;
     });
 }

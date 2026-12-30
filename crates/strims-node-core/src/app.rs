@@ -67,6 +67,7 @@ mod metrics;
 mod peers;
 mod platform;
 mod profile;
+mod webrtc;
 
 pub use host::{IndexHosts, NodeHost};
 pub use metrics::MetricsConfig;

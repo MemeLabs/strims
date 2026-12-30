@@ -64,4 +64,6 @@ enum ErrorCode {
   NO_PROFILE_KEY = 3022;
   // The process runs another profile's node, and it runs one at a time.
   PROFILE_RUNNING = 3023;
+  // A change of the same kind is in progress.
+  BUSY = 3024;
 }

@@ -162,6 +162,8 @@ struct Conn {
     signaling: WebRtcSignaling,
     /// (socket, advertised host candidate address).
     host: Vec<(SocketAddr, SocketAddr)>,
+    /// Every local candidate str0m took, with the socket it is on.
+    candidates: Vec<(SocketAddr, Candidate)>,
     gather: Vec<StunTxn>,
     gathered: bool,
     local: LocalDescription,
@@ -181,6 +183,19 @@ struct Conn {
     /// Where str0m sends the connection's DTLS and SCTP: its nominated
     /// pair's remote candidate.
     remote: Option<SocketAddr>,
+    /// The socket of that pair.
+    selected: Option<SocketAddr>,
+}
+
+impl Conn {
+    /// Whether the connection runs on `socket`: on its selected pair, or on
+    /// any of its candidates while it has none.
+    fn is_on(&self, socket: SocketAddr) -> bool {
+        match self.selected {
+            Some(s) => s == socket,
+            None => self.host.iter().any(|(s, _)| *s == socket),
+        }
+    }
 }
 
 /// Every WebRTC connection of one node. The crate docs give the driver
@@ -311,6 +326,51 @@ impl WebRtcEndpoint {
         }
     }
 
+    /// Takes a shared socket away from the connections created afterwards.
+    /// Those that have it keep it.
+    pub fn retire_local_addr(&mut self, addr: SocketAddr) {
+        self.local_addrs.retain(|a| *a != addr);
+    }
+
+    /// The connections on `socket`: those whose selected pair is on it, and
+    /// those with a candidate on it and no pair selected yet.
+    pub fn connections_on(&self, socket: SocketAddr) -> impl Iterator<Item = ConnId> + '_ {
+        self.conns
+            .iter()
+            .filter(move |(_, c)| c.is_on(socket))
+            .map(|(k, _)| k)
+    }
+
+    /// Takes a socket that is going away from every connection: none has a
+    /// candidate on it any more. A connection on it
+    /// ([`WebRtcEndpoint::connections_on`]) loses its path.
+    pub fn release_local_addr(&mut self, addr: SocketAddr) {
+        self.retire_local_addr(addr);
+        let mut keys = std::mem::take(&mut self.keys);
+        keys.clear();
+        keys.extend(self.conns.keys());
+        for &key in &keys {
+            let Some(c) = self.conns.get_mut(key) else {
+                continue;
+            };
+            if !c.host.iter().any(|(s, _)| *s == addr) {
+                continue;
+            }
+            c.host.retain(|(s, _)| *s != addr);
+            c.gather.retain(|t| t.socket != addr);
+            let rtc = &mut c.rtc;
+            c.candidates.retain(|(s, cand)| {
+                if *s == addr {
+                    rtc.direct_api().invalidate_candidate(cand);
+                }
+                *s != addr
+            });
+            self.finish_gathering(key);
+            self.drive(key);
+        }
+        self.keys = keys;
+    }
+
     pub fn local_addrs(&self) -> &[SocketAddr] {
         &self.local_addrs
     }
@@ -362,12 +422,14 @@ impl WebRtcEndpoint {
             .build(self.clock.instant(now));
 
         let mut host = Vec::new();
+        let mut candidates = Vec::new();
         for &socket in sockets {
             let advertised = self.advertise(socket);
             let Ok(c) = Candidate::host(advertised, "udp") else {
                 continue;
             };
-            if rtc.add_local_candidate(c).is_some() {
+            if let Some(c) = rtc.add_local_candidate(c) {
+                candidates.push((socket, c.clone()));
                 host.push((socket, advertised));
             }
         }
@@ -401,6 +463,7 @@ impl WebRtcEndpoint {
             rtc,
             signaling: WebRtcSignaling::new(),
             host,
+            candidates,
             gathered: gather.is_empty(),
             gather,
             local: LocalDescription::NotRequested,
@@ -417,6 +480,7 @@ impl WebRtcEndpoint {
             last_now: now,
             routes: 0,
             remote: None,
+            selected: None,
         };
         let key = self.conns.insert(conn);
         self.send_stun_requests(key, now);
@@ -650,7 +714,8 @@ impl WebRtcEndpoint {
                 && addr != t.base
                 && let Ok(cand) = Candidate::server_reflexive(addr, t.base, "udp")
             {
-                c.rtc.add_local_candidate(cand);
+                let cand = c.rtc.add_local_candidate(cand).cloned();
+                c.candidates.extend(cand.map(|cand| (t.socket, cand)));
             }
             Some(k)
         });
@@ -903,6 +968,7 @@ impl WebRtcEndpoint {
                     // 7983) to its nominated pair only.
                     if t.contents.first().is_some_and(|b| *b > 3) {
                         c.remote = Some(t.destination);
+                        c.selected = Some(source);
                     }
                     self.transmits.push_back(Transmit {
                         source,

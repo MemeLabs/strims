@@ -15,7 +15,7 @@
 //! - a publishes a 4 MiB ppspp stream that c downloads over it,
 //!   byte-exact from offset 0.
 //!
-//! Plus the configuration errors.
+//! Plus the configuration errors, and changes of the listen addresses.
 
 #![allow(
     clippy::unwrap_used,
@@ -24,14 +24,15 @@
     clippy::indexing_slicing
 )]
 
+use std::net::{SocketAddr, UdpSocket};
 use std::time::Duration as StdDuration;
 
 use strims_base::rng::det_rng;
 use strims_crypto::key_from_seed;
 use strims_node::{
     DeliveryMode, ExchangeOutcome, HostId, LinkKind, NetworkId, NetworkOptions, Node, NodeConfig,
-    NodeError, NodeEvent, NodeEvents, SwarmId, SwarmOptions, SystemClock, TokioNet, WebRtcConfig,
-    WriterOptions,
+    NodeError, NodeEvent, NodeEvents, OldLinks, SwarmId, SwarmOptions, SystemClock, TokioNet,
+    WebRtcConfig, WebRtcSocket, WriterOptions,
 };
 use strims_ppspp::SwarmControllerKind;
 
@@ -77,7 +78,7 @@ impl TestNode {
         f(&mut config);
         let (node, events) = Node::spawn(config, TokioNet, SystemClock).await.unwrap();
         if role == Role::Browser {
-            assert_eq!(node.info().webrtc_addrs.len(), 1);
+            assert_eq!(node.webrtc_sockets().await.unwrap().len(), 1);
             assert_eq!(node.tcp_uri(), None);
         }
         let net = node
@@ -415,6 +416,229 @@ async fn webrtc_config_errors() {
     let mut c = config(WebRtcConfig::local(["0.0.0.0:0".to_owned()]));
     c.public_ip = Some("127.0.0.1".parse().unwrap());
     let (node, _events) = Node::spawn(c, TokioNet, SystemClock).await.unwrap();
-    assert!(node.info().webrtc_addrs[0].ip().is_unspecified());
+    assert!(
+        node.webrtc_sockets().await.unwrap()[0]
+            .addr
+            .ip()
+            .is_unspecified()
+    );
     node.shutdown().await.unwrap();
+}
+
+fn any_port() -> SocketAddr {
+    "127.0.0.1:0".parse().unwrap()
+}
+
+async fn sockets(n: &TestNode) -> Vec<WebRtcSocket> {
+    n.node.webrtc_sockets().await.unwrap()
+}
+
+/// The one address `n` takes new WebRTC links on.
+async fn listening(n: &TestNode) -> SocketAddr {
+    let active: Vec<_> = sockets(n)
+        .await
+        .into_iter()
+        .filter(|s| !s.draining)
+        .collect();
+    let [s] = active[..] else {
+        panic!("one address: {active:?}");
+    };
+    s.addr
+}
+
+/// Waits until `n` has let go of `addr`, and another socket can take it.
+async fn released(n: &TestNode, addr: SocketAddr) {
+    tokio::time::timeout(STEP, async {
+        while sockets(n).await.iter().any(|s| s.addr == addr) || UdpSocket::bind(addr).is_err() {
+            tokio::time::sleep(StdDuration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{addr} is still bound"));
+}
+
+/// Links `from` to `to` over WebRTC, through the relay both dialed.
+async fn link(from: &mut TestNode, to: &mut TestNode) {
+    let (f, t) = (from.node.host_id(), to.node.host_id());
+    assert!(from.node.connect_peer(from.net, t).await.unwrap());
+    assert_eq!(from.peer_added("offerer", t).await.kind, LinkKind::WebRtc);
+    assert_eq!(to.peer_added("answerer", f).await.kind, LinkKind::WebRtc);
+}
+
+/// A relay, and `N` WebRTC nodes that know each other only through it.
+async fn star<const N: usize>() -> (TestNode, [TestNode; N]) {
+    let mut relay = TestNode::spawn(100, Role::Relay).await;
+    let mut nodes = Vec::new();
+    for i in 0..N {
+        let mut n = TestNode::spawn(u8::try_from(i).unwrap() + 1, Role::Browser).await;
+        let id = n.node.dial(relay.node.tcp_uri().unwrap()).await.unwrap();
+        n.peer_added("relay", id).await;
+        relay.peer_added("node", n.node.host_id()).await;
+        nodes.push(n);
+    }
+    (relay, nodes.try_into().ok().unwrap())
+}
+
+/// Under `OldLinks::Drain` a stream crosses the change whole, new links are
+/// on the new address, and the old socket closes with its last link.
+#[tokio::test]
+async fn a_drained_address_keeps_its_links_until_they_end() {
+    const LEN: usize = 2 * 1024 * 1024;
+    let (_relay, [mut a, mut c, mut d]) = star::<3>().await;
+    let (a_id, c_id) = (a.node.host_id(), c.node.host_id());
+    link(&mut a, &mut c).await;
+    let old = listening(&a).await;
+
+    let options = SwarmOptions {
+        live_window: 1 << 12,
+        delivery_mode: DeliveryMode::MANDATORY,
+        ..Default::default()
+    };
+    let (sa, id, mut writer) = a
+        .node
+        .create_swarm(WriterOptions {
+            swarm_options: options.clone(),
+            key: key_from_seed(&[0x57; 32]),
+        })
+        .await
+        .unwrap();
+    let sc = c.node.add_swarm(id, options).await.unwrap();
+    let mut reader = c.node.open_reader(sc).await.unwrap();
+    a.node.run_swarm(c_id, sa, 1, 1).await.unwrap();
+    c.node.run_swarm(a_id, sc, 1, 1).await.unwrap();
+    let data = stream_bytes(LEN);
+    let mut out = vec![0u8; LEN];
+    let (before, after) = data.split_at(LEN / 2);
+    writer.write(before).await.unwrap();
+    writer.flush().await.unwrap();
+    let step = StdDuration::from_secs(60);
+    tokio::time::timeout(step, reader.read_exact(&mut out[..LEN / 4]))
+        .await
+        .expect("before the change")
+        .unwrap();
+
+    let set = a
+        .node
+        .set_webrtc_listen(vec![any_port()], OldLinks::Drain)
+        .await
+        .unwrap();
+    let new = listening(&a).await;
+    assert_ne!(new, old);
+    assert_eq!(
+        set,
+        [(old, true), (new, false)].map(|(addr, draining)| WebRtcSocket { addr, draining })
+    );
+
+    writer.write(after).await.unwrap();
+    writer.flush().await.unwrap();
+    tokio::time::timeout(step, reader.read_exact(&mut out[LEN / 4..]))
+        .await
+        .expect("after the change")
+        .unwrap();
+    assert!(out == data, "stream bytes differ");
+    assert_eq!(a.node.metrics().await.unwrap().driver.webrtc_closed, 0);
+
+    link(&mut a, &mut d).await;
+    assert_eq!(sockets(&a).await.len(), 2);
+    assert!(a.node.close_peer(c_id).await.unwrap());
+    released(&a, old).await;
+    // The link on the new address outlives the old socket.
+    let d_id = d.node.host_id();
+    let send = a
+        .node
+        .send(a.net, d_id, APP_PORT, APP_PORT, b"still".to_vec());
+    send.await.unwrap();
+    assert_eq!(d.message("d: message", b"still").await.hops, 1);
+}
+
+/// Under `OldLinks::Close` the links end at once and the socket with them,
+/// and the peers can link again.
+#[tokio::test]
+async fn a_closed_address_ends_its_links() {
+    let (_relay, [mut a, mut c]) = star::<2>().await;
+    let a_id = a.node.host_id();
+    link(&mut a, &mut c).await;
+    let c_id = c.node.host_id();
+    let old = listening(&a).await;
+    a.node
+        .set_webrtc_listen(vec![any_port()], OldLinks::Close)
+        .await
+        .unwrap();
+    a.wait(
+        "a: c gone",
+        |e| matches!(e, NodeEvent::PeerRemoved { host_id } if *host_id == c_id),
+    )
+    .await;
+    c.wait(
+        "c: a gone",
+        |e| matches!(e, NodeEvent::PeerRemoved { host_id } if *host_id == a_id),
+    )
+    .await;
+    released(&a, old).await;
+    link(&mut a, &mut c).await;
+    assert_eq!(sockets(&a).await.len(), 1);
+}
+
+/// An address that has a socket keeps it, and its links, in a later set.
+#[tokio::test]
+async fn a_draining_address_can_be_taken_back() {
+    let (_relay, [mut a, mut c]) = star::<2>().await;
+    link(&mut a, &mut c).await;
+    let old = listening(&a).await;
+    let listen = |addr, old_links| a.node.set_webrtc_listen(vec![addr], old_links);
+    listen(any_port(), OldLinks::Drain).await.unwrap();
+    let other = listening(&a).await;
+    let set = listen(old, OldLinks::Close).await.unwrap();
+    assert_eq!(
+        set,
+        [WebRtcSocket {
+            addr: old,
+            draining: false
+        }]
+    );
+    released(&a, other).await;
+    assert_eq!(a.node.metrics().await.unwrap().driver.webrtc_closed, 0);
+}
+
+#[tokio::test]
+async fn a_change_that_fails_changes_nothing() {
+    let n = TestNode::spawn(1, Role::Browser).await;
+    let before = sockets(&n).await;
+    let listen = |addrs: Vec<SocketAddr>| n.node.set_webrtc_listen(addrs, OldLinks::Close);
+
+    let taken = UdpSocket::bind(any_port()).unwrap();
+    let taken = (taken.local_addr().unwrap(), taken);
+    let free = {
+        let s = UdpSocket::bind(any_port()).unwrap();
+        s.local_addr().unwrap()
+    };
+    let e = listen(vec![free, taken.0]).await.unwrap_err();
+    assert!(
+        matches!(&e, NodeError::Io(m) if m.contains(&taken.0.to_string())),
+        "{e:?}"
+    );
+    assert_eq!(sockets(&n).await, before);
+    // The socket it did bind is closed.
+    UdpSocket::bind(free).unwrap();
+
+    for bad in [vec![], vec!["0.0.0.0:0".parse().unwrap()], vec![free, free]] {
+        let e = listen(bad).await.unwrap_err();
+        assert!(matches!(e, NodeError::Config(_)), "{e:?}");
+    }
+    assert_eq!(sockets(&n).await, before);
+
+    // One change at a time.
+    let (first, second) = tokio::join!(listen(vec![any_port()]), listen(vec![any_port()]));
+    assert_eq!(first.unwrap().len(), 1);
+    assert!(matches!(second, Err(NodeError::Busy(_))), "{second:?}");
+    assert_ne!(sockets(&n).await, before);
+
+    let off = TestNode::spawn(2, Role::Relay).await;
+    let e = off
+        .node
+        .set_webrtc_listen(vec![any_port()], OldLinks::Drain)
+        .await
+        .unwrap_err();
+    assert!(matches!(e, NodeError::Unsupported(_)), "{e:?}");
+    assert!(sockets(&off).await.is_empty());
 }

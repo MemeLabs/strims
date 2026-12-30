@@ -40,6 +40,9 @@ pub enum NodeError {
     /// was closed.
     #[error("peer rpc input overflowed")]
     RpcOverflow,
+    /// A change of the same kind is in progress.
+    #[error("busy: {0}")]
+    Busy(&'static str),
     #[error("config: {0}")]
     Config(String),
     #[error("vnic: {0}")]
@@ -101,6 +104,7 @@ impl ErrorCoded for NodeError {
             NodeError::Unsupported(_) => ErrorCode::Unsupported,
             NodeError::RpcTaken => ErrorCode::RpcTaken,
             NodeError::RpcOverflow => ErrorCode::RpcOverflow,
+            NodeError::Busy(_) => ErrorCode::Busy,
             NodeError::Config(_) => ErrorCode::Config,
             NodeError::Vnic(_) => ErrorCode::Vnic,
             NodeError::Vpn(_) => ErrorCode::Vpn,

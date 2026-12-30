@@ -21,7 +21,7 @@ use strims_kv::MemoryKv;
 use strims_node::app::{
     AppConfig, FRONTEND_SERVICES, NodeFactory, NodeTimer, StartError, WsListen,
 };
-use strims_node::{Clock, Node, SystemClock, TokioNet, WebRtcConfig};
+use strims_node::{Clock, Node, SystemClock, TokioNet, WebRtcConfig, WebRtcSocket};
 use strims_proto::vnic::v1::Config as VnicRecord;
 use strims_qos::DEFAULT_RATE_LIMIT;
 use strims_rpc::Router;
@@ -64,8 +64,9 @@ fn one_profile_runs_per_process_with_every_frontend_bound() {
         let info = manager.factory().running().unwrap();
         let ws_uri = info.ws_uri.unwrap();
         assert!(ws_uri.starts_with("ws://127.0.0.1:"), "{ws_uri}");
-        let [udp] = info.webrtc_addrs[..] else {
-            panic!("one webrtc socket: {:?}", info.webrtc_addrs);
+        let sockets = runtime.node().webrtc_sockets().await.unwrap();
+        let [WebRtcSocket { addr: udp, .. }] = sockets[..] else {
+            panic!("one webrtc socket: {sockets:?}");
         };
         assert!(udp.ip().is_loopback() && udp.port() != 0, "{udp}");
         assert_eq!(runtime.node().ws_uri(), Some(ws_uri.as_str()));

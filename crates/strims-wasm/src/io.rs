@@ -140,7 +140,6 @@ impl WasmIo {
             ws_addr: None,
             tcp_uri: None,
             ws_uri: None,
-            webrtc_addrs: Vec::new(),
             rtc,
             // A browser's sockets and channels all tell their buffered amount.
             reads_unsent: true,

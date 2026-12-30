@@ -23,6 +23,7 @@ use strims_video::{VideoControl, VideoHost};
 
 use super::host::node_limits;
 use super::metrics::{self, MetricsConfig, ProfileMetrics};
+use super::webrtc;
 use super::{AppPlatform, MemoryMetrics, NodeHost, PeerServices, Spawn, StartError, TaskHandle};
 use crate::{Node, NodeInfo};
 
@@ -287,6 +288,7 @@ pub const FRONTEND_SERVICES: &[&str] = &[
     "strims.replication.v1.ReplicationFrontend",
     "strims.notification.v1.NotificationFrontend",
     "strims.vnic.v1.VNICFrontend",
+    "strims.vnic.v1.WebRTCFrontend",
     "strims.network.v1.NetworkFrontend",
     "strims.network.v1.bootstrap.BootstrapFrontend",
     "strims.network.v1.directory.DirectoryFrontend",
@@ -310,6 +312,7 @@ pub fn bind_profile<K: Kv, T: Timer, V: VideoHost, S: Spawn>(
     router: &Router,
 ) {
     strims_session::bind_frontends(session, &runtime.timer, router);
+    webrtc::bind_frontend(router, &runtime.node);
     strims_network::bind_frontend(router, &runtime.network);
     strims_network::bootstrap::bind_frontend(router, &runtime.bootstrap);
     strims_directory::bind_frontend(router, &runtime.directory);

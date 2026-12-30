@@ -25,6 +25,7 @@ import { EgressClient as VideoEgressClient } from "./strims/video/v1/egress_rpc.
 import { HLSEgressClient } from "./strims/video/v1/hls_egress_rpc.pb";
 import { VideoIngressClient } from "./strims/video/v1/ingress_rpc.pb";
 import { VNICFrontendClient } from "./strims/vnic/v1/vnic_rpc.pb";
+import { WebRTCFrontendClient } from "./strims/vnic/v1/webrtc_rpc.pb";
 
 // The node serves the UI's connection with strims-rpc's Config::frontend(),
 // whose Calls run to 10 MiB, past Host's 512 KiB default.
@@ -49,6 +50,7 @@ export class FrontendClient {
   public videoIngress: VideoIngressClient;
   public hlsEgress: HLSEgressClient;
   public vnic: VNICFrontendClient;
+  public webrtc: WebRTCFrontendClient;
 
   constructor(w: Writable, r: Readable) {
     const host = new Host(w, r, undefined, frontendHostOptions);
@@ -70,6 +72,7 @@ export class FrontendClient {
     this.videoIngress = new VideoIngressClient(host);
     this.hlsEgress = new HLSEgressClient(host);
     this.vnic = new VNICFrontendClient(host);
+    this.webrtc = new WebRTCFrontendClient(host);
   }
 }
 

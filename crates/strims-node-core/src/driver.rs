@@ -65,7 +65,7 @@ use crate::error::NodeError;
 use crate::event::{LinkEvent, TimerRecord, TimerSource};
 use crate::handle::{Node, NodeEvents, NodeInfo};
 use crate::rpc::Outgoing;
-use crate::rtc::{RtcConn, RtcFactory, RtcInput};
+use crate::rtc::{OldLinks, RtcConn, RtcFactory, RtcInput, UdpIo, WebRtcSocket};
 use crate::state::{DialId, LinkIo, PublisherId, ReaderId, State, WriteOp};
 
 /// Inputs and commands handled per wakeup before timers and egress run.
@@ -105,7 +105,16 @@ pub(crate) enum Command {
     CancelRewind(ReaderId),
     CloseReader(ReaderId),
     ClosePublisher(PublisherId),
+    ListenWebRtc(ListenChange),
     Shutdown(oneshot::Sender<()>),
+}
+
+/// A change of the WebRTC interface's listen addresses
+/// (`Node::set_webrtc_listen`).
+pub(crate) struct ListenChange {
+    pub(crate) listen: Vec<SocketAddr>,
+    pub(crate) old: OldLinks,
+    pub(crate) done: oneshot::Sender<Result<Vec<WebRtcSocket>, NodeError>>,
 }
 
 impl fmt::Debug for Command {
@@ -191,6 +200,8 @@ pub enum Input<T> {
         from: SocketAddr,
         read: Stamp,
     },
+    /// [`NodeIo::bind_udp`]'s sockets, all of them or why not.
+    UdpBound(Result<Vec<UdpIo>, NodeError>),
     /// The WebRTC interface's STUN servers, (re)resolved.
     StunServers(Vec<SocketAddr>),
     /// A signal about a WebRTC connection outside the node task.
@@ -416,8 +427,6 @@ pub struct NodeSetup {
     /// The URIs advertised to peer exchange and in [`NodeInfo`].
     pub tcp_uri: Option<String>,
     pub ws_uri: Option<String>,
-    /// The WebRTC interface's UDP sockets, as bound.
-    pub webrtc_addrs: Vec<SocketAddr>,
     /// Builds the WebRTC endpoint when the interface is enabled.
     pub rtc: Option<RtcFactory>,
     /// The driver reads what the transport of every link it makes holds
@@ -436,7 +445,6 @@ impl fmt::Debug for NodeSetup {
             .field("ws_addr", &self.ws_addr)
             .field("tcp_uri", &self.tcp_uri)
             .field("ws_uri", &self.ws_uri)
-            .field("webrtc_addrs", &self.webrtc_addrs)
             .field("rtc", &self.rtc.is_some())
             .field("reads_unsent", &self.reads_unsent)
             .finish()
@@ -481,6 +489,20 @@ pub trait NodeIo: 'static {
     /// Spawns a dial of `target`, which reports [`Input::Connected`] with
     /// `dial: Some(dial)` or [`Input::DialFailed`].
     fn dial(&mut self, dial: DialId, target: DialTarget, inputs: &Inputs<Self::Transport>);
+
+    /// Spawns a task that binds a UDP socket on each of `addrs` for the
+    /// WebRTC endpoint and reports [`Input::UdpBound`] before any datagram
+    /// of theirs. It binds all or none. The node asks for one such task at a
+    /// time, and only for addresses its endpoint wants
+    /// ([`RtcEndpoint::begin_listen`](crate::rtc::RtcEndpoint::begin_listen)).
+    fn bind_udp(
+        &mut self,
+        addrs: Vec<SocketAddr>,
+        inputs: &Inputs<Self::Transport>,
+    ) -> Result<(), NodeError> {
+        let _ = (addrs, inputs);
+        Err(NodeError::Unsupported("udp sockets"))
+    }
 
     /// Spawns the link's reader, then its writer.
     fn spawn_link(
@@ -549,6 +571,8 @@ pub struct NodeTask<I: NodeIo> {
     answers_soon: Arc<AtomicBool>,
     query_delay: Duration,
     shutdown: Option<oneshot::Sender<()>>,
+    /// The change of listen addresses that waits for its sockets.
+    listen_change: Option<ListenChange>,
     /// When the node's last pass ran: the time of the snapshot its drop
     /// hands over ([`NodeConfig::last_metrics`]).
     passed: Time,
@@ -608,7 +632,6 @@ pub fn start<I: NodeIo>(
         ws_addr: setup.ws_addr,
         tcp_uri: setup.tcp_uri,
         ws_uri: setup.ws_uri,
-        webrtc_addrs: setup.webrtc_addrs,
     });
     let (commands, cmd_rx) = mpsc::channel(config.command_queue.max(1));
     let (queries, query_rx) = mpsc::channel(config.command_queue.max(1));
@@ -634,6 +657,7 @@ pub fn start<I: NodeIo>(
         answers_soon,
         query_delay: config.query_delay,
         shutdown: None,
+        listen_change: None,
         passed,
         timer_log: config.timer_log.clone(),
     };
@@ -836,12 +860,51 @@ impl<I: NodeIo> NodeTask<I> {
             Command::CancelRewind(r) => self.state.cancel_rewind(r, now),
             Command::CloseReader(r) => self.state.close_reader(r, now),
             Command::ClosePublisher(p) => self.state.close_publisher(p),
+            Command::ListenWebRtc(change) => self.begin_listen(change, now),
             Command::Shutdown(done) => {
                 self.shutdown = Some(done);
                 return true;
             }
         }
         false
+    }
+
+    /// Starts `change`: it ends at once if its addresses all have sockets,
+    /// else when the driver has bound the others.
+    fn begin_listen(&mut self, change: ListenChange, now: Time) {
+        if self.listen_change.is_some() {
+            let _ = change
+                .done
+                .send(Err(NodeError::Busy("changing the webrtc listen addresses")));
+            return;
+        }
+        let missing = match self.state.begin_webrtc_listen(&change.listen) {
+            Ok(m) => m,
+            Err(e) => {
+                let _ = change.done.send(Err(e));
+                return;
+            }
+        };
+        self.listen_change = Some(change);
+        if missing.is_empty() {
+            self.end_listen(Ok(Vec::new()), now);
+        } else if let Err(e) = self.io.bind_udp(missing, &self.input_tx) {
+            self.end_listen(Err(e), now);
+        }
+    }
+
+    fn end_listen(&mut self, bound: Result<Vec<UdpIo>, NodeError>, now: Time) {
+        let Some(c) = self.listen_change.take() else {
+            return;
+        };
+        let result = match bound {
+            Ok(bound) => Ok(self.state.webrtc_listen(now, &c.listen, bound, c.old)),
+            Err(e) => {
+                self.state.cancel_webrtc_listen(now);
+                Err(e)
+            }
+        };
+        let _ = c.done.send(result);
     }
 
     /// The node thread's time for input `input`, if it is a link-setup
@@ -933,6 +996,7 @@ impl<I: NodeIo> NodeTask<I> {
                 }
                 self.state.return_udp_buf(socket, buf);
             }
+            Input::UdpBound(bound) => self.end_listen(bound, now),
             Input::StunServers(addrs) => self.state.set_stun_servers(addrs),
             Input::Signal(s) => self.state.handle_rtc_signal(s, now),
         }
@@ -1230,7 +1294,6 @@ mod tests {
             ws_addr: None,
             tcp_uri: None,
             ws_uri: None,
-            webrtc_addrs: Vec::new(),
             rtc: None,
             reads_unsent: false,
         };
@@ -1450,7 +1513,6 @@ mod tests {
             ws_addr: None,
             tcp_uri: None,
             ws_uri: None,
-            webrtc_addrs: Vec::new(),
             rtc: Some(Box::new(move |_, _| {
                 Box::new(ProxyLike {
                     next: 0,
@@ -2388,7 +2450,6 @@ mod tests {
             ws_addr: None,
             tcp_uri: None,
             ws_uri: None,
-            webrtc_addrs: Vec::new(),
             rtc: None,
             reads_unsent: false,
         };

@@ -167,13 +167,14 @@ pub use native::spawn_with_tls;
 pub use net::TurmoilNet;
 pub use net::{Net, TokioNet};
 pub use rpc::{PeerRpc, RpcChannel, RpcReader, RpcWriter};
+pub use rtc::{WebRtcListenError, check_webrtc_listen};
 pub use strims_node_core::SetupStep;
 pub use strims_node_core::rtc::pace::{
     ChannelPacer, HOST_POLL, HostCheck, HostHold, HostPacer, HostSum,
 };
 pub use strims_node_core::{
-    CaptureSample, HashTableGet, Interfaces, LinkProbe, Node, NodeEvents, NodeInfo,
-    PeerIndexSearch, SwarmReader, SwarmWriter,
+    CaptureSample, HashTableGet, Interfaces, LinkProbe, Node, NodeEvents, NodeInfo, OldLinks,
+    PeerIndexSearch, SwarmReader, SwarmWriter, WebRtcSocket,
 };
 pub use vpn_port::{VpnPort, VpnReader, VpnWriter};
 

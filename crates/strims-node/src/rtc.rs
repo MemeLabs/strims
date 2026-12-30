@@ -17,20 +17,24 @@
 //!   slotmap's `KeyData::as_ffi`.
 //!
 //! [`bind_webrtc`] binds the sockets before the node starts; their tasks
-//! start with the node's other tasks.
+//! start with the node's other tasks. `NativeIo::bind_udp` binds those a
+//! change of the listen addresses adds, and a socket such a change took
+//! away closes once no connection is on it.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::task::Poll;
 
 use slotmap::{Key, KeyData};
 use strims_base::rng::DetRng;
 use strims_base::time::{Stamp, Time};
-use strims_node_core::rtc::{RtcCloseReason, RtcConn, RtcEndpoint, RtcEvent};
-use strims_node_core::{DriverMetrics, NodeConfig, NodeError};
+use strims_node_core::rtc::{
+    OldLinks, RtcCloseReason, RtcConn, RtcEndpoint, RtcEvent, UdpIo, WebRtcSocket,
+};
+use strims_node_core::{DriverMetrics, NodeConfig, NodeError, TaskGuard, WebRtcConfig};
 use strims_vnic::webrtc::{RemoteDescriptionAction, SessionDescription};
 use strims_webrtc::{CloseReason, ConnId, EndpointConfig, Event, WebRtcEndpoint};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 use crate::net::Net;
 
@@ -42,24 +46,150 @@ pub(crate) struct RtcSetup {
     pub(crate) sockets: Vec<UdpIo>,
 }
 
-/// The node task's half of one UDP socket.
-#[derive(Debug)]
-pub(crate) struct UdpIo {
-    /// The socket's bound address: `dst` of what it reads, `source` of what
-    /// it sends.
-    pub(crate) addr: SocketAddr,
-    /// To the writer task; at most `WebRtcConfig::udp_send_queue` waiting.
-    pub(crate) send_tx: mpsc::Sender<(SocketAddr, Vec<u8>)>,
-    /// Read buffers back to the reader task.
-    pub(crate) read_free_tx: mpsc::Sender<Vec<u8>>,
-}
-
 /// One UDP socket's task ends, until the node starts them.
 pub(crate) struct UdpTasks<N: Net> {
     pub(crate) socket: usize,
     pub(crate) sock: Arc<N::UdpSocket>,
     pub(crate) free_rx: mpsc::Receiver<Vec<u8>>,
     pub(crate) send_rx: mpsc::Receiver<(SocketAddr, Vec<u8>)>,
+    /// Ends when the [`UdpIo`] drops its reader's guard.
+    pub(crate) gone: oneshot::Receiver<()>,
+}
+
+/// Why a set of WebRTC listen addresses can't be
+/// ([`check_webrtc_listen`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum WebRtcListenError {
+    #[error("no webrtc listen address")]
+    Empty,
+    #[error("{0} and {1} can't both bind their port")]
+    Overlap(SocketAddr, SocketAddr),
+    #[error("{0} and {1} both advertise {2}")]
+    SameCandidate(SocketAddr, SocketAddr, SocketAddr),
+    #[error("{0}: give the IPv4 address, {1}")]
+    Mapped(SocketAddr, std::net::Ipv4Addr),
+    #[error("{0} is unspecified: it needs a public ip of its family")]
+    Unspecified(SocketAddr),
+    #[error("{0} is loopback, which traffic to the public ip never reaches")]
+    Loopback(SocketAddr),
+    #[error("{0}: ICE takes no link-local, multicast or broadcast address")]
+    NoCandidate(SocketAddr),
+    #[error("the public ip {0} can't be a host candidate's address")]
+    PublicIp(IpAddr),
+}
+
+/// Checks that a node of `public_ip` can listen for WebRTC on `listen`
+/// together: each address can be bound beside the others, and its host
+/// candidates are ones ICE takes and tells apart.
+pub fn check_webrtc_listen(
+    listen: &[SocketAddr],
+    public_ip: Option<IpAddr>,
+) -> Result<(), WebRtcListenError> {
+    if listen.is_empty() {
+        return Err(WebRtcListenError::Empty);
+    }
+    let mut sockets: Vec<(SocketAddr, SocketAddr)> = Vec::new();
+    for &addr in listen {
+        let advertised = candidate(addr, public_ip)?;
+        for &(other, other_advertised) in &sockets {
+            if binds_over(other, addr) || binds_over(addr, other) {
+                return Err(WebRtcListenError::Overlap(other, addr));
+            }
+            if addr.port() != 0 && advertised == other_advertised {
+                return Err(WebRtcListenError::SameCandidate(other, addr, advertised));
+            }
+        }
+        sockets.push((addr, advertised));
+    }
+    Ok(())
+}
+
+/// The address the host candidates of a WebRTC socket on `addr` advertise:
+/// `public_ip` when it is of `addr`'s family (a 1:1 NAT), else `addr`.
+fn candidate(addr: SocketAddr, public_ip: Option<IpAddr>) -> Result<SocketAddr, WebRtcListenError> {
+    let ip = addr.ip();
+    if let IpAddr::V6(v6) = ip
+        && let Some(v4) = v6.to_ipv4_mapped()
+    {
+        return Err(WebRtcListenError::Mapped(addr, v4));
+    }
+    let public = public_ip.filter(|p| p.is_ipv4() == ip.is_ipv4());
+    match public {
+        None if ip.is_unspecified() => return Err(WebRtcListenError::Unspecified(addr)),
+        Some(_) if ip.is_loopback() => return Err(WebRtcListenError::Loopback(addr)),
+        _ => {}
+    }
+    if !ip.is_unspecified() && !candidate_ip(ip) {
+        return Err(WebRtcListenError::NoCandidate(addr));
+    }
+    if let Some(p) = public
+        && !candidate_ip(p)
+    {
+        return Err(WebRtcListenError::PublicIp(p));
+    }
+    Ok(SocketAddr::new(public.unwrap_or(ip), addr.port()))
+}
+
+/// Whether ICE takes `ip` as a host candidate's: the `is` crate's rule, and
+/// no IPv6 link-local address, whose scope a candidate can't carry, nor an
+/// IPv4-mapped one, which pairs with no IPv4 peer.
+fn candidate_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v) => {
+            !(v.is_unspecified() || v.is_link_local() || v.is_broadcast() || v.is_multicast())
+        }
+        IpAddr::V6(v) => {
+            !(v.is_unspecified()
+                || v.is_unicast_link_local()
+                || v.is_multicast()
+                || v.to_ipv4_mapped().is_some())
+        }
+    }
+}
+
+/// Whether a socket on `wild` takes `other`'s port from it: one port, not
+/// 0, and one address, or `wild` unspecified and of `other`'s family. `[::]`
+/// is of both, as Linux binds it dual-stack.
+fn binds_over(wild: SocketAddr, other: SocketAddr) -> bool {
+    let takes = wild.ip() == other.ip()
+        || (wild.ip().is_unspecified() && (wild.is_ipv6() || other.is_ipv4()));
+    wild.port() != 0 && wild.port() == other.port() && takes
+}
+
+/// Binds a UDP socket on `addr`, the node's `id`th.
+pub(crate) async fn bind_socket<N: Net>(
+    net: &N,
+    w: &WebRtcConfig,
+    id: usize,
+    addr: String,
+) -> Result<(UdpIo, UdpTasks<N>), NodeError> {
+    let sock = net
+        .udp_bind(addr.clone())
+        .await
+        .map_err(|e| NodeError::Io(format!("binding the webrtc socket on {addr}: {e}")))?;
+    let addr = net.udp_local_addr(&sock)?;
+    let (send_tx, send_rx) = mpsc::channel(w.udp_send_queue.max(1));
+    let n = w.udp_read_buffers.max(1);
+    let (read_free_tx, free_rx) = mpsc::channel(n);
+    for _ in 0..n {
+        let _ = read_free_tx.try_send(vec![0; w.udp_read_buffer_size.max(1)]);
+    }
+    let (guard, gone) = oneshot::channel::<()>();
+    let io = UdpIo {
+        id,
+        addr,
+        send_tx,
+        read_free_tx,
+        reader: TaskGuard::new(move || drop(guard)),
+    };
+    let tasks = UdpTasks {
+        socket: id,
+        sock: Arc::new(sock),
+        free_rx,
+        send_rx,
+        gone,
+    };
+    Ok((io, tasks))
 }
 
 /// Binds the WebRTC interface's UDP sockets, one per listen address.
@@ -78,11 +208,8 @@ pub(crate) async fn bind_webrtc<N: Net>(
     let mut sockets = Vec::new();
     let mut tasks = Vec::new();
     for (socket, a) in w.listen.iter().enumerate() {
-        let sock = net
-            .udp_bind(a.clone())
-            .await
-            .map_err(|e| NodeError::Io(format!("binding the webrtc socket on {a}: {e}")))?;
-        let addr = net.udp_local_addr(&sock)?;
+        let (io, task) = bind_socket(net, w, socket, a.clone()).await?;
+        let addr = io.addr;
         // str0m matches a datagram's destination against the host
         // candidates, which must be addresses peers can reach.
         if addr.ip().is_unspecified()
@@ -95,23 +222,8 @@ pub(crate) async fn bind_webrtc<N: Net>(
                  webrtc.endpoint.host_ip or public_ip (same address family)"
             )));
         }
-        let (send_tx, send_rx) = mpsc::channel(w.udp_send_queue.max(1));
-        let n = w.udp_read_buffers.max(1);
-        let (read_free_tx, free_rx) = mpsc::channel(n);
-        for _ in 0..n {
-            let _ = read_free_tx.try_send(vec![0; w.udp_read_buffer_size.max(1)]);
-        }
-        sockets.push(UdpIo {
-            addr,
-            send_tx,
-            read_free_tx,
-        });
-        tasks.push(UdpTasks {
-            socket,
-            sock: Arc::new(sock),
-            free_rx,
-            send_rx,
-        });
+        sockets.push(io);
+        tasks.push(task);
     }
     Ok((
         RtcSetup {
@@ -122,11 +234,21 @@ pub(crate) async fn bind_webrtc<N: Net>(
     ))
 }
 
+#[derive(Debug)]
+struct Socket {
+    io: UdpIo,
+    /// It takes no new connections, and goes when none is on it.
+    draining: bool,
+}
+
 /// The str0m endpoint and its sockets, as the node's [`RtcEndpoint`].
 #[derive(Debug)]
 pub(crate) struct NativeRtc {
     ep: WebRtcEndpoint,
-    sockets: Vec<UdpIo>,
+    sockets: Vec<Socket>,
+    /// A change of the listen addresses is in progress, and may keep any
+    /// socket: none is released.
+    changing: bool,
     /// The stamp of the last datagram handled.
     read: Stamp,
 }
@@ -139,8 +261,40 @@ impl NativeRtc {
         }
         NativeRtc {
             ep,
-            sockets: setup.sockets,
+            sockets: setup.sockets.into_iter().map(Socket::new).collect(),
+            changing: false,
             read: Stamp::default(),
+        }
+    }
+
+    fn socket(&self, id: usize) -> Option<&UdpIo> {
+        self.sockets.iter().map(|s| &s.io).find(|s| s.id == id)
+    }
+
+    /// Closes the draining sockets that no connection is on. Returns
+    /// whether there were any.
+    fn release_drained(&mut self) -> bool {
+        if self.changing || !self.sockets.iter().any(|s| s.draining) {
+            return false;
+        }
+        let ep = &mut self.ep;
+        let before = self.sockets.len();
+        self.sockets.retain(|s| {
+            let keep = !s.draining || ep.connections_on(s.io.addr).next().is_some();
+            if !keep {
+                ep.release_local_addr(s.io.addr);
+            }
+            keep
+        });
+        self.sockets.len() != before
+    }
+}
+
+impl Socket {
+    fn new(io: UdpIo) -> Socket {
+        Socket {
+            io,
+            draining: false,
         }
     }
 }
@@ -234,7 +388,8 @@ impl RtcEndpoint for NativeRtc {
     }
 
     /// Hands the endpoint's datagrams to the socket tasks. A full queue
-    /// drops the datagram (UDP; ICE, DTLS and SCTP retransmit).
+    /// drops the datagram (UDP; ICE, DTLS and SCTP retransmit). A drained
+    /// socket goes after the last of its own.
     fn flush(&mut self, metrics: &mut DriverMetrics) -> bool {
         let mut any = false;
         while let Some(t) = self.ep.poll_udp_transmit() {
@@ -243,8 +398,8 @@ impl RtcEndpoint for NativeRtc {
             let sent = self
                 .sockets
                 .iter()
-                .find(|s| s.addr == t.source)
-                .is_some_and(|s| s.send_tx.try_send((t.destination, t.contents)).is_ok());
+                .find(|s| s.io.addr == t.source)
+                .is_some_and(|s| s.io.send_tx.try_send((t.destination, t.contents)).is_ok());
             if sent {
                 metrics.udp_datagrams_written += 1;
                 metrics.udp_bytes_written += len;
@@ -252,7 +407,7 @@ impl RtcEndpoint for NativeRtc {
                 metrics.udp_send_dropped += 1;
             }
         }
-        any
+        any | self.release_drained()
     }
 
     fn write(&mut self, conn: RtcConn, data: &[u8]) -> Result<usize, String> {
@@ -278,7 +433,7 @@ impl RtcEndpoint for NativeRtc {
         data: &[u8],
         metrics: &mut DriverMetrics,
     ) -> bool {
-        let Some(addr) = self.sockets.get(socket).map(|s| s.addr) else {
+        let Some(addr) = self.socket(socket).map(|s| s.addr) else {
             return false;
         };
         self.read = read;
@@ -291,7 +446,7 @@ impl RtcEndpoint for NativeRtc {
     }
 
     fn return_udp_buffer(&mut self, socket: usize, buf: Vec<u8>) {
-        if let Some(s) = self.sockets.get(socket) {
+        if let Some(s) = self.socket(socket) {
             // At most `udp_read_buffers` exist, so the channel has room.
             let _ = s.read_free_tx.try_send(buf);
         }
@@ -299,6 +454,49 @@ impl RtcEndpoint for NativeRtc {
 
     fn set_stun_servers(&mut self, addrs: Vec<SocketAddr>) {
         self.ep.set_stun_servers(addrs);
+    }
+
+    fn begin_listen(&mut self, listen: &[SocketAddr]) -> Result<Vec<SocketAddr>, NodeError> {
+        check_webrtc_listen(listen, self.ep.config().host_ip)
+            .map_err(|e| NodeError::Config(e.to_string()))?;
+        self.changing = true;
+        let bound = |a: &SocketAddr| self.sockets.iter().any(|s| s.io.addr == *a);
+        Ok(listen.iter().filter(|a| !bound(a)).copied().collect())
+    }
+
+    fn listen(&mut self, now: Time, listen: &[SocketAddr], bound: Vec<UdpIo>, old: OldLinks) {
+        self.changing = false;
+        for s in &mut self.sockets {
+            let addr = s.io.addr;
+            s.draining = !listen.contains(&addr);
+            if !s.draining {
+                self.ep.add_local_addr(addr);
+                continue;
+            }
+            self.ep.retire_local_addr(addr);
+            if old == OldLinks::Close {
+                let conns: Vec<ConnId> = self.ep.connections_on(addr).collect();
+                for conn in conns {
+                    self.ep.close(now, conn);
+                }
+            }
+        }
+        for io in bound {
+            self.ep.add_local_addr(io.addr);
+            self.sockets.push(Socket::new(io));
+        }
+    }
+
+    fn cancel_listen(&mut self) {
+        self.changing = false;
+    }
+
+    fn sockets(&self) -> Vec<WebRtcSocket> {
+        let socket = |s: &Socket| WebRtcSocket {
+            addr: s.io.addr,
+            draining: s.draining,
+        };
+        self.sockets.iter().map(socket).collect()
     }
 }
 
@@ -333,9 +531,11 @@ mod tests {
                     ..EndpointConfig::default()
                 },
                 sockets: vec![UdpIo {
+                    id: 0,
                     addr,
                     send_tx,
                     read_free_tx: mpsc::channel(1).0,
+                    reader: TaskGuard::new(|| {}),
                 }],
             };
             End {

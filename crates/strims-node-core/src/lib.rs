@@ -143,8 +143,8 @@ pub use handle::{
 };
 pub use rpc::{PeerRpc, RpcChannel, RpcReader, RpcWriter};
 pub use rtc::{
-    ProxyRtc, RtcCloseReason, RtcCommand, RtcConn, RtcEndpoint, RtcEvent, RtcFactory, RtcInput,
-    RtcSignal,
+    OldLinks, ProxyRtc, RtcCloseReason, RtcCommand, RtcConn, RtcEndpoint, RtcEvent, RtcFactory,
+    RtcInput, RtcSignal, UdpIo, WebRtcSocket,
 };
 pub use state::DialId;
 pub use strims_ppspp_capture::Sample as CaptureSample;
