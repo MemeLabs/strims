@@ -16,7 +16,7 @@ set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 target=aarch64-linux-android
 abi=arm64-v8a
-api=26 # the app's minSdk
+api=28 # the app's minSdk
 
 lib() {
   local out ndk bin env

@@ -93,8 +93,6 @@ checks it.
     then. Make links to share from it.
   - Serve `/api/invite`, which the app asks for an invite's short code
     (Targets, invite shortlinks).
-  - Decide whether the app browses and plays public streams without an
-    account, as the web's watch page does.
 - **The phone's own node** (`crates/strims-mobile`), for a profile with no
   server address.
   - Try it on a phone: sign in, join a network, play a stream, then see its
@@ -106,9 +104,6 @@ checks it.
   - Let the user set the upload cap on a metered network, now 50 kB/s.
   - Cast its streams: serve them on the LAN for as long as a cast lasts.
   - Build it for x86_64, for emulators.
-  - Try it on Android 8, or ask for Android 9: uniffi's Kotlin calls
-    `Reference.reachabilityFence`, public from API 28 on. `lintDebug` fails on
-    it until then.
 - **Reconnecting.** A connection to a server that drops signs the user
   out; dial again and sign in with the stored credentials.
 - **Player.**

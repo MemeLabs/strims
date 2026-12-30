@@ -14,7 +14,7 @@ android {
   compileSdk { version = release(37) { minorApiLevel = 2 } }
   defaultConfig {
     applicationId = "gg.strims.app"
-    minSdk = 26
+    minSdk = 28
     targetSdk = 36
     versionCode = 1
     versionName = "0.1"
