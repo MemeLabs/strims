@@ -17,6 +17,7 @@ import {
 } from "../../apis/strims/chat/v1/chat.pb";
 import { ChatStyles } from "../../contexts/Chat";
 import { createImageObjectURL } from "../../lib/image";
+import { sanitizeSelector } from "./selector";
 
 const toMimeType = (fileType: EmoteFileType): string => {
   switch (fileType) {
@@ -230,30 +231,15 @@ const StyleSheet: React.FC<StyleSheetProps> = ({
       return ({ type }: csstree.CssNode) => type === target;
     };
 
-    const sanitizeSelector = (node: csstree.Selector, name: string) => {
-      const { first } = node.children;
-      if (first.type !== "ClassSelector") {
-        return first.type === "Percentage";
-      }
-      if (first.name !== "this") {
-        return false;
-      }
-
-      first.name = `chat__emote_container--${name}`;
-      node.children.prependList(
-        new csstree.List<csstree.CssNode>().fromArray([
-          csstree.fromPlainObject({
-            type: "IdSelector",
-            name: scope,
-          }),
-          csstree.fromPlainObject({
-            type: "Combinator",
-            name: " ",
-          }),
-        ])
-      );
-      return true;
-    };
+    const sanitizeRule = ({ prelude }: csstree.Rule, name: string) =>
+      prelude.type === "SelectorList" &&
+      prelude.children
+        .toArray()
+        .every(
+          (node) =>
+            node.type === "Selector" &&
+            (node.children.first?.type === "Percentage" || sanitizeSelector(node, scope, name))
+        );
 
     const sanitizeDeclaration = (node: csstree.Declaration, animations: Map<string, string>) => {
       switch (node.property) {
@@ -329,8 +315,8 @@ const StyleSheet: React.FC<StyleSheetProps> = ({
       let ok = true;
       csstree.walk(ast, (node) => {
         switch (node.type) {
-          case "Selector":
-            ok &&= sanitizeSelector(node, name);
+          case "Rule":
+            ok &&= sanitizeRule(node, name);
             break;
           case "Declaration":
             ok &&= sanitizeDeclaration(node, animations);

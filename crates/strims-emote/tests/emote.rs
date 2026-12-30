@@ -18,8 +18,9 @@ use std::sync::{Arc, LazyLock};
 use proptest::prelude::*;
 use strims_base::time::Duration;
 use strims_emote::{
-    Emote, EmoteError, Glyph, Glyphs, Image, Layer, LineMetrics, MAX_IMAGE_SIDE, MAX_MODIFIERS,
-    Modifier, ModifierSource, NoGlyphs, Options, Source, Sprite, Textures, flatten,
+    Beside, Emote, EmoteError, Glyph, Glyphs, Image, Layer, LineMetrics, MAX_IMAGE_SIDE,
+    MAX_MODIFIERS, Modifier, ModifierSource, Neighbors, NoGlyphs, Options, Source, Sprite,
+    Textures, flatten,
 };
 
 struct Sheet {
@@ -57,7 +58,7 @@ static SHEETS: LazyLock<Vec<Sheet>> = LazyLock::new(|| {
                 name: &name,
                 css: &css,
                 assets: &assets,
-                priority: number(&m["priority"]),
+                priority: number(&m["priority"]).into(),
                 extra_wraps: number(&m["extra_wraps"]),
                 order,
             })
@@ -125,6 +126,7 @@ fn still(modifiers: &str, options: Options) -> Emote {
         },
         &named(modifiers),
         options,
+        Neighbors::default(),
     )
     .unwrap()
 }
@@ -140,6 +142,7 @@ fn sprite(modifiers: &str, options: Options) -> Emote {
         },
         &named(modifiers),
         options,
+        Neighbors::default(),
     )
     .unwrap()
 }
@@ -324,7 +327,7 @@ fn filmed(png: &[u8], css: &str, redraw_interval: Duration) -> Emote {
         redraw_interval,
         ..Options::default()
     };
-    Emote::new(source, &[modifier], options).unwrap()
+    Emote::new(source, &[modifier], options, Neighbors::default()).unwrap()
 }
 
 #[test]
@@ -450,7 +453,13 @@ fn a_layer_holds_only_what_shows_of_the_widest_sheet() {
         }),
     };
     for modifiers in ["", "wide", "love"] {
-        let mut emote = Emote::new(source.clone(), &named(modifiers), FOREVER).unwrap();
+        let mut emote = Emote::new(
+            source.clone(),
+            &named(modifiers),
+            FOREVER,
+            Neighbors::default(),
+        )
+        .unwrap();
         for ms in [0, 5000, 9999] {
             for layer in at(&mut emote, ms) {
                 let texture = &layer.texture;
@@ -459,6 +468,64 @@ fn a_layer_holds_only_what_shows_of_the_widest_sheet() {
         }
     }
     assert!(Image::from_rgba(MAX_IMAGE_SIDE + 1, 1, vec![0; 4 * 65537]).is_err());
+}
+
+/// How far an emote's first layer is from its box, under its modifiers and its neighbours'.
+fn placed(modifiers: &[Arc<Modifier>], before: Beside<'_>, after: Beside<'_>) -> (f32, f32) {
+    let source = Source {
+        name: "Here",
+        images: vec![(image(30, 30), 1.0)],
+        sprite: None,
+    };
+    let neighbors = Neighbors { before, after };
+    let mut emote = Emote::new(source, modifiers, FOREVER, neighbors).unwrap();
+    let (bounds, picture) = (at(&mut emote, 0)[0].bounds(), emote.layout().picture);
+    (bounds.x - picture.x, bounds.y - picture.y)
+}
+
+#[test]
+fn an_emote_styles_the_one_beside_it() {
+    let shove = [modifier(
+        "shove",
+        ".this + .chat__emote { transform: translate(5px, 0) }
+         .this + .chat__emote_container > .chat__emote--Here { transform: translate(6px, 0) }
+         .chat__emote:has(+ .this) { transform: translate(0, 7px) }
+         .chat__emote:has(+ .this:hover) { transform: translate(0, 8px) }
+         .chat__user:has(+ .this) + .this { transform: translate(9px, 9px) }",
+        3,
+    )];
+    let beside = |modifiers, hover| Beside::Emote {
+        name: "Shover",
+        animated: false,
+        modifiers,
+        options: Options { hover, ..FOREVER },
+    };
+    let nothing = Beside::Nothing;
+    let still = [modifier("still", "", 1)];
+    assert_eq!(placed(&[], nothing, nothing), (0.0, 0.0));
+    assert_eq!(placed(&[], beside(&shove, false), nothing), (5.0, 0.0));
+    assert_eq!(placed(&still, beside(&shove, false), nothing), (6.0, 0.0));
+    assert_eq!(placed(&[], nothing, beside(&shove, false)), (0.0, 7.0));
+    assert_eq!(placed(&[], nothing, beside(&shove, true)), (0.0, 8.0));
+    assert_eq!(placed(&still, nothing, beside(&shove, false)), (0.0, 0.0));
+    let user = Beside::Element(&["chat__user"]);
+    assert_eq!(placed(&shove, user, nothing), (9.0, 9.0));
+    assert_eq!(placed(&shove, nothing, user), (0.0, 0.0));
+    // Beside itself, its sheet counts once.
+    assert_eq!(placed(&shove, beside(&shove, false), nothing), (6.0, 0.0));
+}
+
+#[test]
+fn an_emotes_own_css_goes_around_its_modifiers() {
+    let own =
+        |id, css| Arc::new(Modifier::for_emote(id, css, &BTreeMap::new(), 0, 1000 + id).unwrap());
+    let turn = modifier("turn", ".this { transform: translate(10px, 0) }", 0);
+    let grow = own(7, ".this { transform: scale(2); transform-origin: 0 0 }");
+    assert_eq!(grow.name(), "css_7");
+    for modifiers in [[grow.clone(), turn.clone()], [turn, grow]] {
+        let nothing = Beside::Nothing;
+        assert_eq!(placed(&modifiers, nothing, nothing), (20.0, 0.0));
+    }
 }
 
 #[test]
@@ -507,6 +574,7 @@ fn emotes_are_bounded() {
             },
             modifiers,
             Options::default(),
+            Neighbors::default(),
         )
         .map(|_| ())
         .unwrap_err()
@@ -575,7 +643,7 @@ fn survive(css: &str, ms: i64, scale: f32) {
             images: vec![(image(24, 12), 1.0)],
             sprite,
         };
-        let mut emote = Emote::new(source, &modifiers, FOREVER).unwrap();
+        let mut emote = Emote::new(source, &modifiers, FOREVER, Neighbors::default()).unwrap();
         let time = Duration::from_millis(ms);
         let layers = emote.layers(
             time,
@@ -596,7 +664,7 @@ fn the_last_rule_counts() {
             images: vec![(image(24, 24), 1.0)],
             sprite: None,
         };
-        let mut emote = Emote::new(source, modifiers, FOREVER).unwrap();
+        let mut emote = Emote::new(source, modifiers, FOREVER, Neighbors::default()).unwrap();
         emote.layers(Duration::ZERO, 1.0, &mut Textures::new(), &mut NoGlyphs)[0].opacity
     };
     let last = ".this .chat__emote { opacity: 0.25 } .this .chat__emote { opacity: 0.5 }";
@@ -627,7 +695,7 @@ fn a_frame_has_a_budget() {
         images: vec![(image(24, 24), 1.0)],
         sprite: None,
     };
-    let mut emote = Emote::new(source, &modifiers, FOREVER).unwrap();
+    let mut emote = Emote::new(source, &modifiers, FOREVER, Neighbors::default()).unwrap();
     at(&mut emote, 0);
     assert_eq!(emote.textures_drawn(), 0);
 
@@ -637,7 +705,7 @@ fn a_frame_has_a_budget() {
         images: vec![(image(512, 512), 4.0)],
         sprite: None,
     };
-    let mut emote = Emote::new(source, &named("gold:wide"), FOREVER).unwrap();
+    let mut emote = Emote::new(source, &named("gold:wide"), FOREVER, Neighbors::default()).unwrap();
     let layers = emote.layers(Duration::ZERO, 3.0, &mut Textures::new(), &mut NoGlyphs);
     assert_eq!(layers.len(), 1);
 }
@@ -783,6 +851,27 @@ proptest! {
     fn any_text_is_survived(css in "[.@{}():;,'\"a-z0-9%#/* -]{0,80}", ms in 0i64..9999) {
         survive(&css, ms, 1.0);
         survive(&format!(".this {{ {css} }}"), ms, 1.0);
+    }
+
+    #[test]
+    fn any_selector_is_survived(
+        parts in prop::collection::vec(prop::sample::select(vec![
+            ".this", ".chat__emote", ".chat__emote_container", "*", ":hover", "::before", " ", ">", "+", "~", ",",
+            ":not(", ":has(", ":is(", ":has(+ .this", ")", ")", "#a", "[a]",
+        ]), 0..16),
+        before in any::<bool>(),
+    ) {
+        let css = format!("{} {{ opacity: 0.5 }}", parts.concat());
+        for css in [css.clone(), format!(".this{css}")] {
+            survive(&css, 0, 1.0);
+            let Ok(m) = Modifier::parse(ModifierSource {
+                name: "m", css: &css, assets: &BTreeMap::new(), priority: 0, extra_wraps: 1, order: 0,
+            }) else { continue };
+            let m = [Arc::new(m)];
+            let beside = Beside::Emote { name: "B", animated: before, modifiers: &m, options: FOREVER };
+            placed(&[], beside, beside);
+            placed(&m, beside, Beside::Nothing);
+        }
     }
 
     #[test]

@@ -26,7 +26,7 @@ pub enum SheetError {
     TooLong,
     #[error("the style sheet has too many rules or tokens, or nests too deeply")]
     TooComplex,
-    #[error("a selector doesn't start with .this")]
+    #[error("a selector selects more than .this, what's in it and what's beside it")]
     Selector,
     #[error("position is neither relative nor absolute")]
     Position,
@@ -174,13 +174,27 @@ pub fn split<'a>(toks: &'a [Tok], at: &'a Tok) -> impl Iterator<Item = &'a [Tok]
 
 #[derive(Clone, Debug, PartialEq)]
 enum Simple {
+    Any,
     Class(Arc<str>),
     Hover,
-    Not(Vec<Compound>),
+    Not(Vec<Complex>),
+    /// Each starts with how it's joined to the element that has it.
+    Has(Vec<Complex>),
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Compound(Vec<Simple>);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Joint {
+    Inside,
+    Child,
+    Next,
+}
+
+/// Compounds from the left, each with how it's joined to what's before it.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Complex(Vec<(Joint, Compound)>);
 
 /// Which box of an element a rule styles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -195,60 +209,138 @@ pub type Specificity = (u16, u16, u16);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Selector {
-    /// Rightmost first; `true` where the next one to the left is the parent
-    /// and not any ancestor.
-    compounds: Vec<(Compound, bool)>,
+    complex: Complex,
     pub part: Part,
     pub specificity: Specificity,
 }
 
 /// What a selector can tell about an element.
+#[derive(Clone, Debug)]
 pub struct Element {
     pub classes: Vec<Arc<str>>,
     pub hover: bool,
 }
 
+/// An emote's elements, outermost first, between those of what's before it
+/// and of what's after it.
+#[derive(Clone, Debug, Default)]
+pub struct Family(pub [Vec<Element>; 3]);
+
+/// Some of a family: a bit for each element of each chain. Chains are shorter
+/// than that: crate::MAX_WRAPS.
+type Set = [u64; 3];
+
+fn both([a, b, c]: Set, [x, y, z]: Set) -> Set {
+    [a & x, b & y, c & z]
+}
+
+impl Family {
+    fn find(&self, is: impl Fn(&Element) -> bool) -> Set {
+        self.0.each_ref().map(|chain| {
+            chain
+                .iter()
+                .take(64)
+                .enumerate()
+                .fold(0, |set, (i, e)| set | u64::from(is(e)) << i)
+        })
+    }
+}
+
+impl Joint {
+    /// What is so joined to one of `set`.
+    fn onwards(self, set: Set) -> Set {
+        match self {
+            Joint::Inside => set.map(|s| match s {
+                0 => 0,
+                s => u64::MAX << s.trailing_zeros() << 1,
+            }),
+            Joint::Child => set.map(|s| s << 1),
+            Joint::Next => [0, set[0] & 1, set[1] & 1],
+        }
+    }
+
+    /// What one of `set` is so joined to.
+    fn back(self, set: Set) -> Set {
+        match self {
+            Joint::Inside => set.map(|s| match s {
+                0 => 0,
+                s => (1 << s.ilog2()) - 1,
+            }),
+            Joint::Child => set.map(|s| s >> 1),
+            Joint::Next => [set[1] & 1, set[2] & 1, 0],
+        }
+    }
+}
+
 impl Compound {
-    fn matches(&self, e: &Element) -> bool {
-        self.0.iter().all(|s| match s {
-            Simple::Class(c) => e.classes.contains(c),
-            Simple::Hover => e.hover,
-            Simple::Not(list) => !list.iter().any(|c| c.matches(e)),
+    fn find(&self, family: &Family) -> Set {
+        self.0.iter().fold(family.find(|_| true), |set, s| {
+            let any = |list: &[Complex], of: fn(&Complex, &Family) -> Set| {
+                list.iter().fold(Set::default(), |[a, b, c], one| {
+                    let [x, y, z] = of(one, family);
+                    [a | x, b | y, c | z]
+                })
+            };
+            both(
+                set,
+                match s {
+                    Simple::Any => return set,
+                    Simple::Class(c) => family.find(|e| e.classes.contains(c)),
+                    Simple::Hover => family.find(|e| e.hover),
+                    Simple::Not(list) => any(list, Complex::find).map(|s| !s),
+                    Simple::Has(list) => any(list, Complex::held),
+                },
+            )
         })
     }
 
     fn classes(&self) -> u16 {
         self.0.iter().fold(0u16, |n, s| {
             n.saturating_add(match s {
+                Simple::Any => 0,
                 Simple::Class(_) | Simple::Hover => 1,
-                Simple::Not(list) => list.iter().map(Compound::classes).max().unwrap_or(0),
+                Simple::Not(list) | Simple::Has(list) => {
+                    list.iter().map(Complex::classes).max().unwrap_or(0)
+                }
             })
         })
     }
 }
 
-impl Selector {
-    /// Whether the innermost of `path`, outermost first, is selected.
-    pub fn matches(&self, path: &[Element]) -> bool {
-        fn go(compounds: &[(Compound, bool)], path: &[Element]) -> bool {
-            let (Some(((compound, child), rest)), Some((e, up))) =
-                (compounds.split_first(), path.split_last())
-            else {
-                return false;
-            };
-            if !compound.matches(e) {
-                return false;
-            }
-            match rest.is_empty() {
-                true => true,
-                false if *child => go(rest, up),
-                false => (1..=up.len())
-                    .rev()
-                    .any(|n| up.get(..n).is_some_and(|p| go(rest, p))),
-            }
+impl Complex {
+    /// The elements selected.
+    fn find(&self, family: &Family) -> Set {
+        let mut before: Option<Set> = None;
+        for (joint, compound) in &self.0 {
+            let here = compound.find(family);
+            before = Some(before.map_or(here, |set| both(here, joint.onwards(set))));
         }
-        // Compounds times ancestors is small: both are capped.
-        go(&self.compounds, path)
+        before.unwrap_or_default()
+    }
+
+    /// The elements that have one selected.
+    fn held(&self, family: &Family) -> Set {
+        self.0
+            .iter()
+            .rev()
+            .fold([u64::MAX; 3], |after, (joint, compound)| {
+                joint.back(both(compound.find(family), after))
+            })
+    }
+
+    fn classes(&self) -> u16 {
+        self.0
+            .iter()
+            .fold(0u16, |n, (_, c)| n.saturating_add(c.classes()))
+    }
+}
+
+impl Selector {
+    /// Which of the emote's own elements are selected, a bit for each from
+    /// the outermost.
+    pub fn find(&self, family: &Family) -> u64 {
+        let [_, own, _] = self.complex.find(family);
+        own
     }
 }
 
@@ -257,23 +349,32 @@ const MAX_COMPOUNDS: usize = 6;
 
 /// How a sheet's selectors are read.
 enum Scope<'a> {
-    /// They start with `.this`, which stands for the class.
+    /// `.this` stands for the class.
     This(&'a Arc<str>),
     /// The built-in sheet's: as written.
     Global,
 }
 
-fn compound(
-    toks: &[Tok],
-    scope: &Scope<'_>,
-    depth: usize,
-) -> Result<Option<(Compound, Part)>, SheetError> {
+/// Where a selector is written.
+#[derive(Clone, Copy, PartialEq)]
+enum Within {
+    Rule,
+    Not,
+    Has,
+}
+
+fn compound(toks: &[Tok], scope: &Scope<'_>, within: Within) -> Option<(Compound, Part)> {
     let mut out = Compound::default();
     let mut part = Part::Element;
+    let mut toks = toks;
+    if let [Tok::Delim('*'), rest @ ..] = toks {
+        out.0.push(Simple::Any);
+        toks = rest;
+    }
     let mut it = toks.iter();
     while let Some(t) = it.next() {
         if part != Part::Element {
-            return Ok(None);
+            return None;
         }
         match (t, it.next()) {
             (Tok::Delim('.'), Some(Tok::Ident(name))) => match scope {
@@ -286,29 +387,36 @@ fn compound(
                 "hover" => out.0.push(Simple::Hover),
                 "before" => part = Part::Before,
                 "after" => part = Part::After,
-                _ => return Ok(None),
+                _ => return None,
             },
             (Tok::Colon, Some(Tok::Colon)) => match it.next().and_then(Tok::ident) {
                 Some("before") => part = Part::Before,
                 Some("after") => part = Part::After,
-                _ => return Ok(None),
+                _ => return None,
             },
-            (Tok::Colon, Some(Tok::Func(name, args))) if &**name == "not" && depth == 0 => {
-                let mut list = Vec::new();
-                for arg in split(args, &Tok::Comma) {
-                    let arg = trim(arg);
-                    check_scope(arg, scope)?;
-                    match compound(arg, scope, depth + 1)? {
-                        Some((c, Part::Element)) if !c.0.is_empty() => list.push(c),
-                        _ => return Ok(None),
-                    }
-                }
-                out.0.push(Simple::Not(list));
+            (Tok::Colon, Some(Tok::Func(name, args))) => {
+                let inside = match &**name {
+                    "not" if within == Within::Has => Within::Has,
+                    "not" => Within::Not,
+                    "has" if within != Within::Has => Within::Has,
+                    _ => return None,
+                };
+                let relative = &**name == "has";
+                let list: Option<Vec<Complex>> = split(args, &Tok::Comma)
+                    .map(|arg| match complex(arg, scope, inside, relative)? {
+                        (c, Part::Element) => Some(c),
+                        _ => None,
+                    })
+                    .collect();
+                out.0.push(match relative {
+                    true => Simple::Has(list?),
+                    false => Simple::Not(list?),
+                });
             }
-            _ => return Ok(None),
+            _ => return None,
         }
     }
-    Ok(Some((out, part)))
+    (!out.0.is_empty()).then_some((out, part))
 }
 
 fn trim(mut toks: &[Tok]) -> &[Tok] {
@@ -321,63 +429,103 @@ fn trim(mut toks: &[Tok]) -> &[Tok] {
     toks
 }
 
-/// Refuses a selector whose first part isn't `.this`.
-fn check_scope(toks: &[Tok], scope: &Scope<'_>) -> Result<(), SheetError> {
-    match (scope, toks) {
-        (Scope::Global, _) => Ok(()),
-        (Scope::This(_), [Tok::Delim('.'), Tok::Ident(name), ..]) if &**name == "this" => Ok(()),
-        _ => Err(SheetError::Selector),
+/// None for one this crate doesn't support.
+fn complex(
+    toks: &[Tok],
+    scope: &Scope<'_>,
+    within: Within,
+    relative: bool,
+) -> Option<(Complex, Part)> {
+    let mut out = Complex::default();
+    let mut part = Part::Element;
+    let mut rest = trim(toks);
+    loop {
+        let joint = match rest.split_first() {
+            Some((Tok::Delim('>'), after)) => {
+                rest = after;
+                Some(Joint::Child)
+            }
+            Some((Tok::Delim('+'), after)) => {
+                rest = after;
+                Some(Joint::Next)
+            }
+            _ => None,
+        };
+        if out.0.is_empty() && joint.is_some() && !relative {
+            return None;
+        }
+        rest = trim(rest);
+        let end = rest
+            .iter()
+            .position(|t| matches!(t, Tok::Ws | Tok::Delim('>' | '+')))
+            .unwrap_or(rest.len());
+        let (head, after) = rest.split_at_checked(end)?;
+        if part != Part::Element || out.0.len() == MAX_COMPOUNDS {
+            return None;
+        }
+        let (c, p) = compound(head, scope, within)?;
+        part = p;
+        out.0.push((joint.unwrap_or(Joint::Inside), c));
+        rest = trim(after);
+        if rest.is_empty() {
+            return Some((out, part));
+        }
     }
+}
+
+fn starts_with_this(toks: &[Tok]) -> bool {
+    matches!(trim(toks), [Tok::Delim('.'), Tok::Ident(name), ..] if &**name == "this")
+}
+
+/// Every selector given to a pseudo-class in `toks`, with its name.
+fn nested(toks: &[Tok]) -> impl Iterator<Item = (&str, &[Tok])> {
+    toks.windows(2).filter_map(|pair| match pair {
+        [Tok::Colon, Tok::Func(name, args)] => Some((&**name, args.as_slice())),
+        _ => None,
+    })
+}
+
+/// As src/components/Chat/selector.ts.
+fn allowed(toks: &[Tok]) -> bool {
+    let each = |args: &[Tok], ok: &dyn Fn(&[Tok]) -> bool| split(args, &Tok::Comma).all(ok);
+    !toks.contains(&Tok::Delim('~'))
+        && nested(toks).all(|(name, args)| match name {
+            "not" | "has" => each(args, &allowed),
+            "is" | "where" | "matches" | "-webkit-any" | "-moz-any" => {
+                each(args, &|arg| starts_with_this(arg) && allowed(arg))
+            }
+            _ => true,
+        })
+}
+
+/// Whether `toks` only selects where a `.this` is: on, in or right after one,
+/// or right before one.
+fn tied(toks: &[Tok]) -> bool {
+    let before_this = |arg: &[Tok]| match trim(arg) {
+        [Tok::Delim('+'), rest @ ..] => starts_with_this(rest),
+        _ => false,
+    };
+    starts_with_this(toks)
+        || nested(toks)
+            .any(|(name, args)| name == "has" && split(args, &Tok::Comma).all(before_this))
 }
 
 /// A selector, or none for one this crate doesn't support.
 fn selector(toks: &[Tok], scope: &Scope<'_>) -> Result<Option<Selector>, SheetError> {
-    let toks = trim(toks);
-    check_scope(toks, scope)?;
-    let mut parts = Vec::new();
-    let mut start = 0;
-    let mut child = false;
-    let mut i = 0;
-    while let Some(t) = toks.get(i) {
-        if !matches!(t, Tok::Ws | Tok::Delim('>')) {
-            i += 1;
-            continue;
-        }
-        parts.push((toks.get(start..i).unwrap_or_default(), child));
-        child = false;
-        while let Some(t @ (Tok::Ws | Tok::Delim('>'))) = toks.get(i) {
-            child |= *t != Tok::Ws;
-            i += 1;
-        }
-        start = i;
+    let scoped = matches!(scope, Scope::This(_));
+    if scoped && !(tied(toks) && allowed(toks)) {
+        return Err(SheetError::Selector);
     }
-    parts.push((toks.get(start..).unwrap_or_default(), child));
-    if parts.len() > MAX_COMPOUNDS {
+    let Some((complex, part)) = complex(toks, scope, Within::Rule, false) else {
         return Ok(None);
-    }
-    let last = parts.len() - 1;
-    let mut compounds = Vec::new();
-    let mut part = Part::Element;
-    for (i, (toks, child)) in parts.into_iter().enumerate() {
-        match compound(toks, scope, 0)? {
-            Some((c, p)) if !c.0.is_empty() && (p == Part::Element || i == last) => {
-                part = p;
-                compounds.push((c, child));
-            }
-            _ => return Ok(None),
-        }
-    }
-    compounds.reverse();
-    let classes = compounds
-        .iter()
-        .fold(0u16, |n, (c, _)| n.saturating_add(c.classes()));
+    };
     let specificity = (
-        matches!(scope, Scope::This(_)).into(),
-        classes,
+        scoped.into(),
+        complex.classes(),
         (part != Part::Element).into(),
     );
     Ok(Some(Selector {
-        compounds,
+        complex,
         part,
         specificity,
     }))

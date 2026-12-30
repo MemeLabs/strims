@@ -41,7 +41,6 @@ fn sheets_the_web_refuses_are_refused() {
         "* { color: red }",
         "#chat .this { color: red }",
         ":hover.this { color: red }",
-        ".this:not(.other) { color: red }",
         "@keyframes a { from { top: 0 } to { top: 1px } }",
     ] {
         assert_eq!(read(css).unwrap_err(), SheetError::Selector, "{css}");
@@ -85,34 +84,97 @@ fn sheets_are_bounded() {
     );
 }
 
+fn select(css: &str) -> Selector {
+    let mut rules = read(&format!("{css} {{}}")).unwrap().rules;
+    assert_eq!(rules.len(), 1, "{css}");
+    rules.remove(0).selectors.remove(0)
+}
+
 #[test]
 fn selectors_match_and_weigh_as_in_css() {
-    let select = |css: &str| {
-        read(&format!("{css} {{}}"))
-            .unwrap()
-            .rules
-            .remove(0)
-            .selectors
-            .remove(0)
-    };
-    let tree = path(&["m root", "x", "chat__emote y"]);
-    for (css, hit, specificity) in [
-        (".this .y", true, (1, 2, 0)),
-        (".this > .y", false, (1, 2, 0)),
-        (".this > .x > .y", true, (1, 3, 0)),
-        (".this.root .y", true, (1, 3, 0)),
-        (".this .y.z", false, (1, 3, 0)),
-        (".this .y:hover", false, (1, 3, 0)),
-        (".this .y::after", true, (1, 2, 1)),
-        (".this", false, (1, 1, 0)),
+    let mut own = path(&["m root", "x", "chat__emote y"]);
+    own[1].hover = true;
+    let family = Family([path(&["b root", "b2", "z"]), own, path(&["a root", "a2 z"])]);
+    // Which of the emote's own elements, from the outermost.
+    for (css, hits, specificity) in [
+        (".this", 0b001, (1, 1, 0)),
+        (".this .y", 0b100, (1, 2, 0)),
+        (".this *", 0b110, (1, 1, 0)),
+        (".this > .y", 0, (1, 2, 0)),
+        (".this > .x > .y", 0b100, (1, 3, 0)),
+        (".this.root .y", 0b100, (1, 3, 0)),
+        (".this .y.z", 0, (1, 3, 0)),
+        (".this .y:hover", 0, (1, 3, 0)),
+        (".this :hover .y", 0b100, (1, 3, 0)),
+        (".this .y::after", 0b100, (1, 2, 1)),
+        (".this:not(.x)", 0b001, (1, 2, 0)),
+        (".this :not(.x, .x .q.q)", 0b100, (1, 4, 0)),
+        (".this :not(.this .x)", 0b100, (1, 3, 0)),
+        (".this :not(.this > .y)", 0b110, (1, 3, 0)),
+        (".this:has(.y)", 0b001, (1, 2, 0)),
+        (".this:has(> .y)", 0, (1, 2, 0)),
+        (".this:has(> .x > .y, .nowhere)", 0b001, (1, 3, 0)),
+        (".this:has(.b)", 0, (1, 2, 0)),
+        (".this:has(+ .a)", 0b001, (1, 2, 0)),
+        (".this:has(+ .a .z)", 0b001, (1, 3, 0)),
+        (".this:has(+ .b)", 0, (1, 2, 0)),
+        (".this:not(:has(+ .a))", 0, (1, 2, 0)),
+        (".this :has(+ .a)", 0, (1, 2, 0)),
+        (".this :has(+ .a2)", 0, (1, 2, 0)),
+        (".this + .root", 0, (1, 2, 0)),
+        (".b + .root:has(+ .this)", 0, (1, 3, 0)),
     ] {
         let s = select(css);
         assert_eq!(
-            (s.matches(&tree), s.specificity),
-            (hit, specificity),
+            (s.find(&family), s.specificity),
+            (hits, specificity),
             "{css}"
         );
     }
+    // The same family from the elements either side.
+    let Family([before, own, after]) = family;
+    for (css, first, last) in [
+        (".this + .a", 0, 0b01),
+        (".this + .a .z", 0, 0b10),
+        (".this .y + .a", 0, 0),
+        (".b:has(+ .this)", 0b001, 0),
+        (".b:has(+ .this .y) .z", 0b100, 0),
+        (".b:has(+ .this + .a)", 0, 0),
+        ("*:has(+ .this)", 0b001, 0),
+        (".root:has(+ .this)", 0b001, 0),
+    ] {
+        let s = select(css);
+        let to_first = Family([Vec::new(), before.clone(), own.clone()]);
+        let to_last = Family([own.clone(), after.clone(), Vec::new()]);
+        assert_eq!(
+            (s.find(&to_first), s.find(&to_last)),
+            (first, last),
+            "{css}"
+        );
+    }
+}
+
+#[test]
+fn selectors_are_the_webs() {
+    let list: BTreeMap<String, Vec<String>> =
+        serde_json::from_str(include_str!("../tests/data/selectors.json")).unwrap();
+    for css in &list["accepted"] {
+        assert!(read(&format!("{css} {{}}")).is_ok(), "{css}");
+    }
+    for css in &list["refused"] {
+        let refused = read(&format!("{css} {{}}")).unwrap_err();
+        assert_eq!(refused, SheetError::Selector, "{css}");
+    }
+}
+
+#[test]
+fn a_long_selector_costs_no_more_than_its_length() {
+    // Every way to place five ancestors among sixty would never end.
+    let deep = Family([Vec::new(), path(&["m"; 60]), Vec::new()]);
+    let sheet = read(&".this .this .this .this .nowhere .this {}".repeat(MAX_RULES)).unwrap();
+    let nested = select(".this:has(.this:not(.this .this .this .this .nowhere .this) .nowhere)");
+    assert_eq!(nested.find(&deep), 0);
+    assert!(sheet.rules.iter().all(|r| r.selectors[0].find(&deep) == 0));
 }
 
 #[test]

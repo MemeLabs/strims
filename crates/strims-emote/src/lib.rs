@@ -23,8 +23,9 @@ mod value;
 
 pub use css::{MAX_CSS_BYTES, MAX_RULES, SheetError};
 pub use emote::{
-    Emote, EmoteError, Glyph, Glyphs, Layer, Layout, LineMetrics, MAX_EMOTE_SIDE, MAX_MODIFIERS,
-    MAX_WRAPS, Modifier, ModifierSource, NoGlyphs, Options, Source, Sprite, flatten,
+    Beside, Emote, EmoteError, Glyph, Glyphs, Layer, Layout, LineMetrics, MAX_EMOTE_SIDE,
+    MAX_MODIFIERS, MAX_WRAPS, Modifier, ModifierSource, Neighbors, NoGlyphs, Options, Source,
+    Sprite, flatten,
 };
 pub use geom::{Matrix, Point, Polygon, Rect};
 pub use image::{

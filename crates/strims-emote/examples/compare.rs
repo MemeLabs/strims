@@ -32,8 +32,8 @@ use std::time::Instant;
 use prost::Message;
 use strims_base::time::Duration;
 use strims_emote::{
-    Emote, Glyph, Glyphs, Image, LineMetrics, Modifier, ModifierSource, NoGlyphs, Options, Source,
-    Sprite, Textures, flatten,
+    Emote, Glyph, Glyphs, Image, LineMetrics, Modifier, ModifierSource, Neighbors, NoGlyphs,
+    Options, Source, Sprite, Textures, flatten,
 };
 use strims_proto::chat::v1 as chat;
 use strims_proto::chat::v1::emote_effect::Effect;
@@ -135,7 +135,7 @@ impl Room {
                 name: &m.name,
                 css: &sheet.css,
                 assets: &assets,
-                priority: m.priority,
+                priority: m.priority.into(),
                 extra_wraps: m.extra_wrap_count,
                 order,
             });
@@ -197,6 +197,7 @@ impl Room {
             },
             &modifiers,
             options,
+            Neighbors::default(),
         )
         .unwrap()
     }
@@ -414,8 +415,13 @@ fn cases(dir: &Path) {
                     images: vec![(read("emote.png"), 1.0)],
                     sprite: None,
                 };
-                let mut emote =
-                    Emote::new(source, &[Arc::new(modifier)], Options::default()).unwrap();
+                let mut emote = Emote::new(
+                    source,
+                    &[Arc::new(modifier)],
+                    Options::default(),
+                    Neighbors::default(),
+                )
+                .unwrap();
                 let s = scale as f32;
                 let layers = emote.layers(Duration::ZERO, s, &mut Textures::new(), &mut NoGlyphs);
                 let own = flatten(&layers, -60.0 * s, -60.0 * s, side, side).unwrap();

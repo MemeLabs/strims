@@ -4,23 +4,19 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 use super::*;
-use crate::css::{Element, Part, Sheet};
-use crate::style::compute;
+use crate::css::{Element, Family, Part, Sheet};
+use crate::style::{Sheets, compute};
 use crate::value::{Len, Transform};
 
 fn computed(css: &str) -> Computed {
     let class = "m".into();
     let sheet = Sheet::scoped(css, &class, &Default::default()).unwrap();
-    compute(
-        &[&sheet],
-        &[Element {
-            classes: vec![class],
-            hover: false,
-        }],
-        Part::Element,
-        None,
-        &[],
-    )
+    let one = vec![Element {
+        classes: vec![class],
+        hover: false,
+    }];
+    let family = Family([Vec::new(), one, Vec::new()]);
+    compute(&Sheets::new([&sheet], &family), 0, Part::Element, None, &[])
 }
 
 fn left(css: &str) -> impl Fn(Ms) -> f32 + use<> {

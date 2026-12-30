@@ -12,7 +12,8 @@ use std::sync::{Arc, LazyLock};
 use proptest::prelude::*;
 use strims_base::time::Duration;
 use strims_emote::{
-    Emote, Image, Modifier, ModifierSource, NoGlyphs, Options, Source, Sprite, Textures, flatten,
+    Emote, Image, Modifier, ModifierSource, Neighbors, NoGlyphs, Options, Source, Sprite, Textures,
+    flatten,
 };
 
 const SIDE: u32 = 24;
@@ -149,7 +150,7 @@ impl Stack {
             hover: true,
             ..Options::default()
         };
-        Emote::new(source, modifiers, options).unwrap()
+        Emote::new(source, modifiers, options, Neighbors::default()).unwrap()
     }
 }
 

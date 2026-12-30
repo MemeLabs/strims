@@ -10,12 +10,12 @@ use strims_base::time::Duration;
 use tiny_skia::{BlendMode, Pixmap};
 
 use crate::anim::Ms;
-use crate::css::{Element, Part, Sheet, SheetError, Specificity, Tok};
+use crate::css::{Element, Family, Part, Sheet, SheetError, Specificity, Tok};
 use crate::geom::{Matrix, Polygon, Rect};
 use crate::image::{Image, ImageSet, Texture, Textures};
 use crate::raster::{Cache, Rasterizer, paint};
 use crate::scene::{Boxed, Node, Painter, View, layout};
-use crate::style::{Computed, compute, custom};
+use crate::style::{Computed, Sheets, compute, custom};
 use crate::value::Decl;
 
 /// The most elements an emote is wrapped in.
@@ -38,7 +38,7 @@ pub struct ModifierSource<'a> {
     /// The style sheet's images by name.
     pub assets: &'a BTreeMap<String, Image>,
     /// The higher, the nearer the emote.
-    pub priority: u32,
+    pub priority: i64,
     pub extra_wraps: u32,
     /// Its place among the room's modifiers. Of two modifiers' rules that
     /// weigh the same, the later modifier's counts, whichever is typed first.
@@ -50,14 +50,14 @@ pub struct ModifierSource<'a> {
 pub struct Modifier {
     name: String,
     order: u64,
-    priority: u32,
+    priority: i64,
     extra_wraps: u32,
     sheet: Sheet,
 }
 
 impl Modifier {
     /// Reads a modifier's CSS under the web's rules: every selector starts
-    /// with `.this`, boxes are positioned relative or absolute, and every
+    /// with `.this` or holds `:has(+ .this)`, boxes are positioned relative or absolute, and every
     /// image is one of the assets. A sheet that breaks one is refused whole.
     pub fn parse(source: ModifierSource<'_>) -> Result<Modifier, SheetError> {
         let ModifierSource {
@@ -76,6 +76,27 @@ impl Modifier {
             priority,
             extra_wraps,
             sheet,
+        })
+    }
+
+    /// Reads an emote's own CSS, of the emote with this id in its room. It goes
+    /// in the emote's modifiers, all around the others. Its `order` is after
+    /// every modifier of the room, by the emotes' names; an emote's default
+    /// modifiers go before those typed.
+    pub fn for_emote(
+        id: u64,
+        css: &str,
+        assets: &BTreeMap<String, Image>,
+        extra_wraps: u32,
+        order: u64,
+    ) -> Result<Modifier, SheetError> {
+        Modifier::parse(ModifierSource {
+            name: &format!("css_{id}"),
+            css,
+            assets,
+            priority: -1,
+            extra_wraps,
+            order,
         })
     }
 
@@ -120,6 +141,31 @@ pub struct Options {
     /// The least time between two versions of a picture whose pixels change,
     /// which costs far more than moving it.
     pub redraw_interval: Duration,
+}
+
+/// What is right beside an emote in its line, text aside.
+#[derive(Clone, Copy, Debug, Default)]
+pub enum Beside<'a> {
+    #[default]
+    Nothing,
+    /// Another emote, shown by the same rules as [`Emote::new`]'s.
+    Emote {
+        name: &'a str,
+        /// Whether it has a [`Sprite`].
+        animated: bool,
+        modifiers: &'a [Arc<Modifier>],
+        options: Options,
+    },
+    /// Any other element, by its classes on the web.
+    Element(&'a [&'a str]),
+}
+
+/// What is beside an emote, which its modifiers can style and whose modifiers
+/// can style it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Neighbors<'a> {
+    pub before: Beside<'a>,
+    pub after: Beside<'a>,
 }
 
 /// Why an emote can't be drawn.
@@ -240,6 +286,110 @@ fn ms(d: Duration) -> Ms {
     d.as_nanos() as f64 / 1e6
 }
 
+/// `modifiers` without those that repeat an earlier one's name.
+fn unique<'a>(modifiers: impl IntoIterator<Item = &'a Arc<Modifier>>) -> Vec<&'a Modifier> {
+    let mut out: Vec<&Modifier> = Vec::new();
+    for m in modifiers {
+        if !out.iter().any(|u| u.name == m.name) {
+            out.push(m);
+        }
+    }
+    out
+}
+
+/// The elements the web makes of an emote, outermost first.
+fn chain(
+    emote: &str,
+    animated: bool,
+    modifiers: &[Arc<Modifier>],
+    options: Options,
+) -> Result<Vec<Element>, EmoteError> {
+    if modifiers.len() > MAX_MODIFIERS {
+        return Err(EmoteError::TooManyModifiers);
+    }
+    let mut wraps: Vec<&Modifier> = unique(modifiers);
+    wraps.sort_by_key(|m| std::cmp::Reverse(m.priority));
+
+    // Classes from the emote outwards, turned round at the end.
+    let class = |s: String| Arc::<str>::from(s);
+    let common = |list: &mut Vec<Arc<str>>, kind: &str| {
+        if animated {
+            list.push(class(format!("{kind}--animated")));
+        }
+        if options.animate_forever {
+            list.push(class(format!("{kind}--animate_forever")));
+        }
+    };
+    let mut classes = vec![
+        "chat__emote".into(),
+        class(format!("chat__emote--{}", emote)),
+    ];
+    common(&mut classes, "chat__emote");
+    let mut path = vec![classes];
+    let sprite_wrap = animated.then_some(("meme", 0));
+    for (name, extra) in sprite_wrap
+        .into_iter()
+        .chain(wraps.iter().map(|m| (m.name.as_str(), m.extra_wraps)))
+    {
+        for i in (0..=extra).rev() {
+            let mut classes = vec![
+                "chat__emote_container".into(),
+                class(format!("chat__emote_container--emote_{}", emote)),
+            ];
+            classes.push(class(match i {
+                0 => format!("chat__emote_container--{name}"),
+                i => format!("chat__emote_container--{name}__extra_{i}"),
+            }));
+            common(&mut classes, "chat__emote_container");
+            path.push(classes);
+            if path.len() > MAX_WRAPS {
+                return Err(EmoteError::TooManyModifiers);
+            }
+        }
+    }
+    if let Some(outermost) = path.last_mut() {
+        outermost.push(if sprite_wrap.is_none() && wraps.is_empty() {
+            "chat__emote--root".into()
+        } else {
+            "chat__emote_container--root".into()
+        });
+    }
+    path.reverse();
+    Ok(path
+        .into_iter()
+        .map(|classes| Element {
+            classes,
+            hover: options.hover,
+        })
+        .collect())
+}
+
+impl<'a> Beside<'a> {
+    fn chain(&self) -> Vec<Element> {
+        match *self {
+            Beside::Nothing => Vec::new(),
+            // One that can't be drawn isn't there.
+            Beside::Emote {
+                name,
+                animated,
+                modifiers,
+                options,
+            } => chain(name, animated, modifiers, options).unwrap_or_default(),
+            Beside::Element(classes) => vec![Element {
+                classes: classes.iter().map(|c| Arc::from(*c)).collect(),
+                hover: false,
+            }],
+        }
+    }
+
+    fn modifiers(&self) -> &'a [Arc<Modifier>] {
+        match *self {
+            Beside::Emote { modifiers, .. } if modifiers.len() <= MAX_MODIFIERS => modifiers,
+            _ => &[],
+        }
+    }
+}
+
 impl Emote {
     /// `modifiers` are in the order typed. The nearer the emote, the higher
     /// the priority, and the earlier it's typed among equals.
@@ -247,10 +397,9 @@ impl Emote {
         source: Source<'_>,
         modifiers: &[Arc<Modifier>],
         options: Options,
+        neighbors: Neighbors<'_>,
     ) -> Result<Emote, EmoteError> {
-        if modifiers.len() > MAX_MODIFIERS {
-            return Err(EmoteError::TooManyModifiers);
-        }
+        let path = chain(source.name, source.sprite.is_some(), modifiers, options)?;
         let (first, density) = source.images.first().cloned().ok_or(EmoteError::Image)?;
         let (width, height) = (
             first.width() as f32 / density,
@@ -266,68 +415,6 @@ impl Emote {
         }
         let images = ImageSet::new(source.images).ok_or(EmoteError::Image)?;
 
-        let mut unique: Vec<&Modifier> = Vec::new();
-        for m in modifiers {
-            if !unique.iter().any(|u| u.name == m.name) {
-                unique.push(m);
-            }
-        }
-        let mut wraps: Vec<&Modifier> = unique.clone();
-        wraps.sort_by_key(|m| std::cmp::Reverse(m.priority));
-
-        // Classes from the emote outwards, turned round at the end.
-        let class = |s: String| Arc::<str>::from(s);
-        let common = |list: &mut Vec<Arc<str>>, kind: &str| {
-            if source.sprite.is_some() {
-                list.push(class(format!("{kind}--animated")));
-            }
-            if options.animate_forever {
-                list.push(class(format!("{kind}--animate_forever")));
-            }
-        };
-        let mut classes = vec![
-            "chat__emote".into(),
-            class(format!("chat__emote--{}", source.name)),
-        ];
-        common(&mut classes, "chat__emote");
-        let mut path = vec![classes];
-        let sprite_wrap = source.sprite.is_some().then_some(("meme", 0));
-        for (name, extra) in sprite_wrap
-            .into_iter()
-            .chain(wraps.iter().map(|m| (m.name.as_str(), m.extra_wraps)))
-        {
-            for i in (0..=extra).rev() {
-                let mut classes = vec![
-                    "chat__emote_container".into(),
-                    class(format!("chat__emote_container--emote_{}", source.name)),
-                ];
-                classes.push(class(match i {
-                    0 => format!("chat__emote_container--{name}"),
-                    i => format!("chat__emote_container--{name}__extra_{i}"),
-                }));
-                common(&mut classes, "chat__emote_container");
-                path.push(classes);
-                if path.len() > MAX_WRAPS {
-                    return Err(EmoteError::TooManyModifiers);
-                }
-            }
-        }
-        if let Some(outermost) = path.last_mut() {
-            outermost.push(if sprite_wrap.is_none() && wraps.is_empty() {
-                "chat__emote--root".into()
-            } else {
-                "chat__emote_container--root".into()
-            });
-        }
-        path.reverse();
-        let path: Vec<Element> = path
-            .into_iter()
-            .map(|classes| Element {
-                classes,
-                hover: options.hover,
-            })
-            .collect();
-
         let vars = variables(&first, width, height, source.sprite);
         let picture = Decl {
             important: false,
@@ -336,26 +423,36 @@ impl Emote {
             ])),
         };
         let base = Sheet::global(BASE).unwrap_or_default();
-        let mut sheets = vec![&base];
-        unique.sort_by_key(|m| m.order);
-        sheets.extend(unique.iter().map(|m| &m.sheet));
+        let Neighbors { before, after } = neighbors;
+        let mut all = unique(
+            modifiers
+                .iter()
+                .chain(before.modifiers())
+                .chain(after.modifiers()),
+        );
+        all.sort_by_key(|m| m.order);
+        let depth = path.len();
+        let family = Family([before.chain(), path, after.chain()]);
+        let sheets = Sheets::new(
+            std::iter::once(&base).chain(all.iter().map(|m| &m.sheet)),
+            &family,
+        );
         let mut nodes: Vec<Styled> = Vec::new();
-        for n in 1..=path.len() {
-            let to = path.get(..n).unwrap_or_default();
+        for n in 0..depth {
             let mut own = vars.clone();
-            if n == path.len() {
+            if n + 1 == depth {
                 own.push(picture.clone());
             }
             let weight: Specificity = (1, 1, 0);
             let own = compute(
                 &sheets,
-                to,
+                n,
                 Part::Element,
                 nodes.last().map(|p| &p.own),
                 &[(weight, own)],
             );
-            let before = compute(&sheets, to, Part::Before, Some(&own), &[]);
-            let after = compute(&sheets, to, Part::After, Some(&own), &[]);
+            let before = compute(&sheets, n, Part::Before, Some(&own), &[]);
+            let after = compute(&sheets, n, Part::After, Some(&own), &[]);
             nodes.push(Styled { own, before, after });
         }
 

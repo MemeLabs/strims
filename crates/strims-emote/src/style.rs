@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use tiny_skia::BlendMode;
 
-use crate::css::{Element, Keyframe, Part, Sheet, Specificity, Tok};
+use crate::css::{Family, Keyframe, Part, Rule, Sheet, Specificity, Tok};
 use crate::value::{
     self, Body, Cast, Corners, Decl, Direction, Fill, Filter, Len, Lerp, LineHeight, Outline,
     Picture, Repeat, Rgba, Size, Timing, Transform, Vars, Visible,
@@ -250,11 +250,26 @@ pub struct Computed {
 
 type Weight = (bool, Specificity, usize);
 
-/// The style of the innermost of `path`'s `part`, given its parent's.
+/// Style sheets, and which of an emote's elements each rule's selectors find.
+pub struct Sheets<'a>(Vec<(&'a Sheet, Vec<Vec<u64>>)>);
+
+impl<'a> Sheets<'a> {
+    pub fn new(sheets: impl IntoIterator<Item = &'a Sheet>, family: &Family) -> Sheets<'a> {
+        let find = |rule: &Rule| rule.selectors.iter().map(|s| s.find(family)).collect();
+        let sheets = sheets.into_iter();
+        Sheets(
+            sheets
+                .map(|s| (s, s.rules.iter().map(find).collect()))
+                .collect(),
+        )
+    }
+}
+
+/// The style of the emote's `depth`th element's `part`, given its parent's.
 /// `vars` are the emote's own variables.
 pub fn compute(
-    sheets: &[&Sheet],
-    path: &[Element],
+    sheets: &Sheets<'_>,
+    depth: usize,
     part: Part,
     parent: Option<&Computed>,
     own: &[(Specificity, Vec<Decl>)],
@@ -267,13 +282,14 @@ pub fn compute(
             order += 1;
         }
     }
-    for (i, sheet) in sheets.iter().enumerate() {
-        for rule in &sheet.rules {
+    for (i, (sheet, found_by)) in sheets.0.iter().enumerate() {
+        for (rule, found_by) in sheet.rules.iter().zip(found_by) {
             let hit = rule
                 .selectors
                 .iter()
-                .filter(|s| s.part == part && s.matches(path))
-                .map(|s| s.specificity)
+                .zip(found_by)
+                .filter(|(s, found)| s.part == part && **found >> depth & 1 == 1)
+                .map(|(s, _)| s.specificity)
                 .max();
             let Some(specificity) = hit else { continue };
             for decl in rule.decls.iter() {
@@ -321,7 +337,12 @@ pub fn compute(
         }
     }
 
-    let frames = |name: &String| sheets.get(named_by).and_then(|s| s.keyframes.get(name));
+    let frames = |name: &String| {
+        sheets
+            .0
+            .get(named_by)
+            .and_then(|(s, _)| s.keyframes.get(name))
+    };
     let animations = style
         .animation_name
         .iter()

@@ -13,7 +13,7 @@ use std::sync::{Arc, LazyLock};
 
 use strims_base::time::Duration;
 use strims_emote::{
-    Emote, Image, Modifier, ModifierSource, NoGlyphs, Options, Source, Textures, flatten,
+    Emote, Image, Modifier, ModifierSource, Neighbors, NoGlyphs, Options, Source, Textures, flatten,
 };
 
 /// Properties no case can show without text, which hosts draw.
@@ -46,7 +46,13 @@ fn draw(css: &str, scale: f32) -> Vec<u8> {
         images: vec![(EMOTE.clone(), 1.0)],
         sprite: None,
     };
-    let mut emote = Emote::new(source, &[Arc::new(modifier)], Options::default()).unwrap();
+    let mut emote = Emote::new(
+        source,
+        &[Arc::new(modifier)],
+        Options::default(),
+        Neighbors::default(),
+    )
+    .unwrap();
     let layers = emote.layers(Duration::ZERO, scale, &mut Textures::new(), &mut NoGlyphs);
     let (room, side) = (-60.0 * scale, (180.0 * scale) as u32);
     flatten(&layers, room, room, side, side)
