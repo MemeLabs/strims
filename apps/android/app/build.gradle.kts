@@ -23,9 +23,9 @@ android {
     compose = true
   }
   // The stories' emotes, those of the web's.
-  sourceSets.getByName("debug").assets.srcDir("../../src/devtools/mocks/chat/emotes")
+  sourceSets.getByName("debug").assets.srcDir("../../../src/devtools/mocks/chat/emotes")
   // Without the libraries' other languages, which would win over a user's second choice.
-  androidResources.localeFilters += file("../../assets/locales").list().orEmpty()
+  androidResources.localeFilters += file("../../../assets/locales").list().orEmpty()
   testOptions.unitTests.isIncludeAndroidResources = true
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_17
@@ -102,7 +102,7 @@ abstract class GenerateStrings : DefaultTask() {
 }
 
 val generateStrings =
-  tasks.register<GenerateStrings>("generateStrings") { locales = file("../../assets/locales") }
+  tasks.register<GenerateStrings>("generateStrings") { locales = file("../../../assets/locales") }
 
 /** Builds the app's own node, crates/strims-mobile. Cargo knows what is fresh. */
 abstract class BuildNode @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
@@ -125,7 +125,7 @@ abstract class BuildNode @Inject constructor(private val exec: ExecOperations) :
 
 val buildNode =
   tasks.register<BuildNode>("buildNode") {
-    script = file("../../hack/android/node.sh")
+    script = file("../../../hack/android/node.sh")
     sdk = androidComponents.sdkComponents.sdkDirectory
   }
 
@@ -135,10 +135,10 @@ androidComponents.onVariants { variant ->
 }
 
 wire {
-  sourcePath { srcDir("../../schema") }
+  sourcePath { srcDir("../../../schema") }
   // The RPC envelope.
   sourcePath {
-    srcDir("../../crates/strims-proto/proto")
+    srcDir("../../../crates/strims-proto/proto")
     include("rpc/rpc.proto")
   }
   kotlin { rpcRole = "none" }

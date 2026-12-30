@@ -123,7 +123,7 @@ class ChatControllerTest : SvcTest() {
       frontend.chatServers
         .createServer(CreateServerRequest(network_key = key, room = Room(name = "lobby")))
         .server!!
-    val image = File("../../src/devtools/mocks/chat/emotes/static/Kappa.png").readBytes().toByteString()
+    val image = File("../../../src/devtools/mocks/chat/emotes/static/Kappa.png").readBytes().toByteString()
     frontend.chatServers.createEmote(
       CreateEmoteRequest(
         server_id = server.id,

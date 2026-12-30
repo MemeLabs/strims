@@ -13,7 +13,7 @@ any change under schema/ (crates/CONVENTIONS.md, "Formats").
 
 The Android app's messages are Wire's, made by its Gradle build. Its service
 clients (`FooClient`, over the app's `RpcClient`) are committed under
-`android/app/src/main/java`, from protogen.sh's own plugin,
+`apps/android/app/src/main/java`, from protogen.sh's own plugin,
 `hack/protoc-gen-kotlinrpc`: never write a call to the node by hand.
 
 ## Regenerating

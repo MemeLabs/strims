@@ -40,7 +40,7 @@ class NetworkControllerTest : SvcTest() {
     val networks = NetworkController(scope)
     val run = scope.launch { networks.run(alice) }
 
-    val png = File("../../src/devtools/mocks/chat/emotes/static/Kappa.png").readBytes().toByteString()
+    val png = File("../../../src/devtools/mocks/chat/emotes/static/Kappa.png").readBytes().toByteString()
     // Until the controller follows the frontend, calls are refused.
     val ids = withTimeout(20.seconds) {
       while (runCatching { networks.create("one", Image(ImageType.IMAGE_TYPE_PNG, 94, 128, png)) }.isFailure) delay(20)

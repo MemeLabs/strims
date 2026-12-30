@@ -85,7 +85,7 @@ messages, which share the inline drawing of emotes, then the rest.
   machine.
 
 ### Android app
-What the web UI shows on a phone and the app (`android/`) doesn't, then what
+What the web UI shows on a phone and the app (`apps/android/`) doesn't, then what
 checks it.
 - **Signing in and joining.** In this order:
   - log in with a pairing token, scanned or pasted (the app only makes

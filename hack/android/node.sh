@@ -40,7 +40,7 @@ bindings() {
   cd "$root"
   cargo build -p strims-mobile --lib
   cargo run -q -p strims-mobile --features bindgen --bin uniffi-bindgen -- generate \
-    --no-format --config crates/strims-mobile/uniffi.toml --language kotlin --out-dir android/app/src/main/java \
+    --no-format --config crates/strims-mobile/uniffi.toml --language kotlin --out-dir apps/android/app/src/main/java \
     "${CARGO_TARGET_DIR:-target}/debug/libstrims_mobile.so"
 }
 

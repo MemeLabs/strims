@@ -36,7 +36,7 @@ PATH="${pwd}:$PATH" require protoc-gen-go "$PROTOC_GEN_GO_VERSION" \
 
 # The Android app's clients come from this checkout's plugin. Its messages are
 # Wire's, made when it's built.
-KOTLIN_OUT=../android/app/src/main/java
+KOTLIN_OUT=../apps/android/app/src/main/java
 PLUGINS="$(mktemp -d)"
 trap 'rm -rf "$PLUGINS"' EXIT
 go build -o "$PLUGINS/protoc-gen-kotlinrpc" ./protoc-gen-kotlinrpc
