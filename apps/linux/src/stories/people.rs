@@ -8,26 +8,21 @@ use strims_proto::network::v1::network_event::{Body, NetworkPeerCountUpdate};
 use super::*;
 use crate::ui::{add_network, invite};
 
+const NARROW: (i32, i32) = (360, 600);
+
 pub const STORIES: &[Story] = &[
     story("Rail/Names", WINDOW, |w, prefs| {
         prefs.update(|p| p.wide_nav = true);
         rail(w, prefs)
     }),
     story("Rail/Gems", WINDOW, rail),
-    story("Notifications/Stack", WINDOW, |w, prefs| {
-        let ctx = Ctx::new(
-            fixtures::notifying(),
-            "slug".into(),
-            fixtures::OWN_KEY.to_vec(),
-            prefs.clone(),
-            w,
-        );
-        let shell = Shell::new(&ctx);
-        w.set_child(Some(shell.widget()));
-        keep(w, shell);
-        nothing()
-    }),
+    story("Notifications/Stack", WINDOW, notified),
+    story("Notifications/Narrow", NARROW, notified),
     story("Add Network/Form", WINDOW, |w, prefs| {
+        let (ctx, _) = shell(w, prefs, World::Full);
+        Box::new(move || add_network::show(&ctx))
+    }),
+    story("Add Network/Narrow", NARROW, |w, prefs| {
         let (ctx, _) = shell(w, prefs, World::Full);
         Box::new(move || add_network::show(&ctx))
     }),
@@ -51,6 +46,10 @@ pub const STORIES: &[Story] = &[
         let (ctx, _) = shell(w, prefs, World::Full);
         Box::new(move || invite::show(&ctx, &fixtures::invite_code(9, "Night Market")))
     }),
+    story("Invite/Narrow", NARROW, |w, prefs| {
+        let (ctx, _) = shell(w, prefs, World::Full);
+        Box::new(move || invite::show(&ctx, &fixtures::invite_code(9, "Night Market")))
+    }),
     story("Invite/Loading", WINDOW, |w, prefs| {
         let ctx = Ctx::new(
             fixtures::api_over(|method, _| {
@@ -68,6 +67,20 @@ pub const STORIES: &[Story] = &[
         Box::new(move || invite::show(&ctx, "https://strims.gg/invite/abc123"))
     }),
 ];
+
+fn notified(w: &adw::ToastOverlay, prefs: &Store<Prefs>) -> After {
+    let ctx = Ctx::new(
+        fixtures::notifying(),
+        "slug".into(),
+        fixtures::OWN_KEY.to_vec(),
+        prefs.clone(),
+        w,
+    );
+    let shell = Shell::new(&ctx);
+    w.set_child(Some(shell.widget()));
+    keep(w, shell);
+    nothing()
+}
 
 fn rail(w: &adw::ToastOverlay, prefs: &Store<Prefs>) -> After {
     let (ctx, _) = shell(w, prefs, World::Full);

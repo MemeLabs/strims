@@ -40,6 +40,11 @@ pub const STORIES: &[Story] = &[
         landing(w).set_profiles(&[]);
         nothing()
     }),
+    story("Landing/Narrow", (360, 600), |w, _| {
+        landing(w).show_page("login");
+        open(w);
+        nothing()
+    }),
     story("Landing/Error", (800, 700), |w, _| {
         let request = Request::SignIn {
             address: String::new(),
