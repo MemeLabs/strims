@@ -699,8 +699,10 @@ and dropped are in `TRIED.md`.
   that waits over its mark and under the cap.
 - **Key material hygiene.** Private keys live in prost `Vec<u8>` fields and
   aren't zeroized.
-- **NAT traversal.** WebRTC has no ICE-TCP (RFC 4571) and no TURN, which str0m
-  doesn't support. Decide what relaying native and browser nodes need.
+- **NAT traversal.** Measure how many pairs of native, browser and phone nodes
+  fail to link directly, and decide whether ICE-TCP (RFC 4571), which str0m
+  doesn't support, is worth adding for them. No TURN servers: relaying a pair's
+  traffic defeats p2p distribution. Such a pair trades through peers both reach.
 - **wasm memory budget.** The default live window is 2^16 × 1 KiB = 64 MiB per
   swarm, a chat's asset swarm grows up to 32 MiB for each room a node
   reads or serves, and a viewed video swarm or a capture holds 32 MiB. Set
