@@ -610,6 +610,20 @@ fn shade(onto: &mut Pixmap, f: &Fill, matrix: Matrix) {
         Paint::Color(color) => (vec![(0.0, *color)], Box::new(|_, _| 0.0)),
         Paint::Image(_) => return,
     };
+    // How much of a pixel at `v` the tile covers along one axis. An edge the
+    // tile shares with its area is left to the area's clip.
+    let (ex, ey) = (0.5 * back.a.abs(), 0.5 * back.d.abs());
+    let cover = |v: f32, e: f32, size: f32, start: f32, area: f32, repeats: bool| {
+        if repeats {
+            return 1.0;
+        }
+        let side = |inside: f32, shared: bool| match shared {
+            true => f32::from(u8::from(inside >= -e)),
+            false => ((inside + e) / (2.0 * e).max(1e-6)).clamp(0.0, 1.0),
+        };
+        side(v, start.abs() < 1e-3) * side(size - v, (start + size - area).abs() < 1e-3)
+    };
+    let start = (f.tile.x - f.area.x, f.tile.y - f.area.y);
     let width = onto.width() as usize;
     for (row, line) in onto
         .data_mut()
@@ -624,14 +638,11 @@ fn shade(onto: &mut Pixmap, f: &Fill, matrix: Matrix) {
                 wrap(x - f.tile.x, w, f.repeat.0),
                 wrap(y - f.tile.y, h, f.repeat.1),
             );
-            // The area's own edge is left to its clip.
-            let (ex, ey) = (0.5 * back.a.abs(), 0.5 * back.d.abs());
-            let outside =
-                |v: f32, size: f32, e: f32, repeats: bool| !repeats && (v < -e || v > size + e);
-            if outside(x, w, ex, f.repeat.0) || outside(y, h, ey, f.repeat.1) {
-                continue;
+            let covered = cover(x, ex, w, start.0, f.area.width, f.repeat.0)
+                * cover(y, ey, h, start.1, f.area.height, f.repeat.1);
+            if covered > 0.0 {
+                *p = color_at(&stops, along(x, y)).map(|v| (v * covered * 255.0 + 0.5) as u8);
             }
-            *p = color_at(&stops, along(x, y)).map(|v| (v * 255.0 + 0.5) as u8);
         }
     }
 }

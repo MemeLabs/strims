@@ -9,8 +9,8 @@ use tiny_skia::BlendMode;
 
 use crate::css::{Element, Keyframe, Part, Sheet, Specificity, Tok};
 use crate::value::{
-    self, Body, Decl, Direction, Fill, Filter, Len, Lerp, LineHeight, Picture, Rgba, Size, Timing,
-    Transform, Vars, Visible,
+    self, Body, Decl, Direction, Fill, Filter, Len, Lerp, LineHeight, Outline, Picture, Rgba, Size,
+    Timing, Transform, Vars, Visible,
 };
 
 macro_rules! style {
@@ -30,6 +30,9 @@ macro_rules! style {
             }
         }
 
+        /// The properties a modifier's CSS can set, besides shorthands.
+        pub const PROPERTIES: &[&str] = &[$($css),*];
+
         impl Prop {
             pub fn named(name: &str) -> Option<Prop> {
                 match name.strip_prefix("-webkit-").unwrap_or(name) {
@@ -44,7 +47,9 @@ macro_rules! style {
                 match self { $(Value::$prop(_) => Prop::$prop),* }
             }
 
-            /// Part way to `to`, a value of the same property.
+            /// Part way to `to`, a value of the same property. `t` leaves 0 to 1
+            /// where an easing overshoots, but the result stays one the
+            /// property can have.
             pub fn lerp(&self, to: &Value, t: f32) -> Value {
                 match (self, to) {
                     $((Value::$prop(a), Value::$prop(b)) => {
@@ -52,6 +57,7 @@ macro_rules! style {
                     })*
                     _ => self.clone(),
                 }
+                .bounded()
             }
         }
 
@@ -92,16 +98,16 @@ style! {
     Color "color" color: Rgba = Rgba { a: 1.0, ..Rgba::default() };
     Content "content" content: Option<String> = None;
     BackgroundImage "background-image" background_image: Vec<Picture> = Vec::new();
-    BackgroundPosition "background-position" background_position: Vec<[Len; 2]> = Vec::new();
-    BackgroundSize "background-size" background_size: Vec<Size> = Vec::new();
+    BackgroundPosition "background-position" background_position: Vec<[Len; 2]> = vec![[Len::ZERO; 2]];
+    BackgroundSize "background-size" background_size: Vec<Size> = vec![Size::AUTO];
     BackgroundRepeat "background-repeat" background_repeat: Vec<(bool, bool)> = Vec::new();
     BackgroundColor "background-color" background_color: Rgba = Rgba::default();
     BackgroundBlend "background-blend-mode" background_blend: Vec<BlendMode> = Vec::new();
     MaskImage "mask-image" mask_image: Vec<Picture> = Vec::new();
-    MaskPosition "mask-position" mask_position: Vec<[Len; 2]> = Vec::new();
-    MaskSize "mask-size" mask_size: Vec<Size> = Vec::new();
+    MaskPosition "mask-position" mask_position: Vec<[Len; 2]> = vec![[Len::ZERO; 2]];
+    MaskSize "mask-size" mask_size: Vec<Size> = vec![Size::AUTO];
     MaskRepeat "mask-repeat" mask_repeat: Vec<(bool, bool)> = Vec::new();
-    ClipPath "clip-path" clip_path: Vec<[Len; 2]> = Vec::new();
+    ClipPath "clip-path" clip_path: Outline = Outline(Vec::new());
     Filter "filter" filter: Vec<Filter> = Vec::new();
     Blend "mix-blend-mode" blend: BlendMode = BlendMode::SourceOver;
     Isolated "isolation" isolated: bool = false;
@@ -117,6 +123,41 @@ style! {
     AnimationDirection "animation-direction" animation_direction: Vec<Direction> = Vec::new();
     AnimationFill "animation-fill-mode" animation_fill: Vec<Fill> = Vec::new();
     AnimationRunning "animation-play-state" animation_running: Vec<bool> = Vec::new();
+}
+
+impl Value {
+    fn bounded(self) -> Value {
+        use Value::*;
+        let size = |v: Len| match v.pct == 0.0 {
+            true => Len {
+                px: v.px.max(0.0),
+                ..v
+            },
+            false => v,
+        };
+        let sizes = |list: Vec<Size>| {
+            let bounded = |s| match s {
+                Size::Given(sides) => Size::Given(sides.map(|v| v.map(size))),
+                s => s,
+            };
+            list.into_iter().map(bounded).collect()
+        };
+        match self {
+            Opacity(v) => Opacity(v.clamp(0.0, 1.0)),
+            Filter(list) => Filter(list.into_iter().map(value::Filter::bounded).collect()),
+            FontSize(v) => FontSize(v.max(0.0)),
+            Width(v) => Width(v.map(size)),
+            Height(v) => Height(v.map(size)),
+            MinWidth(v) => MinWidth(size(v)),
+            BackgroundSize(list) => BackgroundSize(sizes(list)),
+            MaskSize(list) => MaskSize(sizes(list)),
+            PaddingTop(v) => PaddingTop(size(v)),
+            PaddingRight(v) => PaddingRight(size(v)),
+            PaddingBottom(v) => PaddingBottom(size(v)),
+            PaddingLeft(v) => PaddingLeft(size(v)),
+            v => v,
+        }
+    }
 }
 
 impl Prop {

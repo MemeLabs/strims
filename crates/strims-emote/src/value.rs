@@ -177,6 +177,14 @@ pub enum Size {
     Given([Option<Len>; 2]),
 }
 
+impl Size {
+    pub const AUTO: Size = Size::Given([None; 2]);
+}
+
+/// A clip's corners, none for no clip.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Outline(pub Vec<[Len; 2]>);
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum LineHeight {
     Normal,
@@ -316,16 +324,20 @@ impl Lerp for Len {
 
 impl Lerp for Option<Len> {
     fn lerp(&self, to: &Self, t: f32) -> Option<Self> {
-        Some(Some((*self)?.lerp(&(*to)?, t)?))
+        match (self, to) {
+            (Some(a), Some(b)) => Some(Some(a.lerp(b, t)?)),
+            (None, None) => Some(None),
+            _ => None,
+        }
     }
 }
 
 impl Lerp for Rgba {
     fn lerp(&self, to: &Rgba, t: f32) -> Option<Rgba> {
-        let a = mix(self.a, to.a, t);
+        let a = mix(self.a, to.a, t).clamp(0.0, 1.0);
         let c = |x: f32, y: f32| {
             if a > 0.0 {
-                mix(x * self.a, y * to.a, t) / a
+                (mix(x * self.a, y * to.a, t) / a).clamp(0.0, 1.0)
             } else {
                 0.0
             }
@@ -355,6 +367,7 @@ impl Lerp for Size {
             (Size::Given([aw, ah]), Size::Given([bw, bh])) => {
                 Some(Size::Given([aw.lerp(bw, t)?, ah.lerp(bh, t)?]))
             }
+            (a, b) if a == b => Some(*a),
             _ => None,
         }
     }
@@ -367,8 +380,24 @@ impl<T: Lerp> Lerp for [T; 2] {
     }
 }
 
-impl<T: Lerp> Lerp for Vec<T> {
+impl Lerp for Outline {
+    fn lerp(&self, to: &Outline, t: f32) -> Option<Outline> {
+        (self.0.len() == to.0.len())
+            .then(|| self.0.lerp(&to.0, t).map(Outline))
+            .flatten()
+    }
+}
+
+/// The shorter list is made up with idle entries, or where there are none, as
+/// for backgrounds' positions, both repeat until they end together.
+impl<T: Lerp + Clone> Lerp for Vec<T> {
     fn lerp(&self, to: &Self, t: f32) -> Option<Self> {
+        let (a, b) = (self.len(), to.len());
+        if a != b && a > 0 && b > 0 && self.iter().chain(to).all(|v| v.idle().is_none()) {
+            let common = (a..=a * b).step_by(a).find(|n| n % b == 0)?;
+            let pairs = self.iter().cycle().zip(to.iter().cycle());
+            return pairs.take(common).map(|(a, b)| a.lerp(b, t)).collect();
+        }
         (0..self.len().max(to.len()))
             .map(|i| match (self.get(i), to.get(i)) {
                 (Some(a), Some(b)) => a.lerp(b, t),
@@ -377,6 +406,30 @@ impl<T: Lerp> Lerp for Vec<T> {
                 (None, None) => None,
             })
             .collect()
+    }
+}
+
+impl Filter {
+    /// The nearest filter there is.
+    pub fn bounded(self) -> Filter {
+        use Filter::*;
+        match self {
+            Blur(v) => Blur(v.clamp(0.0, MAX_BLUR)),
+            Shadow { x, y, blur, color } => Shadow {
+                x,
+                y,
+                blur: blur.clamp(0.0, MAX_BLUR),
+                color,
+            },
+            Grayscale(v) => Grayscale(v.clamp(0.0, 1.0)),
+            Sepia(v) => Sepia(v.clamp(0.0, 1.0)),
+            Saturate(v) => Saturate(v.max(0.0)),
+            HueRotate(v) => HueRotate(v),
+            Invert(v) => Invert(v.clamp(0.0, 1.0)),
+            Brightness(v) => Brightness(v.max(0.0)),
+            Contrast(v) => Contrast(v.max(0.0)),
+            Opacity(v) => Opacity(v.clamp(0.0, 1.0)),
+        }
     }
 }
 
@@ -1291,7 +1344,7 @@ fn property(name: &str, toks: &[Tok]) -> Option<Vec<Value>> {
         }
         "mask-size" | "-webkit-mask-size" => one(Value::MaskSize(list(toks, size)?)),
         "mask-repeat" | "-webkit-mask-repeat" => one(Value::MaskRepeat(list(toks, repeat)?)),
-        "clip-path" => one(Value::ClipPath(polygon(toks)?)),
+        "clip-path" => one(Value::ClipPath(Outline(polygon(toks)?))),
         "filter" => one(Value::Filter(functions(toks, filter)?)),
         "mix-blend-mode" => one(Value::Blend(whole(toks, blend)?)),
         "isolation" => one(Value::Isolated(

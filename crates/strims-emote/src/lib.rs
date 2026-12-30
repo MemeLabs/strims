@@ -27,3 +27,7 @@ pub use emote::{
 };
 pub use geom::{Matrix, Point, Polygon, Rect};
 pub use image::{BadImage, Image, MAX_IMAGE_SIDE, Texture, Textures};
+pub use style::PROPERTIES;
+
+#[cfg(test)]
+mod wpt_test;

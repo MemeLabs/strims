@@ -23,7 +23,7 @@ fn computed(css: &str) -> Computed {
     )
 }
 
-fn left(css: &str) -> impl Fn(Ms) -> f32 {
+fn left(css: &str) -> impl Fn(Ms) -> f32 + use<> {
     let c = computed(&format!(
         ".this {{ left: 7px; {css} }} @keyframes a {{ 0% {{ left: 0px }} 100% {{ left: 100px }} }}"
     ));
@@ -57,6 +57,112 @@ fn easing_matches_its_curve() {
     let x = left("animation: a 1s ease");
     // cubic-bezier(0.25, 0.1, 0.25, 1) at a half.
     assert!((x(500.0) - 80.24).abs() < 0.05, "{}", x(500.0));
+}
+
+#[test]
+fn easings_match_their_definitions() {
+    // The curve's height where it crosses `x`, by walking along it.
+    let bezier = |[x1, y1, x2, y2]: [f64; 4], x: f64| {
+        let along = |a: f64, b: f64, s: f64| {
+            let r = 1.0 - s;
+            3.0 * r * r * s * a + 3.0 * r * s * s * b + s.powi(3)
+        };
+        let near = |i: &u32| (along(x1, x2, f64::from(*i) / 2e4) - x).abs();
+        let s = (0..=20_000)
+            .min_by(|a, b| near(a).total_cmp(&near(b)))
+            .unwrap();
+        along(y1, y2, f64::from(s) / 2e4)
+    };
+    for (css, curve) in [
+        ("linear", [0.0, 0.0, 1.0, 1.0]),
+        ("ease", [0.25, 0.1, 0.25, 1.0]),
+        ("ease-in", [0.42, 0.0, 1.0, 1.0]),
+        ("ease-out", [0.0, 0.0, 0.58, 1.0]),
+        ("ease-in-out", [0.42, 0.0, 0.58, 1.0]),
+        ("cubic-bezier(0.3, 1.8, 0.6, -0.7)", [0.3, 1.8, 0.6, -0.7]),
+    ] {
+        let x = left(&format!("animation: a 1s {css}"));
+        for t in [0, 50, 200, 500, 730, 990] {
+            let (got, want) = (x(t.into()), bezier(curve, f64::from(t) / 1e3) * 100.0);
+            assert!(
+                (f64::from(got) - want).abs() < 0.06,
+                "{css} at {t}: {got}, not {want}"
+            );
+        }
+    }
+    // Each kind of step at 0, a quarter, just before a half, a half and near 1.
+    for (css, want) in [
+        ("steps(4)", [0.0, 25.0, 25.0, 50.0, 75.0]),
+        ("steps(4, end)", [0.0, 25.0, 25.0, 50.0, 75.0]),
+        ("steps(4, jump-end)", [0.0, 25.0, 25.0, 50.0, 75.0]),
+        ("steps(4, start)", [25.0, 50.0, 50.0, 75.0, 100.0]),
+        ("steps(4, jump-start)", [25.0, 50.0, 50.0, 75.0, 100.0]),
+        ("step-end", [0.0; 5]),
+        ("step-start", [100.0; 5]),
+    ] {
+        let x = left(&format!("animation: a 1s {css}"));
+        assert_eq!([0.0, 250.0, 499.0, 500.0, 999.0].map(x), want, "{css}");
+    }
+}
+
+#[test]
+fn turns_directions_and_fills_combine() {
+    // Where a linear 1 s animation is while it runs, `None` where it isn't
+    // applied, from css-animations' definitions.
+    let expect = |t: f64, count: f64, alternate: bool, reverse: bool, before: bool, after: bool| {
+        let local = t - 300.0;
+        let turns = (local / 1000.0).clamp(0.0, count);
+        let ended = local >= count * 1000.0;
+        if (local < 0.0 && !before) || (ended && !after) {
+            return 7.0;
+        }
+        // An ended animation is at the end of its last turn, not the start of
+        // the next.
+        let turn = if ended && turns.fract() == 0.0 {
+            turns - 1.0
+        } else {
+            turns.floor()
+        };
+        let part = turns - turn;
+        let back = reverse != (alternate && turn % 2.0 == 1.0);
+        ((if back { 1.0 - part } else { part }) * 1e4).round() / 100.0
+    };
+    for count in [1.0, 2.0, 2.5, 3.0] {
+        for (direction, alternate, reverse) in [
+            ("normal", false, false),
+            ("reverse", false, true),
+            ("alternate", true, false),
+            ("alternate-reverse", true, true),
+        ] {
+            for (fill, before, after) in [
+                ("none", false, false),
+                ("backwards", true, false),
+                ("forwards", false, true),
+                ("both", true, true),
+            ] {
+                let css = format!("animation: a 1s linear 300ms {count} {direction} {fill}");
+                let x = left(&css);
+                for t in [
+                    0.0, 299.0, 300.0, 550.0, 1420.0, 2425.0, 2800.0, 3300.0, 9000.0,
+                ] {
+                    let want = expect(t, count, alternate, reverse, before, after);
+                    let got = f64::from(x(t));
+                    assert!((got - want).abs() < 0.02, "{css} at {t}: {got}, not {want}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_overshooting_ease_leaves_values_legal() {
+    let c = computed(
+        ".this { animation: a 1s cubic-bezier(0.3, 4, 0.7, 4) }
+         @keyframes a { 0% { opacity: 0; filter: blur(4px) } 100% { opacity: 0.9; filter: blur(0px) } }",
+    );
+    let style = c.at(500.0, 500.0);
+    assert_eq!(style.opacity, 1.0);
+    assert_eq!(style.filter, [crate::value::Filter::Blur(0.0)]);
 }
 
 #[test]

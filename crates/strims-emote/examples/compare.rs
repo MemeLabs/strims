@@ -6,10 +6,12 @@
 //!
 //!     cargo run --release -p strims-emote --example compare -- DIR [MODIFIER...]
 //!     cargo run --release -p strims-emote --example compare -- --bench DIR
+//!     cargo run --release -p strims-emote --example compare -- --cases DIR
 //!     cargo run --release -p strims-emote --example compare -- --fixture DIR
 //!
 //! Without modifiers named, every cell is drawn. `--bench` times the layers
-//! of a few stacks of modifiers and draws no report. `--fixture` rewrites the
+//! of a few stacks of modifiers and draws no report. `--cases` reports on the
+//! tests' reference cases, in DIR/cases.html. `--fixture` rewrites the
 //! tests' copy of the storybook's modifiers, after they change.
 
 #![allow(
@@ -30,8 +32,8 @@ use std::time::Instant;
 use prost::Message;
 use strims_base::time::Duration;
 use strims_emote::{
-    Emote, Glyph, Glyphs, Image, LineMetrics, Modifier, ModifierSource, Options, Source, Sprite,
-    Textures, flatten,
+    Emote, Glyph, Glyphs, Image, LineMetrics, Modifier, ModifierSource, NoGlyphs, Options, Source,
+    Sprite, Textures, flatten,
 };
 use strims_proto::chat::v1 as chat;
 use strims_proto::chat::v1::emote_effect::Effect;
@@ -227,9 +229,10 @@ fn main() {
         [flag, dir] if flag == "--bench" => {
             bench(&mut Room::read(&Path::new(dir).join("web")), &mut glyphs)
         }
+        [flag, dir] if flag == "--cases" => cases(Path::new(dir)),
         [flag, dir] if flag == "--fixture" => fixture(&Path::new(dir).join("web")),
         [dir, only @ ..] => compare(Path::new(dir), only, &mut glyphs),
-        [] => panic!("usage: compare [--bench | --fixture] DIR [MODIFIER...]"),
+        [] => panic!("usage: compare [--bench | --cases | --fixture] DIR [MODIFIER...]"),
     }
 }
 
@@ -368,6 +371,118 @@ fn compare(dir: &Path, only: &[String], glyphs: &mut Emoji) {
     }
     std::fs::write(dir.join("index.html"), html).unwrap();
     println!("{}", dir.join("index.html").display());
+}
+
+/// How two pictures on one background differ, of 255, over the px either
+/// paints.
+fn apart(a: &[u8], b: &[u8], background: [u8; 3]) -> f64 {
+    let (mut sum, mut painted) = (0.0, 0.0f64);
+    for (p, q) in a.as_chunks::<3>().0.iter().zip(b.as_chunks::<3>().0) {
+        if *p != background || *q != background {
+            painted += 1.0;
+            sum += p
+                .iter()
+                .zip(q)
+                .map(|(p, q)| f64::from(p.abs_diff(*q)) / 3.0)
+                .sum::<f64>();
+        }
+    }
+    sum / painted.max(1.0)
+}
+
+/// The tests' pairs of style sheets, on the web and here.
+fn cases(dir: &Path) {
+    const SIDE: u32 = 180;
+    const PAGE: [u8; 3] = [0x2b, 0x34, 0x40];
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+    let read = |name: &str| decode(&std::fs::read(data.join("same").join(name)).unwrap()).unwrap();
+    let assets = [("a.png".to_owned(), read("a.png"))].into();
+    let cases: Vec<serde_json::Value> =
+        serde_json::from_str(&std::fs::read_to_string(data.join("same.json")).unwrap()).unwrap();
+    let pictures = dir.join("cases");
+    std::fs::create_dir_all(&pictures).unwrap();
+    let mut rows = Vec::new();
+    for scale in [1, 3] {
+        let (shot, stride) =
+            decode_rgb(&std::fs::read(dir.join(format!("web-cases/{scale}x.png"))).unwrap());
+        let side = SIDE * scale;
+        for (n, case) in cases.iter().enumerate() {
+            let pair = ["a", "b"].map(|which| {
+                let i = n as u32 * 2 + u32::from(which == "b");
+                let (left, top) = (i % 8 * side, i / 8 * side);
+                let web: Vec<u8> = (top..top + side)
+                    .flat_map(|y| {
+                        let at = ((y * stride + left) * 3) as usize;
+                        shot[at..at + side as usize * 3].iter().copied()
+                    })
+                    .collect();
+                let modifier = Modifier::parse(ModifierSource {
+                    name: "case",
+                    css: case[which].as_str().unwrap(),
+                    assets: &assets,
+                    priority: 0,
+                    extra_wraps: 0,
+                    order: 0,
+                })
+                .unwrap();
+                let source = Source {
+                    name: "a",
+                    images: vec![(read("emote.png"), 1.0)],
+                    sprite: None,
+                };
+                let mut emote =
+                    Emote::new(source, &[Arc::new(modifier)], Options::default()).unwrap();
+                let s = scale as f32;
+                let layers = emote.layers(Duration::ZERO, s, &mut Textures::new(), &mut NoGlyphs);
+                let own = flatten(&layers, -60.0 * s, -60.0 * s, side, side).unwrap();
+                let own: Vec<u8> = own
+                    .data()
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .flat_map(|p| {
+                        std::array::from_fn::<u8, 3, _>(|c| {
+                            let under = u32::from(PAGE[c]) * (255 - u32::from(p[3])) + 127;
+                            (u32::from(p[c]) + under / 255).min(255) as u8
+                        })
+                    })
+                    .collect();
+                for (kind, rgb) in [("web", &web), ("native", &own)] {
+                    let name = format!("{n}{which}-{scale}x-{kind}.png");
+                    encode(&pictures.join(name), side, side, rgb);
+                }
+                (web, own)
+            });
+            let [(web_a, own_a), (web_b, own_b)] = &pair;
+            let web = apart(web_a, web_b, PAGE);
+            let native = apart(web_a, own_a, PAGE).max(apart(web_b, own_b, PAGE));
+            rows.push((web, native, n, scale, case["name"].as_str().unwrap()));
+        }
+    }
+    rows.sort_by(|a, b| (b.0.max(b.1)).total_cmp(&a.0.max(a.1)));
+    let mut html = String::from(
+        "<!doctype html><meta charset=utf8><title>Reference cases</title><style>body{font:13px sans-serif;\
+         background:#111;color:#ddd}img{height:240px;image-rendering:pixelated}td{padding:4px}</style>\
+         <p>Each case said two ways, drawn by the web and natively. The numbers are of 255.<table>\
+         <tr><th><th>web, a<th>web, b<th>native, a<th>native, b",
+    );
+    println!(
+        "{:44} {:>5} {:>9} {:>13}",
+        "case", "scale", "web a-b", "native-web"
+    );
+    for (web, native, n, scale, name) in rows {
+        println!("{name:44} {scale:>5} {web:>9.2} {native:>13.2}");
+        let _ = write!(
+            html,
+            "<tr><td>{name}<br>{scale}x<br>web a to b {web:.2}<br>native to web {native:.2}"
+        );
+        for picture in ["a-W-web", "b-W-web", "a-W-native", "b-W-native"] {
+            let picture = picture.replace('W', &format!("{scale}x"));
+            let _ = write!(html, "<td><img loading=lazy src=cases/{n}{picture}.png>");
+        }
+    }
+    std::fs::write(dir.join("cases.html"), html).unwrap();
+    println!("{}", dir.join("cases.html").display());
 }
 
 fn decode_rgb(data: &[u8]) -> (Vec<u8>, u32) {

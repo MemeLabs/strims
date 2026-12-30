@@ -167,6 +167,41 @@ fn values_are_read() {
 }
 
 #[test]
+fn sums_are_worked_out() {
+    for (css, px, pct) in [
+        ("calc(1px + 2px * 3)", 7.0, 0.0),
+        ("calc((1px + 2px) * 3)", 9.0, 0.0),
+        ("calc(10px - 4px - 3px)", 3.0, 0.0),
+        ("calc(12px / 2 / 3)", 2.0, 0.0),
+        ("calc(2 * (3px + 10%))", 6.0, 0.2),
+        ("calc(100% - 10px)", -10.0, 1.0),
+        ("calc(calc(5px) + calc(2 * 1px))", 7.0, 0.0),
+        ("calc(-1 * -4px)", 4.0, 0.0),
+        ("max(3px, 1px + 4px, 2px)", 5.0, 0.0),
+        ("min(3px, 1px + 4px)", 3.0, 0.0),
+        ("calc(max(1px, 2px) * min(3, 4))", 6.0, 0.0),
+    ] {
+        assert_eq!(
+            values(&format!("left: {css}")),
+            [Value::Left(Some(Len { px, pct }))],
+            "{css}"
+        );
+    }
+    for css in [
+        "calc(1px + 2)",
+        "calc(1px * 2px)",
+        "calc(1px / 0)",
+        "calc(1 / 2px)",
+        "calc(1px+2px)",
+        "calc()",
+        "calc(3)",
+        "calc(1s)",
+    ] {
+        assert_eq!(values(&format!("left: {css}")), [], "{css}");
+    }
+}
+
+#[test]
 fn an_animation_shorthand_sorts_its_words() {
     let all = values("animation: spin linear 0.8s 3 reverse, 2s 100ms infinite other");
     assert!(all.contains(&Value::AnimationName(vec!["spin".into(), "other".into()])));

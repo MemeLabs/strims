@@ -365,9 +365,10 @@ impl Painter<'_> {
             }
         }
         let inner_clip = s.clipped.then(|| Polygon::from(own));
-        let shape = (!s.clip_path.is_empty()).then(|| {
+        let shape = (!s.clip_path.0.is_empty()).then(|| {
             Polygon(
                 s.clip_path
+                    .0
                     .iter()
                     .map(|[x, y]| (x.of(own.width), y.of(own.height)))
                     .collect(),
@@ -380,7 +381,7 @@ impl Painter<'_> {
             || s.blend != BlendMode::SourceOver
             || !(s.transform.is_empty()
                 && s.filter.is_empty()
-                && s.clip_path.is_empty()
+                && s.clip_path.0.is_empty()
                 && s.mask_image.is_empty())
             || b.moving;
         if !stacks {
