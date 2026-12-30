@@ -6,12 +6,15 @@ package gg.strims.app.rpc
 import gg.strims.auth.v1.SignInRequest
 import gg.strims.auth.v1.SignUpRequest
 import gg.strims.network.v1.directory.FrontendWatchListingsRequest
+import java.net.InetAddress
+import java.net.ServerSocket
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FrontendTest : SvcTest() {
@@ -41,5 +44,20 @@ class FrontendTest : SvcTest() {
         runBlocking { it.auth.signIn(SignInRequest(password = password), SIGN_IN_TIMEOUT) }
       }
     }
+  }
+
+  @Test
+  fun aNodeWhosePortIsTakenStartsOnOthers() {
+    ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { taken ->
+      var starts = 0
+      val port = startNode {
+        val more = if (starts++ == 0) taken.localPort else freePort()
+        arrayOf("--server", "links=127.0.0.1:$more", "--serve", "links=links")
+      }
+      connect(port).use { }
+      assertEquals(2, starts)
+    }
+    val why = assertThrows(IllegalStateException::class.java) { startNode { arrayOf("--no-such-flag") } }
+    assertTrue("${why.message}", "no-such-flag" in why.message!!)
   }
 }

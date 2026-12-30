@@ -20,6 +20,7 @@ import gg.strims.app.node.followNetworks
 import gg.strims.app.rpc.Frontend
 import gg.strims.app.rpc.SIGN_IN_TIMEOUT
 import gg.strims.app.rpc.SvcTest
+import gg.strims.app.rpc.freePort
 import gg.strims.app.rpc.required
 import gg.strims.app.session.DirectoryItem
 import gg.strims.app.session.Invite
@@ -48,7 +49,6 @@ import java.io.File
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.NetworkInterface
-import java.net.ServerSocket
 import java.net.Socket
 import java.nio.ByteBuffer
 import java.util.concurrent.TimeUnit
@@ -82,10 +82,13 @@ class StreamPlayerTest : SvcTest() {
   @get:Rule val codecs: ShadowMediaCodecConfig = ShadowMediaCodecConfig.withAllDefaultSupportedCodecs()
   @get:Rule val files = TemporaryFolder()
 
-  private val hls = freePort()
-  private val links = freePort()
-  override val flags =
-    arrayOf(
+  private var hls = 0
+  private var links = 0
+
+  override fun flags(): Array<String> {
+    hls = freePort()
+    links = freePort()
+    return arrayOf(
       "--server",
       "hls=127.0.0.1:$hls",
       "--serve",
@@ -94,7 +97,12 @@ class StreamPlayerTest : SvcTest() {
       "ffmpeg",
       "--renditions",
       "240p30@200k",
-    ) + arrayOf("--server", "links=127.0.0.1:$links", "--serve", "links=links")
+      "--server",
+      "links=127.0.0.1:$links",
+      "--serve",
+      "links=links",
+    )
+  }
 
   private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
   private var publisher: Process? = null
@@ -400,5 +408,3 @@ class StreamPlayerTest : SvcTest() {
     return (sent + List(60 - sent.size) { 0 to 0 }).map { (a, b) -> parity(a) to parity(b) }
   }
 }
-
-private fun freePort() = ServerSocket(0).use { it.localPort }
