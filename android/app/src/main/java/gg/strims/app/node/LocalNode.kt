@@ -30,6 +30,7 @@ import okio.ByteString.Companion.toByteString
 class LocalNode(private val store: File) {
   private val starting = Mutex()
   private var node: Node? = null
+  private var maxUpload: ULong? = null
 
   suspend fun connect(): RpcClient =
     withContext(Dispatchers.IO) {
@@ -45,12 +46,30 @@ class LocalNode(private val store: File) {
           }
           store.parentFile?.mkdirs()
           setLogger("info", LogcatLogger)
-          client(Node.start(store.path, Build.MODEL.orEmpty(), insecureLinks = BuildConfig.DEBUG).also { node = it })
+          client(
+            Node.start(store.path, Build.MODEL.orEmpty(), insecureLinks = BuildConfig.DEBUG).also {
+              node = it
+              it.setMaxUpload(maxUpload)
+            }
+          )
         } catch (e: NodeException) {
           throw IOException(e.message, e)
         } catch (_: LinkageError) {
           // The app has no build of the node for the device's processor.
           throw PhraseException(Phrase(R.string.landing_noLocalNode))
+        }
+      }
+    }
+
+  /** Caps the node's upload while its [network] is metered, whatever the profile's settings allow. */
+  suspend fun setNetwork(network: DeviceNetwork) =
+    withContext(Dispatchers.IO) {
+      starting.withLock {
+        maxUpload = if (network.metered) METERED_UPLOAD else null
+        try {
+          node?.setMaxUpload(maxUpload)
+        } catch (_: NodeException.Stopped) {
+          // The next starts with it.
         }
       }
     }
@@ -70,6 +89,9 @@ class LocalNode(private val store: File) {
   }
 
   companion object {
+    /** In bytes per second: 180 MB an hour at most. */
+    val METERED_UPLOAD = 50_000uL
+
     private var instance: LocalNode? = null
 
     /** The app's, which outlives its activities. */

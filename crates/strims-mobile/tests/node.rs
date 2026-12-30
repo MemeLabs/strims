@@ -3,7 +3,7 @@
 
 //! A node driven as an app drives it.
 
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -14,6 +14,7 @@ use strims_proto::auth::v1::{
     AuthFrontendClient, SignInRequest, SignUpRequest, linked_profile, sign_in_request,
 };
 use strims_proto::video::v1::{HlsEgressClient, HlsEgressIsSupportedRequest};
+use strims_proto::vnic::v1::{SetWebRtcListenRequest, WebRtcFrontendClient};
 use strims_rpc::Client;
 use tokio::task::{LocalSet, spawn_local};
 
@@ -110,6 +111,38 @@ fn a_profile_signs_in_with_its_key_after_a_restart() {
             .await
             .unwrap();
         assert_eq!(res.profile.unwrap().name, "alice");
+    });
+}
+
+/// A node started without a network takes the device's address when it has
+/// one.
+#[test]
+fn webrtc_moves_from_loopback_to_the_addresses_given() {
+    let store = Store::new("listen");
+    run(async {
+        let node = store.start().unwrap();
+        node.set_max_upload(Some(50_000)).unwrap();
+        let client = client(node.connect().unwrap());
+        AuthFrontendClient::new(client.clone())
+            .sign_up(&SignUpRequest {
+                name: "alice".into(),
+                password: "hunter2".into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let res = WebRtcFrontendClient::new(client)
+            .set_listen(&SetWebRtcListenRequest {
+                addresses: vec!["127.0.0.2:0".into()],
+                close_links: true,
+            })
+            .await
+            .unwrap();
+        let live: Vec<_> = res.sockets.iter().filter(|s| !s.draining).collect();
+        assert_eq!(live.len(), 1, "{:?}", res.sockets);
+        assert!(live[0].address.starts_with("127.0.0.2:"), "{live:?}");
+        node.stop();
+        assert!(matches!(node.set_max_upload(None), Err(NodeError::Stopped)));
     });
 }
 

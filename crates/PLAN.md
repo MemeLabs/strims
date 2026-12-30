@@ -99,9 +99,9 @@ checks it.
     heat, battery and data use.
   - Keep it running in the background while a stream plays, with a
     foreground service, and stop it when nothing does.
-  - Follow the phone between networks: dial again at once, and take WebRTC
-    links, which need the address of the network it is on.
-  - Cap its upload on mobile data.
+  - Follow the phone between networks on a phone: whether its server links
+    dial again at once, and WebRTC links form on mobile data.
+  - Let the user set the upload cap on a metered network, now 50 kB/s.
   - Cast its streams: serve them on the LAN for as long as a cast lasts.
   - Build it for x86_64, for emulators.
 - **Reconnecting.** A connection to a server that drops signs the user

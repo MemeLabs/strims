@@ -24,6 +24,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import gg.strims.app.chat.ChatController
 import gg.strims.app.node.LocalNode
+import gg.strims.app.node.deviceNetworks
+import gg.strims.app.node.followNetworks
 import gg.strims.app.player.GoogleCaster
 import gg.strims.app.player.StreamPlayer
 import gg.strims.app.session.ListingsMap
@@ -55,9 +57,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -77,7 +82,10 @@ class AppModel(app: android.app.Application) : AndroidViewModel(app) {
     chatOnLeft.value = value
   }
 
+  private val device = deviceNetworks(app).stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
   init {
+    viewModelScope.launch { device.filterNotNull().collect(node::setNetwork) }
     viewModelScope.launch { listings.collect { player.update(it.shown()) } }
     viewModelScope.launch {
       session.state.map { it.frontend }.distinctUntilChanged().collectLatest { frontend ->
@@ -97,6 +105,7 @@ class AppModel(app: android.app.Application) : AndroidViewModel(app) {
           coroutineScope {
             launch { chat.run(frontend, session.state.value.profile?.key?.public_) }
             launch { networks.run(frontend) }
+            if (session.state.value.local) launch { followNetworks(device, frontend.webRtc) }
             frontend.directory.watchListings(req).collect { res -> listings.update { it.fold(res.events) } }
           }
         } catch (_: IOException) {

@@ -13,7 +13,10 @@ import androidx.media3.test.utils.robolectric.ShadowMediaCodecConfig
 import androidx.test.core.app.ApplicationProvider
 import gg.strims.app.Phrase
 import gg.strims.app.R
+import gg.strims.app.node.DeviceAddress
+import gg.strims.app.node.DeviceNetwork
 import gg.strims.app.node.LocalNode
+import gg.strims.app.node.followNetworks
 import gg.strims.app.rpc.Frontend
 import gg.strims.app.rpc.SIGN_IN_TIMEOUT
 import gg.strims.app.rpc.SvcTest
@@ -42,6 +45,9 @@ import gg.strims.video.v1.VideoIngressConfig
 import gg.strims.video.v1.VideoIngressGetChannelURLRequest
 import gg.strims.video.v1.VideoIngressSetConfigRequest
 import java.io.File
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 import java.nio.ByteBuffer
@@ -214,6 +220,25 @@ class StreamPlayerTest : SvcTest() {
       runBlocking(Dispatchers.Default) { session.signUp(ProfileFormValues("viewer", "hunter2", "", true)) }
       assertNull(session.state.value.error)
       val phone = session.state.value.frontend!!
+
+      // It listens on the device's network, a metered one, as that changes.
+      val wifi = DeviceNetwork(1, listOf(DeviceAddress(InetAddress.getByName("10.255.255.1"))), metered = true)
+      val networks = MutableStateFlow<DeviceNetwork?>(null)
+      val following = scope.launch { followNetworks(networks, phone.webRtc) }
+      fun listening() = runBlocking { phone.webRtc.getListen().sockets.filter { !it.draining }.map { it.address } }
+      assertTrue(listening().single().startsWith("127.0.0.1:"))
+      val hosts = NetworkInterface.getNetworkInterfaces().toList().flatMap { it.inetAddresses.toList() }
+      val host = hosts.firstOrNull { it is Inet4Address && !it.isLoopbackAddress && !it.isLinkLocalAddress }
+      assumeNotNull(host)
+      networks.value = wifi // An address the device doesn't have fails until the next.
+      networks.value = wifi.copy(addresses = listOf(DeviceAddress(host!!)))
+      await("a socket on the network") { listening().single().startsWith("${host.hostAddress}:") }
+      val first = listening()
+      networks.value = networks.value!!.copy(id = 2)
+      await("another on the next network") { listening() != first }
+      following.cancel()
+      runBlocking(Dispatchers.Default) { node.setNetwork(wifi) }
+
       runBlocking(Dispatchers.Default) {
         phone.networks.createNetworkFromInvitation(
           CreateNetworkFromInvitationRequest(alias = "viewer", invitation_bytes = invite.encode(invite.servers))

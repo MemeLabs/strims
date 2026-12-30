@@ -11,6 +11,9 @@
 //! HLS is served on a loopback port the system picks, which the device's
 //! other apps can reach: a playlist's URL is the secret. The API lets
 //! whoever reaches it make profiles and run the node, so no port serves it.
+//!
+//! WebRTC listens on loopback, which no peer reaches, until the app gives the
+//! device's addresses to `WebRTCFrontend.SetListen`.
 
 mod log;
 
@@ -52,6 +55,7 @@ pub enum NodeError {
 
 enum Command {
     Connect(NodeEnd),
+    SetMaxUpload(Option<u64>),
     /// Stop; the sender drops once the store is released.
     Stop(blocking::Sender<Infallible>),
 }
@@ -116,6 +120,14 @@ impl Node {
         }))
     }
 
+    /// Holds a profile's upload to `bytes_per_second` at most, whatever its
+    /// settings allow; none leaves it to them. A new node starts at none.
+    pub fn set_max_upload(&self, bytes_per_second: Option<u64>) -> Result<(), NodeError> {
+        self.commands
+            .send(Command::SetMaxUpload(bytes_per_second))
+            .map_err(|_| NodeError::Stopped)
+    }
+
     /// Stops the node and ends its connections. Blocks until the store may
     /// be opened again.
     pub fn stop(&self) {
@@ -164,6 +176,8 @@ fn config(store: String, device: String, insecure_links: bool) -> Config {
     };
     config.app.allow_insecure_ws = insecure_links;
     config.app.video.hls.local = true;
+    config.app.webrtc.enabled = true;
+    config.app.webrtc.listen = vec!["127.0.0.1:0".to_owned()];
     config
 }
 
@@ -197,6 +211,7 @@ fn run(
         let stopped = loop {
             match inbox.recv().await {
                 Some(Command::Connect(end)) => serve(&svc, end),
+                Some(Command::SetMaxUpload(max)) => svc.set_max_upload(max),
                 Some(Command::Stop(stopped)) => break Some(stopped),
                 None => break None,
             }

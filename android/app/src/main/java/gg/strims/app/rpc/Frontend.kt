@@ -17,6 +17,7 @@ import gg.strims.video.v1.HLSEgressClient
 import gg.strims.video.v1.VideoChannelFrontendClient
 import gg.strims.video.v1.VideoIngressClient
 import gg.strims.vnic.v1.VNICFrontendClient
+import gg.strims.vnic.v1.WebRTCFrontendClient
 import java.io.IOException
 import kotlin.time.Duration.Companion.seconds
 
@@ -36,6 +37,7 @@ class Frontend(rpc: RpcClient) : AutoCloseable by rpc {
   val videoChannels = VideoChannelFrontendClient(rpc)
   val videoIngress = VideoIngressClient(rpc)
   val vnic = VNICFrontendClient(rpc)
+  val webRtc = WebRTCFrontendClient(rpc)
 }
 
 /** Deriving a password's key takes longer than most calls. */

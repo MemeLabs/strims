@@ -29,6 +29,8 @@ data class SessionState(
   val profile: Profile? = null,
   val frontend: Frontend? = null,
   val error: Phrase? = null,
+  /** Whether [frontend] is of this device's node. */
+  val local: Boolean = false,
 )
 
 /**
@@ -87,7 +89,9 @@ class Session(private val dir: File, private val node: LocalNode) {
       frontend = Frontend(if (address.isEmpty()) node.connect() else RpcClient(address))
       val (linked, profile) = auth(frontend)
       if (linked != null) store(linked, address)
-      mutableState.update { it.copy(loading = false, profile = profile, frontend = frontend) }
+      mutableState.update {
+        it.copy(loading = false, profile = profile, frontend = frontend, local = address.isEmpty())
+      }
     } catch (e: Exception) {
       frontend?.close()
       if (e is CancellationException && e !is TimeoutCancellationException) throw e
