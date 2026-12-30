@@ -75,6 +75,23 @@ pub const TESTS: &[Test] = &[
     ),
     ("settings_list_what_rows_do", settings_list_what_rows_do),
     ("settings_let_their_pages_go", settings_let_their_pages_go),
+    ("settings_keep_a_rooms_css", settings_keep_a_rooms_css),
+    (
+        "settings_keep_css_without_scss",
+        settings_keep_css_without_scss,
+    ),
+    (
+        "settings_stay_where_the_user_went",
+        settings_stay_where_the_user_went,
+    ),
+    (
+        "settings_keep_a_name_typed_while_saving",
+        settings_keep_a_name_typed_while_saving,
+    ),
+    (
+        "settings_skip_emotes_removed_while_making",
+        settings_skip_emotes_removed_while_making,
+    ),
 ];
 
 type Calls = Rc<RefCell<Vec<(String, Vec<u8>)>>>;
@@ -1022,4 +1039,176 @@ fn settings_let_their_pages_go(app: &adw::Application) {
         }
         opened.window.destroy();
     }
+}
+
+/// The navigation that shows.
+fn view(opened: &Opened) -> adw::NavigationView {
+    find::<adw::NavigationView>(&opened.window, &|v| v.is_mapped()).unwrap()
+}
+
+/// What runs once, inside a call.
+type During = Rc<RefCell<Option<Box<dyn FnOnce()>>>>;
+
+fn run(during: &During) {
+    let f = during.borrow_mut().take();
+    if let Some(f) = f {
+        f();
+    }
+}
+
+fn settings_keep_a_rooms_css(app: &adw::Application) {
+    let css = Rc::new(RefCell::new(String::from("old")));
+    let opened = open(app, "chat", {
+        let css = css.clone();
+        move |method, _| {
+            is::<chat_rpc::GetServer>(method).then(|| {
+                Reply::value(&chat::GetServerResponse {
+                    server: Some(chat::Server {
+                        id: 1,
+                        network_key: network_key(2),
+                        room: Some(chat::Room {
+                            name: "renamed".into(),
+                            css: css.borrow().clone(),
+                        }),
+                        ..Default::default()
+                    }),
+                })
+            })
+        }
+    });
+    // The list has the name it had before.
+    go(&opened, &["test", "Name and Network"]);
+    let page = at(&opened, "Chat Server");
+    let name = entry(&page, "Name");
+    until("it loads", || (name.text() == "renamed").then_some(()));
+    name.set_text("lounge");
+    css.replace("new".into());
+    click(&page, "Save");
+    let saved = opened.once::<chat_rpc::UpdateServer>();
+    assert_eq!(saved.network_key, network_key(2));
+    let room = saved.room.unwrap();
+    assert_eq!((room.name.as_str(), room.css.as_str()), ("lounge", "new"));
+    opened.window.destroy();
+}
+
+fn settings_keep_css_without_scss(app: &adw::Application) {
+    let effects = vec![chat::EmoteEffect {
+        effect: Some(Effect::CustomCss(CustomCss {
+            style_sheet: Some(chat::StyleSheet {
+                css: ".this { color: red; }".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })),
+    }];
+    let opened = open(app, "chat", {
+        let effects = effects.clone();
+        move |method, req| {
+            is::<chat_rpc::GetEmote>(method).then(|| {
+                let Reply::Values(values) = fixtures::reply(World::Full, method, req) else {
+                    panic!("the fixture has the emote");
+                };
+                let mut res = chat::GetEmoteResponse::decode(values[0].as_slice()).unwrap();
+                res.emote.as_mut().unwrap().effects = effects.clone();
+                Reply::value(&res)
+            })
+        }
+    });
+    go(&opened, &["test", "Emotes", "PEPE"]);
+    let page = at(&opened, "Emote");
+    let name = entry(&page, "Name");
+    until("it loads", || (name.text() == "PEPE").then_some(()));
+    name.set_text("Pepe");
+    click(&page, "Save");
+    assert_eq!(opened.once::<chat_rpc::UpdateEmote>().effects, effects);
+    opened.window.destroy();
+}
+
+fn settings_stay_where_the_user_went(app: &adw::Application) {
+    let during = During::default();
+    let opened = open(app, "chat", {
+        let during = during.clone();
+        move |method, _| {
+            if is::<chat_rpc::UpdateTag>(method) {
+                run(&during);
+            }
+            None
+        }
+    });
+    go(&opened, &["test", "Tags", "nsfw"]);
+    let page = at(&opened, "Tag");
+    entry(&page, "Name").set_text("nsfl");
+    let view = view(&opened);
+    during.replace(Some(Box::new({
+        let view = view.clone();
+        move || {
+            view.pop();
+        }
+    })));
+    click(&page, "Save");
+    opened.once::<chat_rpc::UpdateTag>();
+    settle(600);
+    assert_eq!(view.visible_page().unwrap().title(), "Tags");
+    opened.window.destroy();
+}
+
+fn settings_keep_a_name_typed_while_saving(app: &adw::Application) {
+    let during = During::default();
+    let opened = open(app, "networks", {
+        let during = during.clone();
+        move |method, _| {
+            if is::<network_rpc::UpdateAlias>(method) {
+                run(&during);
+            }
+            is::<network_rpc::Get>(method).then(|| own_network(network::ServerConfig::default()))
+        }
+    });
+    go(&opened, &["Test Network"]);
+    let page = at(&opened, "Unknown");
+    let alias = entry(&page, "Your name on it");
+    alias.set_text("first");
+    during.replace(Some(Box::new({
+        let alias = alias.clone();
+        move || alias.set_text("second")
+    })));
+    alias.emit_by_name::<()>("apply", &[]);
+    assert_eq!(opened.once::<network_rpc::UpdateAlias>().alias, "first");
+    // Coming back loads what is stored.
+    go(&opened, &["Icon"]);
+    view(&opened).pop();
+    settle(600);
+    assert_eq!(alias.text(), "second");
+    opened.window.destroy();
+}
+
+fn settings_skip_emotes_removed_while_making(app: &adw::Application) {
+    let during = During::default();
+    let opened = open(app, "chat", {
+        let during = during.clone();
+        move |method, _| {
+            if is::<chat_rpc::CreateEmote>(method) {
+                run(&during);
+            }
+            None
+        }
+    });
+    go(&opened, &["test", "Emotes", "Create Several Emotes"]);
+    let page = at(&opened, "Create Several Emotes");
+    drop_on(
+        &row(&page, "Add Pictures"),
+        &[emote_file("PEPE"), emote_file("ComfyCat")],
+    );
+    let second = until("both are staged", || {
+        find::<adw::EntryRow>(&page, &|r| r.text() == "ComfyCat")
+    });
+    let remove = get::<gtk::Button>(&second, "remove", |b| {
+        b.tooltip_text().as_deref() == Some("Remove emote")
+    });
+    during.replace(Some(Box::new(move || remove.emit_clicked())));
+    click(&page, "Create Emotes");
+    at(&opened, "Emotes");
+    let made = opened.sent::<chat_rpc::CreateEmote>();
+    let names: Vec<_> = made.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(names, ["PEPE"]);
+    opened.window.destroy();
 }

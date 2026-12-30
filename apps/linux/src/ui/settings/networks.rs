@@ -230,6 +230,7 @@ fn edit(nav: &Nav, id: u64) -> Page {
             return;
         }
         let (ctx, alias) = (ctx.clone(), row.text().trim().to_owned());
+        let edits = form.edits();
         glib::spawn_future_local(async move {
             let req = UpdateAliasRequest { id, alias };
             let failed = "Couldn't change the name";
@@ -238,7 +239,7 @@ fn edit(nav: &Nav, id: u64) -> Page {
                 .await
                 .is_some()
             {
-                form.clean();
+                form.clean(edits);
             }
         });
     });

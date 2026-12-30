@@ -133,6 +133,10 @@ pub fn bulk(nav: &Nav, server_id: u64) -> Page {
                     return invalid("add a picture first");
                 }
                 for e in staged {
+                    // It may be removed while the ones before it are made.
+                    if e.group.parent().is_none() {
+                        continue;
+                    }
                     let Some(image) = e.picture.get() else {
                         continue;
                     };

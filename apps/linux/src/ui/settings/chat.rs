@@ -25,6 +25,7 @@ use super::fields::{
 use super::form::{List, Nav, Page, delete, required};
 use super::style::{self, Style};
 use crate::api::ApiError;
+use crate::ui::Ctx;
 use crate::ui::emotes::Emotes;
 use crate::ui::sprite::Sprite;
 
@@ -91,8 +92,8 @@ fn server(nav: &Nav, s: &Server) -> Page {
         link(title, move || nav.push(&build(&nav, id)))
     };
     let edit = link("Name and Network", {
-        let (nav, s) = (nav.clone(), s.clone());
-        move || nav.push(&room(&nav, Some(&s)))
+        let nav = nav.clone();
+        move || nav.push(&room(&nav, Some(id)))
     });
     page.group(
         "",
@@ -130,7 +131,15 @@ fn server(nav: &Nav, s: &Server) -> Page {
     page
 }
 
-fn room(nav: &Nav, old: Option<&Server>) -> Page {
+async fn get_server(ctx: &Ctx, id: u64) -> Result<Server, ApiError> {
+    ctx.api
+        .call::<rpc::GetServer>(pb::GetServerRequest { id })
+        .await?
+        .server
+        .ok_or_else(|| ApiError::new("the chat server is gone"))
+}
+
+fn room(nav: &Nav, old: Option<u64>) -> Page {
     let page = Page::new(if old.is_some() {
         "Chat Server"
     } else {
@@ -159,7 +168,7 @@ fn room(nav: &Nav, old: Option<&Server>) -> Page {
         }
     };
     let nav = nav.clone();
-    let Some(old) = old.cloned() else {
+    let Some(id) = old else {
         page.submit(
             "Save",
             move || {
@@ -177,20 +186,31 @@ fn room(nav: &Nav, old: Option<&Server>) -> Page {
         );
         return page;
     };
-    page.form.fill(|| {
-        name.set_text(&old.room.clone().unwrap_or_default().name);
-        network.store(&old.network_key);
+    let (ctx, form) = (nav.ctx.clone(), page.form.clone());
+    page.on_show(move |_| {
+        let (ctx, form) = (ctx.clone(), form.clone());
+        let (name, network) = (name.clone(), network.clone());
+        async move {
+            let server = get_server(&ctx, id).await?;
+            form.fill(|| {
+                name.set_text(&server.room.unwrap_or_default().name);
+                network.store(&server.network_key);
+            });
+            Ok(())
+        }
     });
     page.save(
         move || {
-            let ((ctx, network_key, room), old) = (read(), old.clone());
+            let (ctx, network_key, room) = read();
             async move {
+                // The room holds more than its name.
+                let old = get_server(&ctx, id).await?.room;
                 let room = Room {
                     name: room.name,
-                    ..old.room.unwrap_or_default()
+                    ..old.unwrap_or_default()
                 };
                 let req = pb::UpdateServerRequest {
-                    id: old.id,
+                    id,
                     network_key,
                     room: Some(room),
                 };
@@ -345,7 +365,7 @@ impl EmoteList {
 
 /// Fetches the listed emotes' pictures one after the other: together they
 /// don't fit a response.
-async fn load_pictures(ctx: crate::ui::Ctx, emotes: Rc<EmoteList>, load: u64) {
+async fn load_pictures(ctx: Ctx, emotes: Rc<EmoteList>, load: u64) {
     let ids: Vec<u64> = emotes.rows.borrow().iter().map(|r| r.id).collect();
     let pictures = Emotes::default();
     for id in ids {
@@ -434,8 +454,9 @@ fn emotes(nav: &Nav, server_id: u64) -> Page {
             };
             glib::spawn_future_local(async move {
                 let failed = "Couldn't change the emotes";
-                let res = ctx.call_or_toast::<rpc::UpdateEmotes>(req, failed).await;
-                if let (Some(_), Some(reload)) = (res, reload) {
+                ctx.call_or_toast::<rpc::UpdateEmotes>(req, failed).await;
+                // If it failed, one of them may be gone.
+                if let Some(reload) = reload {
                     reload();
                 }
             });

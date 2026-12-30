@@ -194,7 +194,14 @@ impl Page {
                 form.send();
             }
         });
-        let done = Rc::new(done);
+        // The user may have left the page while it was sent, and what
+        // follows moves on from it.
+        let page = self.page.downgrade();
+        let done = Rc::new(move |value| {
+            if page.upgrade().is_some_and(|p| is_open(&p)) {
+                done(value);
+            }
+        });
         form.sender.replace(Some(Rc::new(move || {
             let (res, done) = (send(), done.clone());
             Box::pin(async move {
@@ -230,6 +237,14 @@ impl Page {
             }
         }
     }
+}
+
+/// Whether the page is the one its navigation shows.
+fn is_open(page: &adw::NavigationPage) -> bool {
+    page.ancestor(adw::NavigationView::static_type())
+        .and_downcast::<adw::NavigationView>()
+        .and_then(|view| view.visible_page())
+        .is_some_and(|shown| shown == *page)
 }
 
 fn group(title: &str) -> adw::PreferencesGroup {
@@ -478,9 +493,14 @@ impl Form {
         }
     }
 
-    /// The fields are what is stored now.
-    pub fn clean(&self) {
-        self.0.clean.set(self.0.edits.get());
+    /// Counts the user's changes so far.
+    pub fn edits(&self) -> u64 {
+        self.0.edits.get()
+    }
+
+    /// The first `edits` changes are stored now.
+    pub fn clean(&self, edits: u64) {
+        self.0.clean.set(edits);
         self.0.refresh();
     }
 

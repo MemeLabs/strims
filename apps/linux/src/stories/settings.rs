@@ -233,6 +233,17 @@ pub fn answer(world: World, method: &str, req: &[u8]) -> Option<Reply> {
                 ],
             })
         }
+        "chat.v1.ChatServerFrontend.GetServer" => Reply::value(&chat::GetServerResponse {
+            server: Some(chat::Server {
+                id: 1,
+                network_key: fixtures::network_key(1),
+                room: Some(chat::Room {
+                    name: "test".into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+        }),
         "chat.v1.ChatServerFrontend.ListEmotes" => {
             let mut emotes = fixtures::assets().emotes;
             // Its caller asks for the names and labels alone.
