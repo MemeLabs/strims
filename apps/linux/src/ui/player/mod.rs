@@ -76,7 +76,10 @@ struct Inner {
     mini_controls: gtk::Box,
     mini_pointer: gtk::EventControllerMotion,
     mini_focus: gtk::EventControllerFocus,
+    /// Why nothing plays, and the button to try again.
+    notice: gtk::Box,
     status: gtk::Label,
+    retry: gtk::Button,
     spinner: gtk::Widget,
     play: gtk::Button,
     mute: gtk::Button,
@@ -96,8 +99,6 @@ struct Inner {
     playing: RefCell<Option<Playing>>,
     paused: Cell<bool>,
     mini: Cell<bool>,
-    /// It goes back to its page, as it is.
-    expanding: Cell<bool>,
     /// The menu as it was last built.
     menu: RefCell<Menu>,
     pip: RefCell<Option<gtk::Window>>,
@@ -196,10 +197,21 @@ impl PlayerView {
             .accessible_role(gtk::AccessibleRole::Alert)
             .wrap(true)
             .justify(gtk::Justification::Center)
+            .build();
+        let retry = gtk::Button::builder()
+            .label("Try Again")
+            .halign(gtk::Align::Center)
+            .css_classes(["pill", "suggested-action"])
+            .build();
+        let notice = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(12)
             .halign(gtk::Align::Center)
             .valign(gtk::Align::Center)
             .visible(false)
             .build();
+        notice.append(&status);
+        notice.append(&retry);
         let spinner = still::spinner();
         spinner.set_visible(false);
         let play = icon_button("media-playback-pause-symbolic", "Pause");
@@ -257,7 +269,7 @@ impl PlayerView {
         controls.append(&theater);
         controls.append(&fullscreen);
         controls.append(&close);
-        for overlay in [spinner.upcast_ref::<gtk::Widget>(), status.upcast_ref()] {
+        for overlay in [spinner.upcast_ref::<gtk::Widget>(), notice.upcast_ref()] {
             screen.add_overlay(overlay);
         }
         for overlay in [&controls, &mini_controls] {
@@ -326,7 +338,9 @@ impl PlayerView {
             mini_controls,
             mini_pointer: gtk::EventControllerMotion::new(),
             mini_focus: gtk::EventControllerFocus::new(),
+            notice,
             status,
+            retry,
             spinner,
             play,
             mute,
@@ -346,7 +360,6 @@ impl PlayerView {
             playing: RefCell::default(),
             paused: Cell::new(false),
             mini: Cell::new(false),
-            expanding: Cell::new(false),
             menu: RefCell::default(),
             pip: RefCell::default(),
             window: RefCell::default(),
@@ -426,6 +439,8 @@ impl PlayerView {
                 }
             });
         });
+        // The button goes with its click.
+        self.on_click(&inner.retry, |v| soon(move || v.retry()));
         self.on_click(&inner.captions_button, |v| v.next_captions());
         self.on_click(&inner.fullscreen, |v| {
             let _ = v.0.fullscreen.activate_action("win.fullscreen", None);
@@ -629,9 +644,7 @@ impl PlayerView {
             listing: p.listing.clone(),
         });
         if let Some(to) = to {
-            self.0.expanding.set(true);
             self.0.ctx.go(to);
-            self.0.expanding.set(false);
         }
     }
 
@@ -831,8 +844,7 @@ impl PlayerView {
         self.show_status();
     }
 
-    /// Plays a network's listing, unless it is what plays: one that failed or
-    /// ended is tried again.
+    /// Plays a network's listing, unless it is what plays.
     pub fn open(&self, network_key: &[u8], listing: &Listing) {
         let same = self
             .0
@@ -840,7 +852,7 @@ impl PlayerView {
             .borrow()
             .as_ref()
             .is_some_and(|p| p.network_key == network_key && p.listing == *listing);
-        if same && (self.0.expanding.get() || !self.is_over()) {
+        if same {
             return;
         }
         self.leave();
@@ -875,14 +887,22 @@ impl PlayerView {
         self.show_status();
     }
 
-    /// Whether the swarm's stream that is open failed or ended.
-    fn is_over(&self) -> bool {
-        let playing = self.0.playing.borrow();
-        let swarm = playing.as_ref().and_then(Playing::swarm);
-        swarm.is_some_and(|s| {
-            let ended = |(_, p): &(String, Player)| *p.status.get() == Status::Ended;
-            s.choice.failure().is_some() || s.plays.as_ref().is_some_and(ended)
-        })
+    /// Plays the swarm's stream that is open anew.
+    fn retry(&self) {
+        let listing = self.0.playing.borrow().as_ref().map(|p| p.listing.clone());
+        let Some(listing) = listing else { return };
+        let source = self.source(&listing);
+        if let Some(p) = self.0.playing.borrow_mut().as_mut() {
+            p.source = source;
+        }
+        if self.0.paused.get() {
+            self.toggle_paused();
+        }
+        let item = self.0.item.borrow().clone();
+        if item.is_some() {
+            self.show_item(item);
+        }
+        self.show_status();
     }
 
     fn source(&self, listing: &Listing) -> Source {
@@ -1123,7 +1143,9 @@ impl PlayerView {
             Some(Source::Site(_)) | None => (String::new(), false),
         };
         self.0.status.set_label(&text);
-        self.0.status.set_visible(!text.is_empty());
+        self.0.notice.set_visible(!text.is_empty());
+        let swarm = matches!(source, Some(Source::Swarm(_)));
+        self.0.retry.set_visible(swarm);
         self.0.spinner.set_visible(waiting && !self.0.paused.get());
     }
 

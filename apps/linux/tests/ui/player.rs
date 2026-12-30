@@ -328,16 +328,19 @@ fn player_tries_again(app: &adw::Application) {
     let v = View::new(app, |_| Reply::Error(ApiError::new("stream closed")));
     v.watch(0);
     let status = v.label("status");
-    until("nothing plays", || status.is_visible().then_some(()));
+    until("nothing plays", || status.is_mapped().then_some(()));
+    settle(200);
+    shot("player-failed");
     let opened = v.opened().len();
-    v.shell.player().set_mini(true);
-    v.button("Back to the player").emit_clicked();
-    settle(300);
-    assert_eq!(v.opened().len(), opened, "going back leaves it as it is");
     v.watch(0);
+    settle(300);
+    assert_eq!(v.opened().len(), opened, "only the viewer tries it again");
+    click(&v.window, "Try Again");
     until("it is tried again", || {
         (v.opened().len() == 2 * opened).then_some(())
     });
+    until("nothing plays again", || status.is_mapped().then_some(()));
+    assert_eq!(v.calls("Join").len(), 1);
 }
 
 fn press() {
@@ -578,7 +581,7 @@ fn player_falls_back_to_a_rendition(app: &adw::Application) {
     let opened = v.opened();
     assert!(opened.last().unwrap().ends_with("-720"), "{opened:?}");
     assert!(opened.len() > 1, "{opened:?}");
-    assert!(!v.label("status").is_visible());
+    assert!(!v.label("status").is_mapped());
     drop(v);
 
     let v = View::new(app, |_| {
@@ -590,7 +593,7 @@ fn player_falls_back_to_a_rendition(app: &adw::Application) {
     });
     v.watch(0);
     let status = v.label("status");
-    until("none does", || status.is_visible().then_some(()));
+    until("none does", || status.is_mapped().then_some(()));
     assert_eq!(status.label(), "This stream can't play here\nno such swarm");
     assert_eq!(v.opened().len(), 3);
     assert!(!v.spins());
@@ -938,7 +941,7 @@ fn player_says_what_it_cant_decode(app: &adw::Application) {
     let v = View::new(app, |_| plays());
     v.watch(0);
     let status = v.label("status");
-    until("it says so", || status.is_visible().then_some(()));
+    until("it says so", || status.is_mapped().then_some(()));
     assert_eq!(
         status.label(),
         "This stream can't play here\nNothing here decodes its picture"
