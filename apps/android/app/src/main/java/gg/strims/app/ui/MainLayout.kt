@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -66,6 +67,9 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.Player
 import gg.strims.app.player.PlayerState
 import gg.strims.app.session.DirectoryItem
+import gg.strims.app.ui.chat.LocalOutsideTouches
+import gg.strims.app.ui.chat.OutsideTouches
+import gg.strims.app.ui.chat.outsideChat
 import gg.strims.network.v1.directory.Network
 
 private val FOOTER_SIZE = 48.dp
@@ -164,7 +168,13 @@ fun MainLayout(
     }
   // One chat too, which keeps its drafts and its place as the screen turns.
   val currentChat by rememberUpdatedState(chat)
-  val movedChat = remember(drawer) { movableContentOf<Modifier> { currentChat(drawer, it) } }
+  val outside = remember { OutsideTouches() }
+  val movedChat =
+    remember(drawer) {
+      movableContentOf<Modifier> {
+        CompositionLocalProvider(LocalOutsideTouches provides outside) { currentChat(drawer, it) }
+      }
+    }
   val placed: @Composable (Modifier) -> Unit = { if (hasVideo && !fullscreen) video(it) }
 
   val open = { item: DirectoryItem ->
@@ -276,7 +286,7 @@ fun MainLayout(
                   fullHeight,
                   onToggleHeight = { fullHeight = !fullHeight },
                   // Aside at its size beside chat: a larger one would ask for a better rendition.
-                  if (showVideo) Modifier.weight(1f)
+                  if (showVideo) Modifier.weight(1f).outsideChat(outside)
                   else Modifier.aside().width((width - chatWidth).coerceAtLeast(0.dp)),
                   placed,
                 )
@@ -297,7 +307,7 @@ fun MainLayout(
                     showChat -> Modifier.height(videoHeight)
                     else -> Modifier.weight(1f)
                   }
-                Box(size.fillMaxWidth().background(Color.Black)) { placed(Modifier.fillMaxSize()) }
+                Box(size.fillMaxWidth().background(Color.Black).outsideChat(outside)) { placed(Modifier.fillMaxSize()) }
               }
               movedChat(if (showChat) Modifier.weight(1f) else Modifier.aside())
             }

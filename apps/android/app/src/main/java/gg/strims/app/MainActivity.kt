@@ -17,7 +17,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -116,6 +115,10 @@ class AppModel(app: android.app.Application, private val saved: SavedStateHandle
   private val device = deviceNetworks(app).stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
   init {
+    chat.onFailure = {
+      // Closing the connection fails the calls still under way.
+      if (session.state.value.profile != null) toasts.show(it, status = Notification.Status.STATUS_ERROR)
+    }
     viewModelScope.launch { device.filterNotNull().collect(node::setNetwork) }
     viewModelScope.launch {
       networks.state.map { it.wanted }.distinctUntilChanged().collect { saved[NETWORK] = it?.toByteArray() }
@@ -221,7 +224,6 @@ private fun App(model: AppModel) {
     val chat by model.chat.state.collectAsState()
     val networks by model.networks.state.collectAsState()
     var adding by rememberSaveable { mutableStateOf(false) }
-    var linksOpened by remember { mutableIntStateOf(0) }
     val drawer = rememberDrawerState()
     val chatShown = drawer.open && !drawer.covered
     LaunchedEffect(chatShown) { model.chat.setShown(chatShown) }
@@ -239,7 +241,22 @@ private fun App(model: AppModel) {
         nav = { NetworkNav(networks, model.networks::select, model.networks::move, { adding = true }, it) },
         network = networks.selected,
         onHome = { model.networks.select(null) },
-        chat = { d, modifier -> ChatPane(chat, listings.rooms(), model.chat, d, modifier) },
+        chat = { d, modifier ->
+          ChatPane(
+            chat,
+            listings.rooms(),
+            model.chat,
+            d,
+            modifier,
+            onOpen = { item ->
+              // A network without a room is known by its key alone.
+              val network = networks.ordered.find { it.key == item.network.key }
+              val known = if (network == null) item else item.copy(network = Network(network.id, network.name, network.key))
+              session.frontend?.let { model.player.open(it, known) }
+              d.reveal()
+            },
+          )
+        },
         drawer = drawer,
         // As the web's, a stream opened by a link goes in the first network, or the one showing.
         embedNetwork =
@@ -247,9 +264,9 @@ private fun App(model: AppModel) {
             ?.let { Network(it.id, it.name, it.key) } ?: Network(),
         settings = { open, onClose ->
           val left = ChatOnLeft(chatOnLeft, model::setChatOnLeft)
-          LaunchedEffect(linksOpened) { if (linksOpened > 0) onClose() }
           SettingsOverlay(open, session.frontend, model.viewModelScope, left, onClose)
         },
+        onSwapSides = { model.setChatOnLeft(!chatOnLeft) },
       )
     }
     if (adding) {
@@ -265,8 +282,8 @@ private fun App(model: AppModel) {
       OpenLink(model, session.profile?.name.orEmpty(), networks) { stream ->
         // Nothing is to cover what the link opened.
         adding = false
-        linksOpened++
         if (stream != null) model.player.open(frontend, stream)
+        drawer.reveal()
         drawer.open = stream != null
       }
     }

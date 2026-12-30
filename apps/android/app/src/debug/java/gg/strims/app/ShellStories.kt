@@ -15,11 +15,16 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import gg.strims.app.ui.DrawerState
 import gg.strims.app.ui.LocalChatOnLeft
+import gg.strims.app.ui.chat.ChatPanels
 
 /** The layout's shapes. Those named tablet_ are for a tablet's screen. */
 internal val shellStories: Map<String, @Composable () -> Unit> =
   mapOf(
     "player_left" to { OnLeft { Playing() } },
+    "player_left_emotes" to
+      {
+        OnLeft { Main(watching, DrawerState(open = true), chat = chatStory(), panels = ChatPanels(emotes = true)) }
+      },
     "player_typing" to { Typing { Playing() } },
     "tablet_directory" to { Playing(open = false) },
     "tablet_player" to { Playing() },
