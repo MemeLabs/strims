@@ -1,0 +1,8 @@
+.tile { padding: 0; }
+.tile .thumbnail { background: black; border-radius: 0; }
+.tile .viewers {
+  background: rgba(0, 0, 0, 0.7); color: white; border-radius: 4px;
+  padding: 1px 6px; margin: 4px; font-size: 0.85em;
+}
+.stat { color: var(--strims-orange); }
+.tile .count { background: #007e00; color: white; border-radius: 4px; padding: 1px 5px; }

@@ -13,16 +13,12 @@ use strims_proto::network::v1::WatchNetworksRequest;
 use strims_proto::network::v1::directory::FrontendWatchAssetBundlesRequest;
 use strims_proto::network::v1::directory::directory_frontend_methods::WatchAssetBundles;
 use strims_proto::network::v1::network_frontend_methods::Watch as WatchNetworks;
-use strims_proto::notification::v1::notification::Status;
-use strims_proto::notification::v1::notification_frontend_methods::{
-    Dismiss, Watch as WatchNotifications,
-};
-use strims_proto::notification::v1::{DismissRequest, Notification, WatchRequest, event};
 
 use super::chat::Panel;
 use super::directory::{self, Filter};
 use super::player::PlayerView;
-use super::{Ctx, Go, logo, nav, settings, spawn_for};
+use super::search::Search;
+use super::{Ctx, Go, invite, logo, monitor, nav, notifications, settings, spawn_for};
 use crate::store::Store;
 
 /// The chat's width beside the content.
@@ -47,12 +43,14 @@ struct Inner {
     filter: Store<Filter>,
     /// The directory's network; it stays the one while a stream plays.
     current: Store<Option<Vec<u8>>>,
-    search: gtk::SearchEntry,
+    search: Search,
     settings: RefCell<Option<adw::Dialog>>,
 }
 
 impl Shell {
     pub fn new(ctx: &Ctx) -> Shell {
+        let filter = Store::<Filter>::default();
+        let search = Search::new(ctx, &filter);
         let home = gtk::Button::builder()
             .child(
                 &gtk::Image::builder()
@@ -64,11 +62,6 @@ impl Shell {
             .css_classes(["flat"])
             .build();
         home.update_property(&[gtk::accessible::Property::Label("Directory")]);
-        let search = gtk::SearchEntry::builder()
-            .placeholder_text("Search…")
-            .width_request(200)
-            .hexpand(true)
-            .build();
         let chat_button = gtk::ToggleButton::builder()
             .icon_name("user-available-symbolic")
             .tooltip_text("Chat (Alt+R)")
@@ -79,6 +72,7 @@ impl Shell {
         main.append(Some("Settings"), Some("win.settings::profile"));
         main.append(Some("Swap Chat Side"), Some("win.swap-chat"));
         main.append(Some("Fill Window with Chat"), Some("win.full-chat"));
+        main.append(Some("Activity Monitor"), Some("win.monitor"));
         let session = gio::Menu::new();
         session.append(Some("Log Out"), Some("win.log-out"));
         menu.append_section(Some(&ctx.name), &main);
@@ -94,13 +88,12 @@ impl Shell {
         header.set_title_widget(Some(
             &adw::Clamp::builder()
                 .maximum_size(300)
-                .child(&search)
+                .child(search.widget())
                 .build(),
         ));
         header.pack_end(&menu_button);
         header.pack_end(&chat_button);
 
-        let filter = Store::<Filter>::default();
         let current = Store::default();
         let nav = nav::build(ctx, &current);
         let player = PlayerView::new(ctx);
@@ -109,8 +102,11 @@ impl Shell {
         pages.add_named(player.page(), Some("player"));
         let mini = gtk::Overlay::builder().child(&pages).build();
         let chat = Panel::new(ctx);
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        content.append(&mini);
+        content.append(chat.mini_bar());
         let split = adw::OverlaySplitView::builder()
-            .content(&mini)
+            .content(&content)
             .sidebar(chat.widget())
             .sidebar_position(gtk::PackType::End)
             .max_sidebar_width(CHAT_WIDTH)
@@ -192,17 +188,9 @@ impl Shell {
             let ctx = inner.ctx.clone();
             move |_| ctx.go(Go::Directory(None))
         });
-        inner.search.connect_search_changed({
+        inner.search.on_query({
             let with = with.clone();
-            move |entry| {
-                let query = entry.text().to_string();
-                with(&|s| {
-                    if !query.is_empty() {
-                        s.show_directory();
-                    }
-                    s.0.filter.update(|f| f.query.clone_from(&query));
-                });
-            }
+            move || with(&|s| s.show_directory())
         });
         inner.ctx.on_go({
             let with = with.clone();
@@ -268,18 +256,7 @@ impl Shell {
                 }
             }
         });
-        let ctx = self.0.ctx.clone();
-        let root = self.0.root.downgrade();
-        spawn_for(&self.0.root, async move {
-            let mut events = ctx.api.stream::<WatchNotifications>(WatchRequest {});
-            while let Some(Ok(e)) = events.next().await {
-                if let (Some(event::Body::Notification(n)), Some(root)) =
-                    (e.event.and_then(|e| e.body), root.upgrade())
-                {
-                    notify(&ctx, &root, n);
-                }
-            }
-        });
+        notifications::watch(&self.0.ctx, &self.0.root);
     }
 
     fn show_directory(&self) {
@@ -358,6 +335,7 @@ impl Shell {
                 inner.split.set_show_sidebar(true);
                 inner.chat.open_whispers(peer_key, &alias);
             }
+            Go::Invite(code) => invite::show(&inner.ctx, &code),
             Go::Settings(page) => self.open_settings(page),
         }
     }
@@ -408,8 +386,12 @@ impl Shell {
         split.set_show_sidebar(true);
     }
 
+    pub fn show_monitor(&self) {
+        monitor::show(&self.0.ctx, &self.0.root);
+    }
+
     pub fn focus_search(&self) {
-        self.0.search.grab_focus();
+        self.0.search.focus();
     }
 
     /// Leaves the rooms and what plays, as the session ends.
@@ -431,33 +413,4 @@ fn empty() -> gtk::gdk::Texture {
         4,
     )
     .upcast()
-}
-
-/// Shows a notification in the window, or on the desktop when the window
-/// isn't the one in use.
-fn notify(ctx: &Ctx, root: &adw::BreakpointBin, n: Notification) {
-    let text = match (n.title.as_str(), n.message.as_str()) {
-        (title, "") => title.to_owned(),
-        ("", message) => message.to_owned(),
-        (title, message) => format!("{title}: {message}"),
-    };
-    let toast = adw::Toast::builder()
-        .title(&text)
-        .use_markup(false)
-        .timeout(if n.status() == Status::Error { 0 } else { 6 })
-        .build();
-    toast.connect_dismissed({
-        let (ctx, id) = (ctx.clone(), n.id);
-        move |_| ctx.send::<Dismiss>(DismissRequest { ids: vec![id] }, "Couldn't dismiss it")
-    });
-    ctx.show_toast(toast);
-    let window = root.root().and_downcast::<gtk::Window>();
-    if let Some(app) = window
-        .filter(|w| !w.is_active())
-        .and_then(|w| w.application())
-    {
-        let desktop = gio::Notification::new("Strims");
-        desktop.set_body(Some(&text));
-        app.send_notification(Some(&format!("notification-{}", n.id)), &desktop);
-    }
 }

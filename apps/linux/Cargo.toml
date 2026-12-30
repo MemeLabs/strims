@@ -26,6 +26,7 @@ path = "src/bin/storybook.rs"
 
 [[test]]
 name = "ui"
+path = "tests/ui/main.rs"
 harness = false
 
 [dependencies]

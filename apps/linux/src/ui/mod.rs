@@ -7,9 +7,13 @@ pub mod chat;
 pub mod directory;
 pub mod emotes;
 pub mod images;
+pub mod invite;
 pub mod landing;
+pub mod monitor;
 pub mod nav;
+pub mod notifications;
 pub mod player;
+pub mod search;
 pub mod settings;
 pub mod shell;
 pub mod sprite;
@@ -49,6 +53,8 @@ pub enum Go {
     Whisper { peer_key: Vec<u8>, alias: String },
     /// A page of the settings.
     Settings(&'static str),
+    /// Join the network this code invites to.
+    Invite(String),
 }
 
 /// What the views of a signed-in session share.
@@ -176,7 +182,15 @@ pub fn load_style() {
         provider
     };
     let priority = gtk::STYLE_PROVIDER_PRIORITY_APPLICATION;
-    let style = provider(include_str!("style.css"));
+    let style = provider(concat!(
+        include_str!("style.css"),
+        include_str!("css/chat.css"),
+        include_str!("css/directory.css"),
+        include_str!("css/monitor.css"),
+        include_str!("css/people.css"),
+        include_str!("css/player.css"),
+        include_str!("css/settings.css"),
+    ));
     gtk::style_context_add_provider_for_display(&display, &style, priority);
     let dark = provider(include_str!("dark.css"));
     let follow = move |manager: &adw::StyleManager| {

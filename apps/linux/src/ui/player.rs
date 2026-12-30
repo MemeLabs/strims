@@ -19,7 +19,8 @@ use strims_proto::network::v1::directory::{
 use strims_proto::video::v1::EgressOpenStreamRequest;
 
 use super::{Ctx, icon_button, images, line, still};
-use crate::listings::{Listings, embed_url, format_count};
+use crate::embed::embed_url;
+use crate::listings::{Listings, format_count};
 use crate::media::{Player, Status};
 
 const HIDE_CONTROLS_AFTER: Duration = Duration::from_secs(3);

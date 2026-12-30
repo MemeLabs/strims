@@ -3,7 +3,15 @@
 
 //! The views on fixed data, after the web storybook's stories.
 
+mod chat;
+mod directory;
 pub mod fixtures;
+mod landing;
+mod layout;
+mod monitor;
+mod people;
+mod player;
+mod settings;
 
 use std::cell::Cell;
 
@@ -39,184 +47,21 @@ const fn story(
     Story { name, size, show }
 }
 
-pub const STORIES: &[Story] = &[
-    story("Landing/Profiles", (800, 700), |w, _| {
-        landing(w).set_profiles(&profiles());
-        nothing()
-    }),
-    story("Landing/Log In", (800, 700), |w, _| {
-        landing(w).show_page("login");
-        nothing()
-    }),
-    story("Landing/Sign Up", (800, 700), |w, _| {
-        landing(w).set_profiles(&[]);
-        nothing()
-    }),
-    story("Landing/Error", (800, 700), |w, _| {
-        let request = Request::SignIn {
-            address: String::new(),
-            request: Default::default(),
-        };
-        landing(w).fail(&request, &ApiError::new("the password is wrong"));
-        nothing()
-    }),
-    story("Layout/Directory", WINDOW, |w, p| {
-        let (_, s) = shell(w, p, World::Full);
-        room(&s)
-    }),
-    story("Layout/No Networks", WINDOW, |w, p| {
-        shell(w, p, World::New);
-        nothing()
-    }),
-    story("Layout/Nothing On", WINDOW, |w, p| {
-        shell(w, p, World::Quiet);
-        nothing()
-    }),
-    story("Layout/Chat Left", WINDOW, |w, p| {
-        p.update(|p| (p.chat_left, p.wide_nav) = (true, true));
-        let (_, s) = shell(w, p, World::Full);
-        room(&s)
-    }),
-    story("Layout/Narrow", (480, 800), |w, p| {
-        shell(w, p, World::Full);
-        nothing()
-    }),
-    story("Layout/Playing", WINDOW, |w, p| {
-        let (ctx, s) = shell(w, p, World::Full);
-        watch(&ctx, 0);
-        let after = room(&s);
-        Box::new(move || {
-            after();
-            s.player().show_controls();
-        })
-    }),
-    story("Layout/Embed", WINDOW, |w, p| {
-        let (ctx, s) = shell(w, p, World::Full);
-        watch(&ctx, 9);
-        room(&s)
-    }),
-    story("Layout/Mini Player", WINDOW, |w, p| {
-        let (ctx, s) = shell(w, p, World::Full);
-        watch(&ctx, 0);
-        ctx.go(Go::Directory(None));
-        room(&s)
-    }),
-    story("Chat/Room", PANE, |w, p| {
-        let (_, panel) = chat(w, p, World::Full);
-        panel.open_room(fixtures::network_key(1), ROOM_KEY.to_vec(), "test");
-        nothing()
-    }),
-    story("Chat/Whispers", PANE, |w, p| {
-        let (_, panel) = chat(w, p, World::Full);
-        let mut key = b"jbpratt".to_vec();
-        key.resize(32, 0);
-        panel.open_whispers(key, "jbpratt");
-        nothing()
-    }),
-    story("Chat/Menu Rooms", PANE, |w, p| {
-        chat(w, p, World::Full);
-        nothing()
-    }),
-    story("Chat/Menu Whispers", PANE, |w, p| {
-        chat(w, p, World::Full);
-        menu_page(w, "whispers")
-    }),
-    story("Chat/Menu Settings", PANE, |w, p| {
-        chat(w, p, World::Full);
-        menu_page(w, "settings")
-    }),
-    story("Chat/Menu Empty", PANE, |w, p| {
-        chat(w, p, World::Quiet);
-        nothing()
-    }),
-    story("Chat/Emotes", PANE, |w, p| {
-        let (_, panel) = chat(w, p, World::Full);
-        panel.open_room(fixtures::network_key(1), ROOM_KEY.to_vec(), "test");
-        let w = w.clone();
-        Box::new(move || {
-            if let Some(b) =
-                find::<gtk::MenuButton>(&w, &|b| b.tooltip_text().as_deref() == Some("Emotes"))
-            {
-                b.popup();
-            }
-        })
-    }),
-    story("Chat/Completions", PANE, |w, p| {
-        let (_, panel) = chat(w, p, World::Full);
-        panel.open_room(fixtures::network_key(1), ROOM_KEY.to_vec(), "test");
-        let w = w.clone();
-        Box::new(move || {
-            if let Some(e) = find::<gtk::Entry>(&w, &|_| true) {
-                e.grab_focus();
-                e.set_text("Comf");
-                e.set_position(-1);
-            }
-        })
-    }),
-    story("Settings/Profile", WINDOW, |w, p| {
-        settings(w, p, "profile", &[])
-    }),
-    story("Settings/Devices", WINDOW, |w, p| {
-        settings(w, p, "profile", &["Devices"])
-    }),
-    story("Settings/Appearance", WINDOW, |w, p| {
-        settings(w, p, "appearance", &[])
-    }),
-    story("Settings/Networks", WINDOW, |w, p| {
-        settings(w, p, "networks", &[])
-    }),
-    story("Settings/Network Create", WINDOW, |w, p| {
-        settings(w, p, "network-create", &[])
-    }),
-    story("Settings/Network Join", WINDOW, |w, p| {
-        settings(w, p, "network-join", &[])
-    }),
-    story("Settings/Network", WINDOW, |w, p| {
-        settings(w, p, "networks", &["Test Network"])
-    }),
-    story("Settings/Network Peers", WINDOW, |w, p| {
-        settings(w, p, "networks", &["Test Network", "Peers"])
-    }),
-    story("Settings/Network Directory", WINDOW, |w, p| {
-        settings(w, p, "networks", &["Test Network", "Directory"])
-    }),
-    story("Settings/Network Invite", WINDOW, |w, p| {
-        settings(w, p, "networks", &["Test Network", "Create Invite"])
-    }),
-    story("Settings/Bootstraps", WINDOW, |w, p| {
-        settings(w, p, "bootstraps", &[])
-    }),
-    story("Settings/Chat Servers", WINDOW, |w, p| {
-        settings(w, p, "chat", &[])
-    }),
-    story("Settings/Chat Server", WINDOW, |w, p| {
-        settings(w, p, "chat", &["test"])
-    }),
-    story("Settings/Emotes", WINDOW, |w, p| {
-        settings(w, p, "chat", &["test", "Emotes"])
-    }),
-    story("Settings/Emote", WINDOW, |w, p| {
-        settings(w, p, "chat", &["test", "Emotes", "NODDERS"])
-    }),
-    story("Settings/Video", WINDOW, |w, p| {
-        settings(w, p, "video", &[])
-    }),
-    story("Settings/Channels", WINDOW, |w, p| {
-        settings(w, p, "video", &["Channels"])
-    }),
-    story("Settings/Channel", WINDOW, |w, p| {
-        settings(w, p, "video", &["Channels", "Create Channel"])
-    }),
-    story("Settings/Autoseed", WINDOW, |w, p| {
-        settings(w, p, "autoseed", &[])
-    }),
-    story("Settings/Connections", WINDOW, |w, p| {
-        settings(w, p, "vnic", &[])
-    }),
-    story("Settings/Debug", WINDOW, |w, p| {
-        settings(w, p, "debug", &[])
-    }),
-];
+/// Every story.
+pub fn all() -> impl Iterator<Item = &'static Story> {
+    [
+        landing::STORIES,
+        layout::STORIES,
+        player::STORIES,
+        directory::STORIES,
+        people::STORIES,
+        chat::STORIES,
+        monitor::STORIES,
+        settings::STORIES,
+    ]
+    .into_iter()
+    .flatten()
+}
 
 impl Story {
     /// Fills `window` with the story; the result runs once it shows.

@@ -214,6 +214,7 @@ impl Window {
         add("toggle-chat", &["<Alt>r"], |_, s| s.toggle_chat());
         add("swap-chat", &["<Alt>y"], |_, s| s.swap_chat());
         add("full-chat", &["<Alt>c"], |_, s| s.toggle_full_chat());
+        add("monitor", &[], |_, s| s.show_monitor());
         add("search", &["<Control>f"], |_, s| s.focus_search());
         add("preferences", &["<Control>comma"], |_, s| {
             s.open_settings("profile");

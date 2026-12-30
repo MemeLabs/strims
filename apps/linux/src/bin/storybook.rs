@@ -21,7 +21,7 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 use strims_linux::picture::Picture;
 use strims_linux::prefs::Scheme;
-use strims_linux::stories::{STORIES, Story, fixtures};
+use strims_linux::stories::{self, Story, fixtures};
 use strims_linux::ui::{self, still};
 
 /// How long a story settles before its picture.
@@ -65,8 +65,7 @@ fn main() -> ExitCode {
             _ => filter = arg,
         }
     }
-    let stories: Vec<&'static Story> = STORIES
-        .iter()
+    let stories: Vec<&'static Story> = stories::all()
         .filter(|s| s.name.contains(&filter))
         .enumerate()
         .filter(|(i, _)| i % shard.1 == shard.0)

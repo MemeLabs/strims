@@ -29,7 +29,7 @@ use strims_linux::api::Api;
 use strims_linux::logins::Logins;
 use strims_linux::node::{Node, Server};
 use strims_linux::prefs::{Prefs, Scheme};
-use strims_linux::stories::{STORIES, find};
+use strims_linux::stories::{self, find};
 use strims_linux::ui;
 use strims_linux::ui::landing::{Landing, Request};
 use strims_linux::ui::window::Window;
@@ -46,26 +46,20 @@ use strims_svc::Db;
 
 const STEP: Duration = Duration::from_secs(20);
 
+mod chat;
+mod directory;
+mod layout;
+mod monitor;
+mod people;
+mod player;
+mod settings;
+
 type Test = (&'static str, fn(&adw::Application));
 
-const TESTS: &[Test] = &[
-    ("chat_draws_messages", chat_draws_messages),
-    ("completions_follow_the_word", completions_follow_the_word),
-    ("whispers_show", whispers_show),
-    ("search_filters_the_directory", search_filters_the_directory),
-    (
-        "landing_asks_for_what_was_typed",
-        landing_asks_for_what_was_typed,
-    ),
-    (
-        "a_closed_window_frees_its_views",
-        a_closed_window_frees_its_views,
-    ),
-    (
-        "node_signs_up_chats_and_plays",
-        node_signs_up_chats_and_plays,
-    ),
-];
+const TESTS: &[Test] = &[(
+    "node_signs_up_chats_and_plays",
+    node_signs_up_chats_and_plays,
+)];
 
 fn main() {
     let filter = std::env::args().skip(1).find(|a| !a.starts_with('-'));
@@ -76,7 +70,17 @@ fn main() {
         .build();
     app.register(gio::Cancellable::NONE).unwrap();
     ui::load_style();
-    for (name, test) in TESTS {
+    let tests = [
+        layout::TESTS,
+        chat::TESTS,
+        directory::TESTS,
+        people::TESTS,
+        player::TESTS,
+        monitor::TESTS,
+        settings::TESTS,
+        TESTS,
+    ];
+    for (name, test) in tests.into_iter().flatten() {
         if filter.as_ref().is_none_or(|f| name.contains(f.as_str())) {
             test(&app);
             println!("ok {name}");
@@ -128,7 +132,7 @@ fn wait<T: 'static>(what: &str, future: impl Future<Output = T> + 'static) -> T 
 }
 
 fn story(app: &adw::Application, name: &str) -> adw::ApplicationWindow {
-    let story = STORIES.iter().find(|s| s.name == name).unwrap();
+    let story = stories::all().find(|s| s.name == name).unwrap();
     let window = adw::ApplicationWindow::builder().application(app).build();
     let after = story.show(&window, Scheme::Dark);
     window.present();
@@ -172,168 +176,6 @@ fn chat_text(root: &impl IsA<gtk::Widget>) -> String {
         let b = t.buffer();
         b.text(&b.start_iter(), &b.end_iter(), true).into()
     })
-}
-
-fn chat_draws_messages(app: &adw::Application) {
-    let window = story(app, "Chat/Room");
-    let text = until("the combo", || {
-        let text = chat_text(&window);
-        text.contains("7× combo").then_some(text)
-    });
-    assert!(
-        !text.contains("6×"),
-        "a combo replaces the one it continues: {text}"
-    );
-    assert!(text.contains("héllo wörld 🎉 ünïcode is fine"), "{text}");
-    assert!(text.contains("tahley waves"), "{text}");
-    assert_eq!(
-        text.matches("soadsoap:").count(),
-        3,
-        "a run names its author once: {text}"
-    );
-    assert!(!text.contains('`'), "{text}");
-
-    // The text is drawn where the scrollbar says, however it was measured
-    // before it had a size.
-    let view = get::<gtk::TextView>(&window, "the text", |_| true);
-    settle(300);
-    let drawn = f64::from(view.visible_rect().y() + view.top_margin());
-    let value = view.vadjustment().unwrap().value();
-    assert!(
-        (drawn - value).abs() < 2.0,
-        "drawn at {drawn}, scrolled to {value}"
-    );
-
-    // A pane shorter than the text shows its end.
-    window.set_default_size(420, 320);
-    until("the newest message stays in view", || {
-        let a = view.vadjustment()?;
-        let drawn = f64::from(view.visible_rect().y() + view.top_margin());
-        let end = a.upper() - a.page_size();
-        (end > 50.0 && (a.value() - end).abs() < 2.0 && (drawn - end).abs() < 2.0).then_some(())
-    });
-    window.destroy();
-}
-
-fn completions_follow_the_word(app: &adw::Application) {
-    let window = story(app, "Chat/Completions");
-    let shown =
-        |name: &str| find::<gtk::Label>(&window, &|l| l.label() == name && l.is_mapped()).is_some();
-    until("completions", || {
-        ["ComfyApe", "ComfyFerret"]
-            .iter()
-            .all(|n| shown(n))
-            .then_some(())
-    });
-    let input = get::<gtk::Entry>(&window, "the message", |_| true);
-    input.set_text("hi ComfyF");
-    input.set_position(-1);
-    until("one is left", || {
-        (shown("ComfyFerret") && !shown("ComfyApe")).then_some(())
-    });
-    input.set_text("hi there");
-    input.set_position(-1);
-    until("none is left", || (!shown("ComfyFerret")).then_some(()));
-    window.destroy();
-}
-
-fn whispers_show(app: &adw::Application) {
-    let window = story(app, "Chat/Whispers");
-    until("the whispers", || {
-        let text = chat_text(&window);
-        (text.contains("are you around later?") && text.contains("bringing snacks")).then_some(())
-    });
-    window.destroy();
-}
-
-fn search_filters_the_directory(app: &adw::Application) {
-    let window = story(app, "Layout/Directory");
-    let shown = |title: &str| {
-        find::<gtk::Label>(&window, &|l| l.label() == title && l.is_mapped()).is_some()
-    };
-    until("streams", || {
-        (shown("Ferret cam") && shown("Cooking dumplings")).then_some(())
-    });
-    let search = get::<gtk::SearchEntry>(&window, "search", |_| true);
-    search.set_text("ferret");
-    until("one is left", || {
-        (shown("Ferret cam") && !shown("Cooking dumplings")).then_some(())
-    });
-    search.set_text("");
-    until("all are back", || shown("Cooking dumplings").then_some(()));
-    window.destroy();
-}
-
-fn landing_asks_for_what_was_typed(app: &adw::Application) {
-    let window = adw::ApplicationWindow::builder().application(app).build();
-    let landing = Landing::new();
-    window.set_content(Some(landing.widget()));
-    let asked = Rc::new(RefCell::new(Vec::new()));
-    landing.on_request({
-        let asked = asked.clone();
-        move |r| asked.borrow_mut().push(r)
-    });
-    landing.show_page("login");
-    window.present();
-    entry(&window, "Profile name").set_text("slug");
-    get::<adw::PasswordEntryRow>(&window, "password", |_| true).set_text("hunter22");
-    click(&window, "Log In");
-    pump();
-    let asked = asked.borrow();
-    let [Request::SignIn { address, request }] = asked.as_slice() else {
-        panic!("{} requests", asked.len());
-    };
-    assert!(address.is_empty());
-    assert!(matches!(
-        &request.credentials,
-        Some(Credentials::Password(Password { name, password, .. }))
-            if name == "slug" && password == "hunter22"
-    ));
-    window.destroy();
-}
-
-/// Reference cycles would keep a session's streams after it.
-fn a_closed_window_frees_its_views(app: &adw::Application) {
-    let mut leaks = Vec::new();
-    for name in [
-        "Chat/Room",
-        "Chat/Emotes",
-        "Layout/Playing",
-        "Settings/Network",
-        "Settings/Networks",
-        "Settings/Network Peers",
-        "Settings/Channel",
-        "Settings/Emote",
-        "Settings/Autoseed",
-    ] {
-        let window = story(app, name);
-        settle(1000);
-        let left = Rc::new(RefCell::new(Vec::new()));
-        let watch = |w: Option<gtk::Widget>| {
-            if let Some(w) = w {
-                let kind = w.type_().name();
-                left.borrow_mut().push(kind);
-                let left = left.clone();
-                w.add_weak_ref_notify_local(move || {
-                    let mut left = left.borrow_mut();
-                    let at = left.iter().position(|k| *k == kind).unwrap();
-                    left.remove(at);
-                });
-            }
-        };
-        watch(find::<adw::ToastOverlay>(&window, &|_| true).map(Cast::upcast));
-        watch(find::<gtk::TextView>(&window, &|_| true).map(Cast::upcast));
-        watch(find::<gtk::SearchEntry>(&window, &|_| true).map(Cast::upcast));
-        watch(find::<adw::Dialog>(&window, &|_| true).map(Cast::upcast));
-        watch(find::<adw::NavigationView>(&window, &|_| true).map(Cast::upcast));
-        window.destroy();
-        drop(window);
-        settle(1000);
-        if !left.borrow().is_empty() {
-            leaks.push(format!("{name}: {:?}", left.borrow()));
-        }
-    }
-    assert!(leaks.is_empty(), "leaked: {leaks:#?}");
 }
 
 /// Saves the display's picture where STRIMS_UI_SHOTS says.

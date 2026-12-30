@@ -1,0 +1,8 @@
+.player { background: black; }
+.player-page { background: var(--strims-player); }
+.player .controls {
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.8), transparent);
+  color: white; padding: 24px 8px 6px 8px;
+}
+.player .status { color: white; background: rgba(0, 0, 0, 0.6); border-radius: 8px; padding: 12px; }
+.mini-player { border-radius: 8px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5); }

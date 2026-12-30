@@ -37,6 +37,7 @@ pub struct Panel(Rc<Inner>);
 struct Inner {
     ctx: Ctx,
     root: gtk::Box,
+    mini_bar: gtk::Box,
     tabs: gtk::Box,
     stack: gtk::Stack,
     menu_button: gtk::ToggleButton,
@@ -79,6 +80,7 @@ impl Panel {
         let panel = Panel(Rc::new(Inner {
             ctx: ctx.clone(),
             root,
+            mini_bar: gtk::Box::new(gtk::Orientation::Horizontal, 0),
             tabs,
             stack,
             menu_button,
@@ -108,6 +110,11 @@ impl Panel {
 
     pub fn widget(&self) -> &gtk::Box {
         &self.0.root
+    }
+
+    /// The mini chats' bar, for the bottom of the window's content.
+    pub fn mini_bar(&self) -> &gtk::Box {
+        &self.0.mini_bar
     }
 
     fn whispers(&self) -> &Store<WhisperThreads> {

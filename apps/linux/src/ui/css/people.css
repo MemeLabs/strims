@@ -1,0 +1,8 @@
+.landing { background: var(--strims-landing); }
+.landing .title-1 { letter-spacing: 1px; }
+
+.network-nav { background: var(--sidebar-bg-color); color: var(--sidebar-fg-color); }
+.network-nav button { padding: 5px 10px; border-radius: 0; min-height: 40px; }
+.network-nav button.current { box-shadow: inset 3px 0 var(--strims-orange); background: alpha(currentColor, 0.07); }
+.network-nav .gem { border-radius: 9999px; min-width: 40px; min-height: 40px; }
+.network-nav .gem.letter { background: var(--accent-bg-color); color: var(--accent-fg-color); font-weight: bold; }
