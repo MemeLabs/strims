@@ -7,12 +7,12 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::gdk_pixbuf::PixbufLoader;
 use gtk::{gio, glib};
 use strims_proto::network::v1::CreateServerRequest;
 use strims_proto::network::v1::network_frontend_methods::CreateServer;
-use strims_proto::r#type::{Image, ImageType};
+use strims_proto::r#type::Image;
 
+use super::images::{Takes, read_image};
 use super::landing::Field;
 use super::{Ctx, Go, images};
 use crate::api::ApiError;
@@ -33,7 +33,7 @@ struct Form {
 
 /// Asks for a network's name and icon, makes it and opens its directory.
 pub fn show(ctx: &Ctx) {
-    let Some(parent) = ctx.toasts.upgrade() else {
+    let Some(parent) = ctx.window_toasts() else {
         return;
     };
     let error = error_label();
@@ -258,14 +258,14 @@ impl Icon {
                     let Some(file) = pick(&button).await else {
                         return;
                     };
-                    match read_icon(&file).await {
+                    match read_image(&file, Takes::Any, MAX_ICON).await {
                         Ok(icon) => {
                             show_error(&error, "");
                             preview.set_paintable(images::image(&icon).as_ref());
                             preview.set_pixel_size(96);
                             image.replace(Some(icon));
                         }
-                        Err(e) => show_error(&error, &e),
+                        Err(e) => show_error(&error, &e.to_string()),
                     }
                 });
             }
@@ -287,61 +287,4 @@ async fn pick(button: &gtk::Button) -> Option<gio::File> {
         .build();
     let window = button.root().and_downcast::<gtk::Window>();
     dialog.open_future(window.as_ref()).await.ok()
-}
-
-async fn read_icon(file: &gio::File) -> Result<Image, String> {
-    let failed = |e: glib::Error| e.message().to_owned();
-    let info = file
-        .query_info_future(
-            gio::FILE_ATTRIBUTE_STANDARD_SIZE,
-            gio::FileQueryInfoFlags::NONE,
-            glib::Priority::DEFAULT,
-        )
-        .await
-        .map_err(failed)?;
-    if usize::try_from(info.size()).map_or(true, |size| size > MAX_ICON) {
-        let max = glib::format_size(MAX_ICON as u64);
-        return Err(format!("The picture is larger than {max}"));
-    }
-    let (data, _) = file.load_contents_future().await.map_err(failed)?;
-    icon(data.to_vec()).ok_or_else(|| "That file isn't a PNG, JPEG, GIF or WebP picture".into())
-}
-
-/// An image of a kind every client shows.
-fn icon(data: Vec<u8>) -> Option<Image> {
-    let texture = images::texture(&data)?;
-    let loader = PixbufLoader::new();
-    // Only to name its format; it may end early.
-    let _ = loader.write(data.get(..data.len().min(4096))?);
-    let format = loader.format().and_then(|f| f.name());
-    let _ = loader.close();
-    let kind = match format.as_deref()? {
-        "png" => ImageType::Png,
-        "jpeg" => ImageType::Jpeg,
-        "gif" => ImageType::Gif,
-        "webp" => ImageType::Webp,
-        _ => return None,
-    };
-    Some(Image {
-        r#type: kind.into(),
-        width: u32::try_from(texture.width()).ok()?,
-        height: u32::try_from(texture.height()).ok()?,
-        data,
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn icons_are_pictures_of_known_kinds() {
-        let png = icon(super::super::LOGO.to_vec());
-        assert!(
-            png.is_some_and(|i| i.r#type == i32::from(ImageType::Png) && i.width > 0),
-            "a PNG"
-        );
-        assert!(icon(b"<svg/>".to_vec()).is_none());
-        assert!(icon(Vec::new()).is_none());
-    }
 }

@@ -13,8 +13,9 @@ use strims_proto::chat::v1::{self as pb, EmoteFileType, EmoteImage, EmoteScale};
 use strims_proto::r#type::{Image, ImageType};
 
 use super::chat::suggest_labels;
-use super::fields::{MAX_IMAGE, Picture, Takes, Words, entry, on_files, read_image, switch};
+use super::fields::{MAX_IMAGE, Picture, Words, entry, on_files, switch};
 use super::form::{Nav, Page, WeakForm, invalid, required};
+use crate::ui::images::{Takes, read_image};
 use crate::ui::{Ctx, icon_button};
 
 /// An emote to make.

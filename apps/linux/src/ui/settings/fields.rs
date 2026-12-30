@@ -8,10 +8,10 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
-use strims_proto::r#type::{Image, ImageType};
+use strims_proto::r#type::Image;
 
-use crate::api::ApiError;
-use crate::ui::{Ctx, clear, images};
+use crate::ui::images::{self, Takes, read_image};
+use crate::ui::{Ctx, clear};
 
 /// The most a picture's file holds.
 pub const MAX_IMAGE: usize = 10 << 20;
@@ -610,15 +610,6 @@ pub fn css_color(title: &str) -> adw::EntryRow {
     row
 }
 
-/// The kinds of pictures a field takes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Takes {
-    /// Any kind a browser shows.
-    Any,
-    /// PNG and GIF.
-    Emote,
-}
-
 /// A picture to pick from a file, or to drop.
 #[derive(Clone)]
 pub struct Picture(Rc<PictureRow>);
@@ -798,77 +789,6 @@ pub fn on_files(
     });
 }
 
-pub async fn read_image(file: &gio::File, takes: Takes, max: usize) -> Result<Image, ApiError> {
-    let failed = |e: glib::Error| ApiError::new(e.message());
-    let info = file
-        .query_info_future(
-            gio::FILE_ATTRIBUTE_STANDARD_SIZE,
-            gio::FileQueryInfoFlags::NONE,
-            glib::Priority::DEFAULT,
-        )
-        .await
-        .map_err(failed)?;
-    if usize::try_from(info.size()).map_or(true, |size| size > max) {
-        let max = glib::format_size(max as u64);
-        return Err(ApiError::new(format!("the picture is larger than {max}")));
-    }
-    let (data, _) = file.load_contents_future().await.map_err(failed)?;
-    let kind = image_kind(&data).ok_or_else(|| ApiError::new("that file isn't a picture"))?;
-    if takes == Takes::Emote && !matches!(kind, ImageType::Png | ImageType::Gif) {
-        return Err(ApiError::new("an emote's picture is a PNG or a GIF"));
-    }
-    let texture =
-        images::texture(&data).ok_or_else(|| ApiError::new("that picture can't be read here"))?;
-    Ok(Image {
-        r#type: kind.into(),
-        width: texture.width().unsigned_abs(),
-        height: texture.height().unsigned_abs(),
-        data: data.to_vec(),
-    })
-}
-
-/// The kind of picture a file is, of those every client shows.
-fn image_kind(data: &[u8]) -> Option<ImageType> {
-    let kind = match data {
-        [0x89, b'P', b'N', b'G', ..] => ImageType::Png,
-        [0xff, 0xd8, 0xff, ..] => ImageType::Jpeg,
-        [b'G', b'I', b'F', b'8', ..] => ImageType::Gif,
-        [
-            b'R',
-            b'I',
-            b'F',
-            b'F',
-            _,
-            _,
-            _,
-            _,
-            b'W',
-            b'E',
-            b'B',
-            b'P',
-            ..,
-        ] => ImageType::Webp,
-        [_, _, _, size, b'f', b't', b'y', b'p', ..]
-            if data
-                .get(8..usize::from(*size).min(data.len()))
-                .unwrap_or_default()
-                .chunks(4)
-                .any(|brand| brand == b"avif" || brand == b"avis") =>
-        {
-            ImageType::Avif
-        }
-        _ => {
-            let start = String::from_utf8_lossy(data.get(..4096).unwrap_or(data));
-            let start = start.trim_start_matches('\u{feff}').trim_start();
-            if !(start.starts_with('<') && start.contains("<svg")) {
-                return None;
-            }
-            ImageType::Svg
-        }
-    };
-    Some(kind)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -884,27 +804,6 @@ mod tests {
             ("nothing", vec![]),
         ] {
             assert_eq!(matches(text, &known), found, "{text}");
-        }
-    }
-
-    #[test]
-    fn picture_kinds_are_told_by_their_bytes() {
-        for (data, kind) in [
-            (&b"\x89PNG\r\n"[..], Some(ImageType::Png)),
-            (b"GIF89a", Some(ImageType::Gif)),
-            (b"\0\0\0\x1cftypavif\0\0\0\0mif1miaf", Some(ImageType::Avif)),
-            (b"\0\0\0\x18ftypmif1\0\0\0\0avif", Some(ImageType::Avif)),
-            (b"\0\0\0\x14ftypisom\0\0\0\0mp41", None),
-            (b"<svg xmlns='x'/>", Some(ImageType::Svg)),
-            (
-                b"\xef\xbb\xbf<?xml version='1.0'?>\n<!-- a -->\n<svg/>",
-                Some(ImageType::Svg),
-            ),
-            (b"<html></html>", None),
-            (b"the <svg> element", None),
-            (b"", None),
-        ] {
-            assert_eq!(image_kind(data), kind, "{data:?}");
         }
     }
 }

@@ -33,11 +33,12 @@ use strims_proto::network::v1::{
 use strims_proto::r#type::CertificateBody;
 
 use super::super::still;
-use super::fields::{Choice, MAX_IMAGE, Picture, Takes, entry, link, password, switch};
+use super::fields::{Choice, MAX_IMAGE, Picture, entry, link, password, switch};
 use super::form::{Actions, List, Nav, Page, date, delete, required};
 use crate::api::ApiError;
 use crate::networks::root;
 use crate::ui::Ctx;
+use crate::ui::images::Takes;
 use crate::ui::landing::{from_base64, valid_name};
 
 fn name_of(n: &Network) -> String {

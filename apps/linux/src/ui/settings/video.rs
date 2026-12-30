@@ -17,8 +17,9 @@ use strims_proto::video::v1::video_ingress_methods as rpc;
 use strims_proto::video::v1::{self as pb, VideoChannel};
 use strims_video::{ConfigError, MAX_ADDR_BYTES, check_hls_config, check_ingress_config};
 
-use super::fields::{Color, NetworkPicker, Picture, Takes, TextArea, Words, entry, link, switch};
+use super::fields::{Color, NetworkPicker, Picture, TextArea, Words, entry, link, switch};
 use super::form::{Actions, List, Nav, Page, delete, required};
+use crate::ui::images::Takes;
 
 /// The most a channel's logo holds: it goes out with every listing.
 const MAX_LOGO: usize = 32 * 1024 - 64;

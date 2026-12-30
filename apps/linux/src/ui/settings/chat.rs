@@ -19,7 +19,7 @@ use strims_proto::r#type::{Image, ImageType};
 
 use super::bulk::bulk;
 use super::fields::{
-    Choice, Field, MAX_IMAGE, NetworkPicker, Picture, Takes, Words, css_color, entry, link, number,
+    Choice, Field, MAX_IMAGE, NetworkPicker, Picture, Words, css_color, entry, link, number,
     switch, value,
 };
 use super::form::{List, Nav, Page, delete, required};
@@ -27,6 +27,7 @@ use super::style::{self, Style};
 use crate::api::ApiError;
 use crate::ui::Ctx;
 use crate::ui::emotes::Emotes;
+use crate::ui::images::Takes;
 use crate::ui::sprite::Sprite;
 
 /// The largest extra wrapper count new here: each is an element drawn.

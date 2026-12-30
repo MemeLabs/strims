@@ -127,7 +127,7 @@ struct Dialog {
 /// Asks whether to join the network `code` invites to, or for a code if it
 /// is empty. A network the profile is on opens at once.
 pub fn show(ctx: &Ctx, code: &str) {
-    let Some(parent) = ctx.toasts.upgrade() else {
+    let Some(parent) = ctx.window_toasts() else {
         return;
     };
     let pages = body();

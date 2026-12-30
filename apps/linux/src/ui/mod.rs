@@ -130,6 +130,11 @@ impl Ctx {
         }
     }
 
+    /// The window's, which its dialogs are over.
+    fn window_toasts(&self) -> Option<adw::ToastOverlay> {
+        self.toasts.first()?.upgrade()
+    }
+
     /// The same session, its toasts shown on `toasts` while it shows.
     pub fn with_toasts(&self, toasts: &adw::ToastOverlay) -> Ctx {
         let mut ctx = self.clone();

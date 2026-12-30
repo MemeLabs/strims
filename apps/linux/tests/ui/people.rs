@@ -252,15 +252,14 @@ fn landing_names_the_tokens_profile(app: &adw::Application) {
 
 /// A camera that sees a QR code of `text`.
 fn camera(text: &str) -> scan::Camera {
-    let code = qrcode::QrCode::new(text).unwrap();
-    let modules = code.to_colors();
-    let side = code.width();
+    let code = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Medium).unwrap();
+    let side = usize::try_from(code.size()).unwrap();
     let size = (side + 8) * 4;
     let luma: Vec<u8> = (0..size * size)
         .map(|i| {
-            let at = |v: usize| (v / 4).checked_sub(4).filter(|v| *v < side);
+            let at = |v: usize| (v / 4).checked_sub(4).and_then(|v| i32::try_from(v).ok());
             match (at(i % size), at(i / size)) {
-                (Some(x), Some(y)) if modules[y * side + x] == qrcode::Color::Dark => 16,
+                (Some(x), Some(y)) if code.get_module(x, y) => 16,
                 _ => 240,
             }
         })

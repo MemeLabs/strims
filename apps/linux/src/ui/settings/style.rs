@@ -10,11 +10,12 @@ use std::rc::Rc;
 use adw::prelude::*;
 use strims_proto::chat::v1::{StyleSheet, style_sheet::Asset};
 
-use super::fields::{MAX_IMAGE, Picture, Takes, TextArea, entry};
+use super::fields::{MAX_IMAGE, Picture, TextArea, entry};
 use super::form::{Page, WeakForm, required};
 use super::scss::compile;
 use crate::api::ApiError;
 use crate::ui::icon_button;
+use crate::ui::images::Takes;
 
 /// The most pictures a style sheet is given here.
 const MAX_ASSETS: usize = 4;

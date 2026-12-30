@@ -255,17 +255,16 @@ mod tests {
 
     /// A code of `text`, `scale` pixels a module, padded to `stride`.
     fn draw(text: &str, scale: usize) -> (Vec<u8>, usize, usize) {
-        let code = qrcode::QrCode::new(text).unwrap();
-        let modules = code.to_colors();
-        let side = code.width();
+        let code = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Medium).unwrap();
+        let side = usize::try_from(code.size()).unwrap();
         let size = (side + 8) * scale;
         let stride = size.next_multiple_of(4);
         let mut luma = vec![255; stride * size];
         for (i, pixel) in luma.iter_mut().enumerate() {
             let (x, y) = ((i % stride) / scale, i / stride / scale);
-            let at = |v: usize| v.checked_sub(4).filter(|v| *v < side);
+            let at = |v: usize| v.checked_sub(4).and_then(|v| i32::try_from(v).ok());
             if let (Some(x), Some(y)) = (at(x), at(y))
-                && modules.get(y * side + x) == Some(&qrcode::Color::Dark)
+                && code.get_module(x, y)
             {
                 *pixel = 20;
             }
