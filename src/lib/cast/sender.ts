@@ -130,6 +130,12 @@ const inject = (win: CastWindow): Promise<CastSdk | null> =>
     win.setTimeout(() => resolve(null), CAST_SDK_TIMEOUT_MS);
   });
 
+/** Why a cast failed; `code` is the SDK's. */
+export type CastError =
+  | { kind: "failed" | "refused"; code: string }
+  | { kind: "unserved" }
+  | { kind: "unreachable"; host: string };
+
 /** What the page's Cast sender is doing. */
 export interface CastState {
   /** A receiver is on the network, or a session lasts. */
@@ -141,7 +147,7 @@ export interface CastState {
   /** The swarm URI of the stream the receiver plays, of those this page's senders loaded. */
   casting: string | null;
   /** Why the last cast failed, until the next. */
-  error: string | null;
+  error: CastError | null;
 }
 
 /** A stream to cast: its swarm URI, and its HLS playlist URL, which may come later. */
@@ -224,7 +230,10 @@ export class CastSender {
         await this.context.requestSession();
       } catch (e) {
         // The viewer closing the picker is no failure.
-        this.set({ connecting: false, error: e === "cancel" ? null : `casting failed: ${e}` });
+        this.set({
+          connecting: false,
+          error: e === "cancel" ? null : { kind: "failed", code: String(e) },
+        });
         return;
       }
       session = this.context.getCurrentSession();
@@ -232,12 +241,10 @@ export class CastSender {
       if (!session) return;
     }
     const url = await stream.url;
-    const error = !url
-      ? "the node doesn't serve this stream as HLS"
+    const error: CastError | null = !url
+      ? { kind: "unserved" }
       : !reachable(url)
-        ? `a receiver can't reach the node's HLS address (${
-            new URL(url).host
-          }): set its public address`
+        ? { kind: "unreachable", host: new URL(url).host }
         : null;
     if (error) {
       this.set({ error });
@@ -257,7 +264,7 @@ export class CastSender {
       await session.loadMedia(request);
       this.set({ casting: stream.swarmUri, error: null });
     } catch (e) {
-      this.set({ error: `the receiver can't play the stream: ${e}` });
+      this.set({ error: { kind: "refused", code: String(e) } });
     }
   }
 

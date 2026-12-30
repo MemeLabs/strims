@@ -3,6 +3,7 @@
 
 import "./RemotePlayback.scss";
 
+import { TFunction } from "i18next";
 import { Base64 } from "js-base64";
 import React, { MutableRefObject, ReactNode, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -10,7 +11,13 @@ import { IconType } from "react-icons/lib";
 import { MdAirplay, MdCast, MdCastConnected } from "react-icons/md";
 
 import { useClient } from "../../contexts/FrontendApi";
-import { CastSender, CastState, castButtonVisible, castSender } from "../../lib/cast/sender";
+import {
+  CastError,
+  CastSender,
+  CastState,
+  castButtonVisible,
+  castSender,
+} from "../../lib/cast/sender";
 import {
   airPlayCapable,
   alternativeUsable,
@@ -55,6 +62,19 @@ const Button: React.FC<ButtonProps> = ({ className, tooltip, icon: Icon, onClick
     </button>
   </div>
 );
+
+const castErrorText = (t: TFunction, error: CastError): string => {
+  switch (error.kind) {
+    case "failed":
+      return t("common.errorDetail", { what: t("player.castFailed"), why: error.code });
+    case "refused":
+      return t("common.errorDetail", { what: t("player.castRefused"), why: error.code });
+    case "unserved":
+      return t("player.castUnserved");
+    case "unreachable":
+      return t("player.castUnreachable", { host: error.host });
+  }
+};
 
 // The page's Cast sender and its state, where the browser can cast, and
 // whether the node serves HLS, asked once the sender is there.
@@ -148,7 +168,7 @@ export const useRemotePlayback = ({
   const airPlay = useAirPlay(api, request);
 
   const error = cast.state?.error ?? null;
-  const [shownError, setShownError] = useState<string | null>(null);
+  const [shownError, setShownError] = useState<CastError | null>(null);
   useEffect(() => {
     setShownError(error);
     if (!error) return;
@@ -195,7 +215,7 @@ export const useRemotePlayback = ({
           <button onClick={() => cast.sender.stop()}>{t("player.stopCasting")}</button>
         </div>
       )}
-      {shownError && <div className="video_player__cast_error">{shownError}</div>}
+      {shownError && <div className="video_player__cast_error">{castErrorText(t, shownError)}</div>}
     </>
   );
 

@@ -189,20 +189,20 @@ describe("CastSender", () => {
     assert.deepStrictEqual([s.state().error, s.state().connecting], [null, false]);
     context.picker = "receiver_unavailable";
     await s.cast({ swarmUri: SWARM, url: Promise.resolve(URL_) });
-    assert.strictEqual(s.state().error, "casting failed: receiver_unavailable");
+    assert.deepStrictEqual(s.state().error, { kind: "failed", code: "receiver_unavailable" });
     assert.strictEqual(s.state().casting, null);
   });
 
   it("ends the session it started when the stream has no URL a receiver can reach", async () => {
     const { s, context } = sender();
     await s.cast({ swarmUri: SWARM, url: Promise.resolve<string | null>(null) });
-    assert.strictEqual(s.state().error, "the node doesn't serve this stream as HLS");
+    assert.deepStrictEqual(s.state().error, { kind: "unserved" });
     assert.deepStrictEqual(context.ends, [true]);
     await s.cast({
       swarmUri: SWARM,
       url: Promise.resolve("http://127.0.0.1:8082/hls/aa/bb/index.m3u8"),
     });
-    assert.match(s.state().error, /can't reach the node's HLS address \(127\.0\.0\.1:8082\)/);
+    assert.deepStrictEqual(s.state().error, { kind: "unreachable", host: "127.0.0.1:8082" });
     assert.deepStrictEqual(context.ends, [true, true]);
     // A session it found stays.
     context.session = new FakeSession();
@@ -215,7 +215,7 @@ describe("CastSender", () => {
     context.session = new FakeSession();
     context.session.refuse = "session_error";
     await s.cast({ swarmUri: SWARM, url: Promise.resolve(URL_) });
-    assert.strictEqual(s.state().error, "the receiver can't play the stream: session_error");
+    assert.deepStrictEqual(s.state().error, { kind: "refused", code: "session_error" });
     assert.strictEqual(s.state().casting, null);
   });
 
