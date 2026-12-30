@@ -700,7 +700,7 @@ fn settings_style_modifiers(app: &adw::Application) {
     entry(&page, "Name").set_text("tiny");
     spin(&page, "Extra wrappers").set_value(11.0);
     let scss = text_area(&page);
-    scss.set_text(".modifier { width: $nope; }");
+    scss.set_text(".this { width: $nope; }");
     follow(&page, "Add Asset");
     click(&page, "Save");
     wait_for(&page, "Line 1: Undefined variable.");
@@ -712,7 +712,7 @@ fn settings_style_modifiers(app: &adw::Application) {
         assert!(says(&page, text), "{text}");
     }
     spin(&page, "Extra wrappers").set_value(2.0);
-    scss.set_text("$w: 4px;\n.modifier { &::after { width: $w * 2; } }");
+    scss.set_text("$w: 4px;\n.this { &::after { width: $w * 2; } }");
     entry(&page, "Asset name").set_text("spark");
     let picture = row(&page, "Picture");
     drop_on(&picture, &[emote_file("PEPE")]);
@@ -724,7 +724,7 @@ fn settings_style_modifiers(app: &adw::Application) {
     assert_eq!(made.extra_wrap_count, 2);
     let style = made.style_sheet.unwrap();
     assert!(style.scss.starts_with("$w: 4px;"));
-    assert!(style.css.contains(".modifier::after"), "{}", style.css);
+    assert!(style.css.contains(".this::after"), "{}", style.css);
     assert!(style.css.contains("width: 8px"), "{}", style.css);
     assert_eq!(style.assets.len(), 1);
     assert_eq!(style.assets[0].name, "spark");

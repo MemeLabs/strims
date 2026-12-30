@@ -319,7 +319,7 @@ pub fn answer(world: World, method: &str, req: &[u8]) -> Option<Reply> {
 }
 
 fn style() -> StyleSheet {
-    let scss = "@keyframes spin {\n  to { transform: rotate(1turn); }\n}\n\n.modifier {\n  animation: spin 1s infinite;\n}\n";
+    let scss = "@keyframes spin {\n  to { transform: rotate(1turn); }\n}\n\n.this {\n  animation: spin 1s infinite;\n}\n";
     StyleSheet {
         scss: scss.into(),
         css: scss.into(),
