@@ -16,6 +16,7 @@ use super::landing::{Landing, Request};
 use super::shell::Shell;
 use super::{Ctx, Go};
 use crate::api::{Api, ApiError};
+use crate::links::Link;
 use crate::logins::Logins;
 use crate::node::{Node, Server};
 use crate::prefs::{Prefs, Scheme};
@@ -33,6 +34,8 @@ struct Inner {
     logins: RefCell<Logins>,
     prefs: Store<Prefs>,
     shell: RefCell<Option<Shell>>,
+    /// Where a link that came before there was a session leads.
+    pending: RefCell<Option<Go>>,
 }
 
 /// The settings pages a menu opens.
@@ -61,6 +64,7 @@ impl Window {
             logins: RefCell::new(logins),
             prefs: Store::new(prefs),
             shell: RefCell::default(),
+            pending: RefCell::default(),
         }));
         let inner = &window.0;
         inner.prefs.watch(&inner.window, |p| {
@@ -141,15 +145,40 @@ impl Window {
         }
     }
 
-    fn enter(&self, api: Api, profile: Profile) {
+    /// Goes where a link leads, once someone is signed in.
+    pub fn open_link(&self, uri: &str) {
+        let Some(link) = Link::parse(uri) else {
+            let toast = adw::Toast::new("That link doesn't lead anywhere in Strims");
+            self.0.toasts.add_toast(toast);
+            return;
+        };
+        let shell = self.0.shell.borrow().clone();
+        match shell {
+            Some(shell) => shell.go(link.into()),
+            None => drop(self.0.pending.replace(Some(link.into()))),
+        }
+    }
+
+    /// Shows a session.
+    pub fn enter(&self, api: Api, profile: Profile) {
         let inner = &self.0;
         inner.landing.clear();
         let key = profile.key.map(|k| k.public).unwrap_or_default();
         let ctx = Ctx::new(api, profile.name, key, inner.prefs.clone(), &inner.toasts);
         let shell = Shell::new(&ctx);
         inner.toasts.set_child(Some(shell.widget()));
-        inner.shell.replace(Some(shell));
+        inner.shell.replace(Some(shell.clone()));
         self.enable(true);
+        let weak = Rc::downgrade(inner);
+        shell.status().watch(shell.widget(), move |_| {
+            if let Some(inner) = weak.upgrade() {
+                Window(inner).show_status();
+            }
+        });
+        let pending = inner.pending.take();
+        if let Some(to) = pending {
+            shell.go(to);
+        }
     }
 
     fn leave(&self) {
@@ -159,6 +188,7 @@ impl Window {
             shell.close();
         }
         inner.window.unfullscreen();
+        inner.window.set_title(Some("Strims"));
         inner.landing.set_profiles(inner.logins.borrow().profiles());
         inner.toasts.set_child(Some(inner.landing.widget()));
         self.enable(false);
@@ -167,16 +197,38 @@ impl Window {
     /// The session's actions work while there is one.
     fn enable(&self, on: bool) {
         for name in self.0.window.list_actions() {
-            if let Some(action) = self
-                .0
-                .window
-                .lookup_action(&name)
-                .and_downcast::<gio::SimpleAction>()
-            {
+            if let Some(action) = self.action(&name) {
                 action.set_enabled(on);
             }
         }
         self.enable_escape();
+    }
+
+    fn action(&self, name: &str) -> Option<gio::SimpleAction> {
+        self.0.window.lookup_action(name).and_downcast()
+    }
+
+    /// Follows the session's page in the title and the actions.
+    fn show_status(&self) {
+        let inner = &self.0;
+        let shell = inner.shell.borrow().clone();
+        let Some(shell) = shell else { return };
+        let status = shell.status().get();
+        inner.window.set_title(Some(&status.title));
+        // A dialog's pages go back with the same keys.
+        let page = inner.window.visible_dialog().is_none();
+        for (name, on) in [
+            ("back", status.back && page),
+            ("forward", status.forward && page),
+            ("theater", status.stream),
+        ] {
+            if let Some(action) = self.action(name) {
+                action.set_enabled(on);
+            }
+        }
+        if let Some(action) = self.action("theater") {
+            action.set_state(&status.theater.to_variant());
+        }
     }
 
     fn add_actions(&self, app: &adw::Application) {
@@ -198,27 +250,38 @@ impl Window {
         add("log-out", &[], |w, _| {
             // The menu that asked is the session's.
             let w = w.clone();
-            glib::idle_add_local_once(move || w.leave());
+            glib::spawn_future_local(async move { w.leave() });
         });
         add("fullscreen", &["F11"], |w, shell| {
             let on = !w.0.window.is_fullscreen();
-            shell.set_fullscreen(on && shell.player().is_open());
+            shell.set_fullscreen(on);
             w.0.window.set_fullscreened(on);
         });
         add("leave-fullscreen", &["Escape"], |w, shell| {
-            if w.0.window.is_fullscreen() {
-                shell.set_fullscreen(false);
-                w.0.window.set_fullscreened(false);
-            }
+            shell.set_fullscreen(false);
+            w.0.window.set_fullscreened(false);
         });
         add("toggle-chat", &["<Alt>r"], |_, s| s.toggle_chat());
         add("swap-chat", &["<Alt>y"], |_, s| s.swap_chat());
         add("full-chat", &["<Alt>c"], |_, s| s.toggle_full_chat());
+        add("back", &["<Alt>Left"], |_, s| s.back());
+        add("forward", &["<Alt>Right"], |_, s| s.forward());
+        add("copy-link", &[], |_, s| s.copy_link());
         add("monitor", &[], |_, s| s.show_monitor());
         add("search", &["<Control>f"], |_, s| s.focus_search());
         add("preferences", &["<Control>comma"], |_, s| {
             s.open_settings("profile");
         });
+        let theater = gio::SimpleAction::new_stateful("theater", None, &false.to_variant());
+        let weak = Rc::downgrade(inner);
+        theater.connect_activate(move |_, _| {
+            let shell = weak.upgrade().and_then(|i| i.shell.borrow().clone());
+            if let Some(shell) = shell {
+                shell.toggle_theater();
+            }
+        });
+        inner.window.add_action(&theater);
+        app.set_accels_for_action("win.theater", &["<Alt>t"]);
         let settings = gio::SimpleAction::new("settings", Some(glib::VariantTy::STRING));
         let weak = Rc::downgrade(inner);
         settings.connect_activate(move |_, page| {
@@ -235,20 +298,25 @@ impl Window {
         self.enable(false);
         // Escape is every other view's while there is nothing to leave.
         let weak = Rc::downgrade(inner);
-        inner.window.connect_fullscreened_notify(move |_| {
+        inner.window.connect_fullscreened_notify(move |window| {
+            let Some(inner) = weak.upgrade() else { return };
+            let shell = inner.shell.borrow().clone();
+            if let Some(shell) = shell.filter(|_| !window.is_fullscreen()) {
+                shell.set_fullscreen(false);
+            }
+            Window(inner).enable_escape();
+        });
+        let weak = Rc::downgrade(inner);
+        inner.window.connect_visible_dialog_notify(move |_| {
             if let Some(inner) = weak.upgrade() {
-                Window(inner).enable_escape();
+                Window(inner).show_status();
             }
         });
     }
 
     fn enable_escape(&self) {
-        let window = &self.0.window;
-        if let Some(action) = window
-            .lookup_action("leave-fullscreen")
-            .and_downcast::<gio::SimpleAction>()
-        {
-            action.set_enabled(window.is_fullscreen());
+        if let Some(action) = self.action("leave-fullscreen") {
+            action.set_enabled(self.0.window.is_fullscreen());
         }
     }
 }

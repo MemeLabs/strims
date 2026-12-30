@@ -188,6 +188,7 @@ pub fn load_style() {
         include_str!("style.css"),
         include_str!("css/chat.css"),
         include_str!("css/directory.css"),
+        include_str!("css/layout.css"),
         include_str!("css/monitor.css"),
         include_str!("css/people.css"),
         include_str!("css/player.css"),

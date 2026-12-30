@@ -1,12 +1,385 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use strims_linux::stories::fixtures::{self, World};
+use strims_proto::profile::v1::Profile;
+
 use super::*;
 
-pub const TESTS: &[Test] = &[(
-    "a_closed_window_frees_its_views",
-    a_closed_window_frees_its_views,
-)];
+pub const TESTS: &[Test] = &[
+    (
+        "a_closed_window_frees_its_views",
+        a_closed_window_frees_its_views,
+    ),
+    (
+        "fullscreen_ends_whole_and_keeps_the_chat",
+        fullscreen_ends_whole_and_keeps_the_chat,
+    ),
+    (
+        "full_chat_stops_the_stream_and_ends",
+        full_chat_stops_the_stream_and_ends,
+    ),
+    (
+        "theater_ends_with_the_stream_page",
+        theater_ends_with_the_stream_page,
+    ),
+    ("pages_go_back_and_forward", pages_go_back_and_forward),
+    (
+        "links_wait_for_a_session_and_open",
+        links_wait_for_a_session_and_open,
+    ),
+    (
+        "a_tall_window_stacks_the_stream_over_the_chat",
+        a_tall_window_stacks_the_stream_over_the_chat,
+    ),
+    (
+        "the_mini_player_docks_over_an_open_chat",
+        the_mini_player_docks_over_an_open_chat,
+    ),
+    (
+        "a_narrow_window_covers_the_directory_with_the_chat",
+        a_narrow_window_covers_the_directory_with_the_chat,
+    ),
+];
+
+/// The app's window over the stories' API, and its preferences' file.
+struct App {
+    app: Window,
+    window: adw::ApplicationWindow,
+    dir: std::path::PathBuf,
+    _node: Rc<Node>,
+}
+
+impl App {
+    fn new(app: &adw::Application, name: &str) -> App {
+        let dir = std::env::temp_dir().join(format!("strims-ui-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let node = Rc::new(Node::start(Db::Memory, [7; 32]).unwrap());
+        let prefs = Prefs::load(dir.join("prefs"));
+        let app = Window::new(app, node.clone(), Logins::open(&dir).unwrap(), prefs);
+        let window = app.window().clone();
+        window.present();
+        until("the window shows", || window.is_mapped().then_some(()));
+        App {
+            app,
+            window,
+            dir,
+            _node: node,
+        }
+    }
+
+    fn signed_in(app: &adw::Application, name: &str) -> App {
+        let app = App::new(app, name);
+        app.sign_in();
+        app
+    }
+
+    fn sign_in(&self) {
+        let profile = Profile {
+            name: "slug".into(),
+            ..Default::default()
+        };
+        self.app.enter(fixtures::api(World::Full), profile);
+        self.tile(0);
+        settle(300);
+    }
+
+    /// Activates a window action as its keys do.
+    fn act(&self, name: &str) {
+        gio::prelude::ActionGroupExt::activate_action(&self.window, name, None);
+        settle(50);
+    }
+
+    fn enabled(&self, name: &str) -> bool {
+        self.window.is_action_enabled(name)
+    }
+
+    fn saved(&self) -> Prefs {
+        Prefs::load(self.dir.join("prefs"))
+    }
+
+    fn title(&self, title: &str) {
+        until(title, || {
+            (self.window.title().as_deref() == Some(title)).then_some(())
+        });
+    }
+
+    fn tile(&self, item: usize) -> gtk::Button {
+        let title = fixtures::items()[item].snippet.clone().unwrap().title;
+        let label = get::<gtk::Label>(&self.window, &title, |l| {
+            l.label() == title && l.ancestor(gtk::FlowBox::static_type()).is_some()
+        });
+        let tile = label.ancestor(gtk::Button::static_type()).unwrap();
+        tile.downcast().unwrap()
+    }
+
+    fn watch(&self, item: usize) {
+        self.tile(item).emit_clicked();
+        settle(50);
+    }
+
+    fn classed(&self, class: &str) -> Option<gtk::Widget> {
+        find::<gtk::Widget>(&self.window, &|w| w.has_css_class(class) && w.is_mapped())
+    }
+
+    /// Where a widget of this class is in the window, if it shows: x, y,
+    /// width, height.
+    fn bounds(&self, class: &str) -> Option<(f32, f32, f32, f32)> {
+        let r = self.classed(class)?.compute_bounds(&self.window)?;
+        Some((r.x(), r.y(), r.width(), r.height()))
+    }
+
+    fn at(&self, class: &str) -> (f32, f32, f32, f32) {
+        self.bounds(class).unwrap_or_else(|| panic!("no {class}"))
+    }
+
+    /// Whether the header, the rail and the stream's details show.
+    fn bars(&self) -> [bool; 3] {
+        let search = find::<gtk::SearchEntry>(&self.window, &|e| e.is_mapped());
+        let page = self.classed("player-page");
+        [
+            search.is_some_and(|s| s.compute_bounds(&self.window).is_some_and(|b| b.y() >= 0.0)),
+            self.classed("network-nav").is_some(),
+            page.is_some_and(|p| p.last_child().is_some_and(|m| m.is_mapped())),
+        ]
+    }
+
+    fn button(&self, tip: &str) -> Option<gtk::Button> {
+        find::<gtk::Button>(&self.window, &|b| {
+            b.is_mapped() && b.tooltip_text().is_some_and(|t| t.starts_with(tip))
+        })
+    }
+
+    fn chat(&self) -> bool {
+        self.classed("chat").is_some()
+    }
+
+    /// Waits for the window to show what `f` says, once it stops moving.
+    #[track_caller]
+    fn sees(&self, f: impl Fn(&App) -> bool) {
+        let at = std::panic::Location::caller();
+        until(&format!("line {}", at.line()), || f(self).then_some(()));
+    }
+
+    fn press(&self, tip: &str) {
+        until(tip, || self.button(tip)).emit_clicked();
+        settle(50);
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        self.window.destroy();
+        settle(200);
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// The display has no window manager to make the window full screen, or to
+/// say it no longer is.
+fn fullscreen_ends_whole_and_keeps_the_chat(app: &adw::Application) {
+    let app = App::signed_in(app, "fullscreen");
+    app.watch(0);
+    app.sees(|a| (a.bars(), a.chat()) == ([true; 3], true));
+    let enter = || {
+        app.act("fullscreen");
+        app.sees(|a| (a.bars(), a.chat()) == ([false; 3], false));
+        assert!(app.saved().show_chat, "full screen hid the chat for good");
+    };
+    enter();
+    // The window manager ended it.
+    app.window.notify("fullscreened");
+    app.sees(|a| (a.bars(), a.chat()) == ([true; 3], true));
+
+    enter();
+    find::<gtk::Button>(&app.window, &|b| {
+        b.tooltip_text().as_deref() == Some("Stop watching")
+    })
+    .unwrap()
+    .emit_clicked();
+    app.sees(|a| (a.bars(), a.chat()) == ([true, true, false], true));
+    app.title("Directory - Strims");
+
+    // With nothing playing it is the window's alone.
+    app.act("fullscreen");
+    app.sees(|a| (a.bars(), a.chat()) == ([true, true, false], true));
+}
+
+fn full_chat_stops_the_stream_and_ends(app: &adw::Application) {
+    let app = App::signed_in(app, "full-chat");
+    let full = |a: &App| a.bounds("chat").is_some_and(|c| c.2 >= 1360.0) && a.bars() == [false; 3];
+    app.watch(0);
+    app.act("full-chat");
+    app.sees(|a| full(a) && a.classed("player").is_none());
+    app.press("Leave full-window chat");
+    app.sees(|a| a.bars() == [true; 3]);
+    app.sees(|a| a.classed("player").is_some());
+
+    app.act("full-chat");
+    app.act("toggle-chat");
+    app.sees(|a| !a.chat() && a.bars() == [true; 3]);
+    app.act("full-chat");
+    app.sees(full);
+    app.act("back");
+    app.sees(|a| a.bars() == [true, true, false]);
+    app.title("Directory - Strims");
+    app.sees(|a| a.classed("mini-player").is_some());
+}
+
+fn theater_ends_with_the_stream_page(app: &adw::Application) {
+    let app = App::signed_in(app, "theater");
+    let on = || {
+        let state = app.window.action_state("theater").unwrap();
+        state.get::<bool>().unwrap()
+    };
+    assert!(!app.enabled("theater"));
+    app.watch(0);
+    assert!(app.enabled("theater") && !on());
+    app.act("theater");
+    assert!(on());
+    app.sees(|a| a.bars() == [false; 3] && a.chat() && a.classed("player").is_some());
+    app.act("theater");
+    assert!(!on());
+    app.sees(|a| a.bars() == [true; 3]);
+    app.act("theater");
+    app.act("back");
+    assert!(!on() && !app.enabled("theater"));
+    app.sees(|a| a.bars() == [true, true, false]);
+}
+
+fn pages_go_back_and_forward(app: &adw::Application) {
+    let app = App::signed_in(app, "history");
+    app.title("Directory - Strims");
+    assert!(!app.enabled("back") && !app.enabled("forward"));
+    app.press("Test Network");
+    app.title("Directory - Test Network - Strims");
+    app.watch(0);
+    app.title("Stroll through Kyoto at night - Alphamaxnova1 - Strims");
+    app.act("back");
+    app.title("Directory - Test Network - Strims");
+    app.press("Forward");
+    app.title("Stroll through Kyoto at night - Alphamaxnova1 - Strims");
+    app.press("Back");
+    // The mouse's back button.
+    let status = Command::new("xdotool")
+        .args(["mousemove", "400", "400", "click", "8"])
+        .status();
+    assert!(status.unwrap().success());
+    app.title("Directory - Strims");
+    assert!(!app.enabled("back") && app.enabled("forward"));
+
+    // A dialog's own pages go back by the same keys.
+    app.act("preferences");
+    assert!(!app.enabled("forward"));
+    find::<adw::Dialog>(&app.window, &|_| true)
+        .unwrap()
+        .force_close();
+    until("the dialog closes", || app.enabled("forward").then_some(()));
+}
+
+fn links_wait_for_a_session_and_open(app: &adw::Application) {
+    let app = App::new(app, "links");
+    let item = fixtures::items().remove(1);
+    let page = strims_linux::links::Page::Stream {
+        network_key: fixtures::network_key(1),
+        listing: item.listing.unwrap(),
+    };
+    let link = page.link().unwrap();
+    app.app.open_link(&link);
+    settle(200);
+    assert_eq!(app.window.title().as_deref(), Some("Strims"));
+    let profile = Profile::default();
+    app.app.enter(fixtures::api(World::Full), profile);
+    app.title("Any% practice, then races - speedy_g - Strims");
+
+    app.act("copy-link");
+    let copied = wait("the clipboard", app.window.clipboard().read_text_future());
+    assert_eq!(copied.unwrap().unwrap(), link);
+    app.app.open_link("strims://nowhere");
+    app.title("Any% practice, then races - speedy_g - Strims");
+    app.app.open_link("strims://directory");
+    app.title("Directory - Strims");
+    app.act("log-out");
+    app.title("Strims");
+}
+
+fn a_tall_window_stacks_the_stream_over_the_chat(app: &adw::Application) {
+    let app = App::signed_in(app, "tall");
+    app.watch(0);
+    app.sees(|a| a.at("chat").0 >= a.at("player").0 + a.at("player").2 - 2.0);
+    app.window.set_default_size(700, 1000);
+    until("the chat is under the picture", || {
+        let (player, chat) = (app.bounds("player")?, app.bounds("chat")?);
+        let shape = player.2 / player.3;
+        ((shape - 16.0 / 9.0).abs() < 0.02
+            && (player.1 + player.3 - chat.1).abs() < 2.0
+            && (player.2 - chat.2).abs() < 2.0
+            && chat.2 > 600.0)
+            .then_some(())
+    });
+    app.press("Hide chat");
+    app.sees(|a| !a.chat() && a.bounds("player").is_some_and(|p| p.3 > 800.0));
+    app.press("Show chat");
+    app.sees(|a| a.chat() && a.bounds("player").is_some_and(|p| p.3 < 450.0));
+    app.window.set_default_size(1372, 900);
+    until("side by side", || {
+        (app.bounds("chat")?.0 > 900.0).then_some(())
+    });
+    app.sees(|a| a.bars() == [true; 3]);
+}
+
+fn the_mini_player_docks_over_an_open_chat(app: &adw::Application) {
+    let app = App::signed_in(app, "mini");
+    app.watch(0);
+    app.act("back");
+    app.sees(|a| {
+        let (player, chat) = (a.at("player"), a.at("chat"));
+        (player.0 - chat.0).abs() < 2.0 && player.1 + player.3 <= chat.1 + 2.0
+    });
+    app.press("Hide chat");
+    assert!(!app.saved().show_chat);
+    app.sees(|a| {
+        a.bounds("mini-player")
+            .is_some_and(|p| (p.2, p.3) == (320.0, 180.0))
+    });
+    let player = app.at("mini-player");
+    // The grid's end scrolls clear of it.
+    let grid = app
+        .tile(0)
+        .ancestor(gtk::ScrolledWindow::static_type())
+        .unwrap();
+    let scroll = grid
+        .downcast::<gtk::ScrolledWindow>()
+        .unwrap()
+        .vadjustment();
+    scroll.set_value(scroll.upper());
+    settle(300);
+    let items = fixtures::items();
+    let last = app
+        .tile(items.len() - 2)
+        .compute_bounds(&app.window)
+        .unwrap();
+    assert!(last.y() + last.height() <= player.1, "{last:?} {player:?}");
+    app.press("Show chat");
+    app.sees(|a| a.saved().show_chat && a.classed("mini-player").is_none());
+
+    app.act("swap-chat");
+    app.sees(|a| a.at("chat").0 < 100.0);
+    let collapse = app.button("Hide chat").unwrap();
+    assert!(collapse.next_sibling().is_none(), "beside the content");
+}
+
+fn a_narrow_window_covers_the_directory_with_the_chat(app: &adw::Application) {
+    let app = App::signed_in(app, "narrow");
+    app.window.set_default_size(480, 800);
+    until("the directory alone", || (!app.chat()).then_some(()));
+    app.act("toggle-chat");
+    app.sees(App::chat);
+    app.act("toggle-chat");
+    app.sees(|a| !a.chat() && a.saved().show_chat);
+    app.window.set_default_size(1372, 900);
+    until("the chat is beside it", || app.chat().then_some(()));
+}
 
 /// Reference cycles would keep a session's streams after it.
 fn a_closed_window_frees_its_views(app: &adw::Application) {

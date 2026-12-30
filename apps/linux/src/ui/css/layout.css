@@ -1,0 +1,4 @@
+/* Room under the grid for the mini player over it. */
+.under-mini scrolledwindow > viewport > * { margin-bottom: 196px; }
+.chat-edge { opacity: 0.6; transition: opacity 200ms; }
+.chat-edge:hover, .chat-edge:focus-visible { opacity: 1; }
