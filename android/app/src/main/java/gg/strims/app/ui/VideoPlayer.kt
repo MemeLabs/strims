@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import androidx.media3.ui.compose.PlayerSurface
+import gg.strims.app.R
 import gg.strims.app.player.PlayerState
 import kotlinx.coroutines.delay
 
@@ -118,14 +119,14 @@ fun VideoPlayer(
           touches++
           action()
         }
-        if (state.paused) Control("Play", Icons.play, act(actions.togglePlaying))
-        else Control("Pause", Icons.pause, act(actions.togglePlaying))
-        if (state.muted) Control("Unmute", Icons.volumeOff, act(actions.toggleMuted))
-        else Control("Mute", Icons.volumeUp, act(actions.toggleMuted))
+        if (state.paused) Control(tr(R.string.player_play), Icons.play, act(actions.togglePlaying))
+        else Control(tr(R.string.player_pause), Icons.pause, act(actions.togglePlaying))
+        if (state.muted) Control(tr(R.string.player_unmute), Icons.volumeOff, act(actions.toggleMuted))
+        else Control(tr(R.string.player_mute), Icons.volumeUp, act(actions.toggleMuted))
         Spacer(Modifier.weight(1f))
-        if (fullscreen) Control("Exit full screen", Icons.fullscreenExit, act(actions.toggleFullscreen))
-        else Control("Full screen", Icons.fullscreen, act(actions.toggleFullscreen))
-        Control("Close", Icons.close, actions.close)
+        if (fullscreen) Control(tr(R.string.player_exitFullScreen), Icons.fullscreenExit, act(actions.toggleFullscreen))
+        else Control(tr(R.string.player_fullScreen), Icons.fullscreen, act(actions.toggleFullscreen))
+        Control(tr(R.string.player_close), Icons.close, actions.close)
       }
     }
   }
@@ -177,7 +178,7 @@ internal fun Unplayable(detail: String, modifier: Modifier = Modifier, onRetry: 
       }
       drawPath(hole, Color.Black)
     }
-    Text("This stream can't play here.", color = Color.White)
+    Text(tr(R.string.player_unplayable), color = Color.White)
     if (detail.isNotEmpty()) {
       Text(detail, Modifier.widthIn(max = 480.dp), 12.8.sp, Color.White.copy(alpha = 0.7f), maxLines = 3)
     }

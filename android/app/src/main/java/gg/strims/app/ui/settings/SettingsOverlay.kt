@@ -57,11 +57,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import gg.strims.app.R
 import gg.strims.app.rpc.Frontend
 import gg.strims.app.ui.Colors
 import gg.strims.app.ui.Icon
 import gg.strims.app.ui.Icons
 import gg.strims.app.ui.Text
+import gg.strims.app.ui.tr
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
@@ -145,7 +147,7 @@ private fun Header(onMenu: () -> Unit, onClose: () -> Unit) {
     verticalAlignment = Alignment.CenterVertically,
   ) {
     HeaderButton(Icons.bars, "Settings menu", 22.dp, onMenu)
-    Text("Settings", Modifier.weight(1f).semantics { heading() })
+    Text(tr(R.string.layout_header_settings), Modifier.weight(1f).semantics { heading() })
     HeaderButton(Icons.closeDown, "Close settings", 25.6.dp, onClose)
   }
 }

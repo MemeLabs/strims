@@ -3,6 +3,8 @@
 
 package gg.strims.app.session
 
+import androidx.annotation.StringRes
+import gg.strims.app.R
 import gg.strims.network.v1.directory.Listing.Embed
 import gg.strims.network.v1.directory.Listing.Embed.Service
 import okhttp3.HttpUrl
@@ -32,14 +34,16 @@ fun parseEmbed(url: String): Embed? =
     }
   }
 
-val Embed.label: String
+/** What the embed is, by its service; null for a service the app doesn't know. */
+@get:StringRes
+val Embed.label: Int?
   get() =
     when (service) {
-      Service.DIRECTORY_LISTING_EMBED_SERVICE_ANGELTHUMP -> "AngelThump stream"
-      Service.DIRECTORY_LISTING_EMBED_SERVICE_TWITCH_STREAM -> "Twitch stream"
-      Service.DIRECTORY_LISTING_EMBED_SERVICE_TWITCH_VOD -> "Twitch VOD"
-      Service.DIRECTORY_LISTING_EMBED_SERVICE_YOUTUBE -> "YouTube video"
-      Service.DIRECTORY_LISTING_EMBED_SERVICE_UNDEFINED -> "stream"
+      Service.DIRECTORY_LISTING_EMBED_SERVICE_ANGELTHUMP -> R.string.directory_embedType_angelThump
+      Service.DIRECTORY_LISTING_EMBED_SERVICE_TWITCH_STREAM -> R.string.directory_embedType_twitch
+      Service.DIRECTORY_LISTING_EMBED_SERVICE_TWITCH_VOD -> R.string.directory_embedType_twitchVod
+      Service.DIRECTORY_LISTING_EMBED_SERVICE_YOUTUBE -> R.string.directory_embedType_youTube
+      Service.DIRECTORY_LISTING_EMBED_SERVICE_UNDEFINED -> null
     }
 
 /** The service's player, for a page on [host]; null for a service the app doesn't know. */

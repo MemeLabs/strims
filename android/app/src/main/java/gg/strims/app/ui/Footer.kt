@@ -18,13 +18,14 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import gg.strims.app.R
 
 @Composable
 fun Footer(vertical: Boolean, onHome: () -> Unit, onSearch: () -> Unit, onSettings: () -> Unit, modifier: Modifier) {
   val icons = @Composable {
     FooterButton(Icons.list, "All networks", onHome)
     FooterButton(Icons.search, "Search", onSearch)
-    FooterButton(Icons.user, "Settings", onSettings)
+    FooterButton(Icons.user, tr(R.string.layout_header_settings), onSettings)
   }
   if (vertical) {
     Column(

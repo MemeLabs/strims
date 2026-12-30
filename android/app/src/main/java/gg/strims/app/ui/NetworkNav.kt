@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
+import gg.strims.app.R
 import gg.strims.app.session.JoinedNetwork
 import gg.strims.app.session.NetworksState
 import gg.strims.type.Image
@@ -135,10 +136,11 @@ fun NetworkNav(
         )
       }
     }
+    val addNetwork = tr(R.string.layout_networkNav_addNetwork)
     Box(
       Modifier.fillMaxWidth()
         .height(46.dp)
-        .semantics { contentDescription = "Add network" }
+        .semantics { contentDescription = addNetwork }
         .clickable(role = Role.Button, onClick = onAdd),
       Alignment.Center,
     ) {

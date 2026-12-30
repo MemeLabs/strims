@@ -4,6 +4,7 @@
   <application
       android:allowBackup="false"
       android:label="strims"
+      android:localeConfig="@xml/locales_config"
       android:theme="@android:style/Theme.Material.NoActionBar">
     <activity
         android:name=".MainActivity"

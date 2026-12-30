@@ -6,8 +6,8 @@ package gg.strims.app.ui.chat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -23,11 +23,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import gg.strims.app.R
 import gg.strims.app.ui.Colors
 import gg.strims.app.ui.SelectInput
 import gg.strims.app.ui.Switch
 import gg.strims.app.ui.Text
 import gg.strims.app.ui.TextInput
+import gg.strims.app.ui.tr
 import gg.strims.ppspp.proto.UIConfig
 import gg.strims.ppspp.proto.UIConfig.UserPresenceIndicator
 
@@ -35,10 +37,10 @@ private val labelSize = 12.8.sp
 
 private val indicators =
   listOf(
-    UserPresenceIndicator.USER_PRESENCE_INDICATOR_DISABLED to "Disable",
-    UserPresenceIndicator.USER_PRESENCE_INDICATOR_BAR to "Bar",
-    UserPresenceIndicator.USER_PRESENCE_INDICATOR_DOT to "Dot",
-    UserPresenceIndicator.USER_PRESENCE_INDICATOR_ARRAY to "Array",
+    UserPresenceIndicator.USER_PRESENCE_INDICATOR_DISABLED to R.string.chat_settings_indicatorDisabled,
+    UserPresenceIndicator.USER_PRESENCE_INDICATOR_BAR to R.string.chat_settings_indicatorBar,
+    UserPresenceIndicator.USER_PRESENCE_INDICATOR_DOT to R.string.chat_settings_indicatorDot,
+    UserPresenceIndicator.USER_PRESENCE_INDICATOR_ARRAY to R.string.chat_settings_indicatorArray,
   )
 
 /** The lines typed as a count of messages to keep, or null if they aren't one. */
@@ -53,17 +55,17 @@ fun ChatSettings(ui: UIConfig, configure: ((UIConfig) -> UIConfig) -> Unit) {
   val toggle: @Composable (String, Boolean, UIConfig.(Boolean) -> UIConfig) -> Unit = { label, on, set ->
     Toggle(label, on) { value -> configure { it.set(value) } }
   }
-  Section("Messages") {
-    toggle("Show time", ui.show_time) { copy(show_time = it) }
-    toggle("Harsh ignore", ui.ignore_mentions) { copy(ignore_mentions = it) }
-    toggle("Hide messages tagged nsfw or nsfl", ui.hide_nsfw) { copy(hide_nsfw = it) }
-    toggle("Loop animated emotes forever", ui.animate_forever) { copy(animate_forever = it) }
-    toggle("Disable spoilers", ui.disable_spoilers) { copy(disable_spoilers = it) }
-    toggle("Shorten long links", ui.shorten_links) { copy(shorten_links = it) }
-    toggle("Compact emote spacing", ui.compact_emote_spacing) { copy(compact_emote_spacing = it) }
-    toggle("Normalize alias capitalization", ui.normalize_alias_case) { copy(normalize_alias_case = it) }
+  Section(tr(R.string.chat_settings_messagesSection)) {
+    toggle(tr(R.string.chat_settings_showTime), ui.show_time) { copy(show_time = it) }
+    toggle(tr(R.string.chat_settings_harshIgnore), ui.ignore_mentions) { copy(ignore_mentions = it) }
+    toggle(tr(R.string.chat_settings_hideNsfw), ui.hide_nsfw) { copy(hide_nsfw = it) }
+    toggle(tr(R.string.chat_settings_loopAnimatedEmotes), ui.animate_forever) { copy(animate_forever = it) }
+    toggle(tr(R.string.chat_settings_disableSpoilers), ui.disable_spoilers) { copy(disable_spoilers = it) }
+    toggle(tr(R.string.chat_settings_shortenLinks), ui.shorten_links) { copy(shorten_links = it) }
+    toggle(tr(R.string.chat_settings_compactEmoteSpacing), ui.compact_emote_spacing) { copy(compact_emote_spacing = it) }
+    toggle(tr(R.string.chat_settings_normalizeAliasCase), ui.normalize_alias_case) { copy(normalize_alias_case = it) }
     Field(
-      "Maximum messages",
+      tr(R.string.chat_settings_maxMessages),
       "${ui.max_lines}",
       error = { if (parseMaxLines(it) == null) "Maximum messages must be a number above zero" else null },
       keyboard = KeyboardType.Number,
@@ -71,36 +73,36 @@ fun ChatSettings(ui: UIConfig, configure: ((UIConfig) -> UIConfig) -> Unit) {
       parseMaxLines(text)?.let { lines -> configure { it.copy(max_lines = lines) } }
     }
     SelectInput(
-      "Stream viewer indicators",
+      tr(R.string.chat_settings_viewerIndicators),
       ui.user_presence_indicator,
-      indicators,
+      indicators.map { (style, label) -> style to tr(label) },
       { style -> configure { it.copy(user_presence_indicator = style) } },
       labelSize,
     )
   }
-  Section("Highlights, focus & tags") {
-    toggle("Highlight when mentioned", ui.highlight) { copy(highlight = it) }
-    toggle("Include mentions when focused", ui.focus_mentioned) { copy(focus_mentioned = it) }
-    toggle("Increase visibility of tagged users", ui.tagged_visibility) { copy(tagged_visibility = it) }
+  Section(tr(R.string.chat_settings_highlightsSection)) {
+    toggle(tr(R.string.chat_settings_highlightMentions), ui.highlight) { copy(highlight = it) }
+    toggle(tr(R.string.chat_settings_focusMentions), ui.focus_mentioned) { copy(focus_mentioned = it) }
+    toggle(tr(R.string.chat_settings_taggedVisibility), ui.tagged_visibility) { copy(tagged_visibility = it) }
     Field(
-      "Custom highlights",
+      tr(R.string.chat_settings_customHighlights),
       ui.custom_highlight.joinToString(", "),
-      placeholder = "Comma separated...",
+      placeholder = tr(R.string.chat_settings_customHighlightsPlaceholder),
       minLines = 2,
     ) { text ->
       configure { it.copy(custom_highlight = parseHighlights(text)) }
     }
   }
-  Section("Autocomplete") {
-    toggle("Autocomplete helper", ui.autocomplete_helper) { copy(autocomplete_helper = it) }
-    toggle("Show emote previews", ui.autocomplete_emote_preview) { copy(autocomplete_emote_preview = it) }
+  Section(tr(R.string.chat_settings_autocompleteSection)) {
+    toggle(tr(R.string.chat_settings_autocompleteHelper), ui.autocomplete_helper) { copy(autocomplete_helper = it) }
+    toggle(tr(R.string.chat_settings_emotePreviews), ui.autocomplete_emote_preview) { copy(autocomplete_emote_preview = it) }
   }
-  Section("Message formatters") {
-    toggle("Greentext", ui.formatter_green) { copy(formatter_green = it) }
-    toggle("Emotes", ui.formatter_emote) { copy(formatter_emote = it) }
-    toggle("Combos", ui.formatter_combo) { copy(formatter_combo = it) }
+  Section(tr(R.string.chat_settings_formattersSection)) {
+    toggle(tr(R.string.chat_settings_greentext), ui.formatter_green) { copy(formatter_green = it) }
+    toggle(tr(R.string.chat_settings_emotes), ui.formatter_emote) { copy(formatter_emote = it) }
+    toggle(tr(R.string.chat_settings_combos), ui.formatter_combo) { copy(formatter_combo = it) }
   }
-  Section("Settings") { toggle("Keep synced", ui.replicate) { copy(replicate = it) } }
+  Section(tr(R.string.chat_settings_settingsSection)) { toggle(tr(R.string.chat_settings_keepSynced), ui.replicate) { copy(replicate = it) } }
 }
 
 @Composable

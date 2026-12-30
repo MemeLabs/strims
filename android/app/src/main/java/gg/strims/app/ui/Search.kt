@@ -95,7 +95,7 @@ fun Search(
           Modifier.weight(1f).focusRequester(focus),
           onSearch = { (link ?: results.firstOrNull())?.let(onOpen) },
         )
-        Text("Cancel", Modifier.clickable(role = Role.Button, onClick = onClose).padding(8.dp, 12.dp))
+        Text(tr(R.string.cancel), Modifier.clickable(role = Role.Button, onClick = onClose).padding(8.dp, 12.dp))
       }
       if (embed != null) {
         EmbedResult(embed) { link?.let(onOpen) }
@@ -135,7 +135,7 @@ private fun SearchBox(value: String, onChange: (String) -> Unit, modifier: Modif
         Alignment.CenterVertically,
       ) {
         Box(Modifier.weight(1f)) {
-          if (value.isEmpty()) Text("Search...", color = Colors.inputPlaceholder)
+          if (value.isEmpty()) Text(tr(R.string.directory_searchPlaceholder), color = Colors.inputPlaceholder)
           field()
         }
         Icon(Icons.search, Modifier.size(16.dp))
@@ -174,6 +174,6 @@ private fun EmbedResult(embed: Embed, onOpen: () -> Unit) {
     Alignment.CenterVertically,
   ) {
     Image(painterResource(logo), null, Modifier.size(32.dp))
-    Text("Embed ${embed.label}")
+    Text(listOfNotNull(R.string.directory_embed, embed.label).map { tr(it) }.joinToString(" "))
   }
 }

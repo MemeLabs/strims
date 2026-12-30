@@ -32,10 +32,12 @@ import com.google.zxing.EncodeHintType
 import com.google.zxing.WriterException
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import gg.strims.app.R
 import gg.strims.app.rpc.required
 import gg.strims.app.ui.InputError
 import gg.strims.app.ui.Text
 import gg.strims.app.ui.textStyle
+import gg.strims.app.ui.tr
 import gg.strims.profile.v1.DeleteDeviceRequest
 import gg.strims.profile.v1.Device
 
@@ -135,10 +137,10 @@ internal fun AppearancePage(chatOnLeft: ChatOnLeft) =
   PageColumn("Appearance", null) {
     Group {
       ToggleRow(
-        "Chat on the left",
+        tr(R.string.settings_appearance_chatOnLeft),
         chatOnLeft.value,
         chatOnLeft.onChange,
-        "On phones the chat drawer opens from the left edge, for one-handed use with the left hand.",
+        tr(R.string.settings_appearance_chatOnLeftDescription),
       )
     }
   }

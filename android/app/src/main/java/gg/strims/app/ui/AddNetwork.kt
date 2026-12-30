@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
+import gg.strims.app.R
 import gg.strims.app.session.Invite
 import gg.strims.app.session.NetworkActions
 import gg.strims.app.session.NetworksState
@@ -214,7 +215,7 @@ private fun CodeForm(onInvite: (Invite) -> Unit) {
       required = true,
       onDone = submit,
     )
-    FormButton("Continue", Colors.buttonPrimary, code.isNotBlank(), submit)
+    FormButton(tr(R.string.inviteAuth_continue), Colors.buttonPrimary, code.isNotBlank(), submit)
   }
 }
 
@@ -232,21 +233,21 @@ private fun AcceptForm(
   var servers by remember { mutableStateOf(invite.servers.toSet()) }
   val valid = alias.isEmpty() || validName.matches(alias)
   val join = { if (valid) submit { actions.join(invite, invite.servers.filter(servers::contains), alias) } }
-  Text("${invite.inviter} invited you to join", size = 14.4.sp, color = Colors.modalDetail, align = TextAlign.Center)
+  Text(tr(R.string.inviteAuth_header, "peer" to invite.inviter), size = 14.4.sp, color = Colors.modalDetail, align = TextAlign.Center)
   Text(invite.networkName, Modifier.padding(top = 6.4.dp, bottom = 16.dp), 32.sp, align = TextAlign.Center)
   if (error != null) InputError(error)
   TextInput(
-    "Alias",
+    tr(R.string.inviteAuth_alias),
     alias,
     { alias = it },
-    "Enter an alternate name for this network",
+    tr(R.string.inviteAuth_aliasPlaceholder),
     if (valid) null else "Name must be 3 to 20 letters, numbers or underscores",
     onDone = join,
   )
-  Text("Your name in chat and private messages.", Modifier.fillMaxWidth())
+  Text(tr(R.string.inviteAuth_aliasDescription), Modifier.fillMaxWidth())
   if (invite.servers.isNotEmpty()) {
     Text(
-      if (invite.servers.size == 1) "BOOTSTRAP SERVER" else "BOOTSTRAP SERVERS",
+      tr(R.string.inviteAuth_bootstrapServers, "count" to invite.servers.size).uppercase(),
       Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 6.dp),
     )
     for (server in invite.servers) {
@@ -263,8 +264,8 @@ private fun AcceptForm(
       }
     }
   }
-  Box(Modifier.padding(top = 12.dp)) { FormButton("Continue", Colors.input, !busy) { join() } }
-  Row(Modifier.fillMaxWidth().padding(top = 6.4.dp)) { LinkText("Reject invitation", onClick = onReject) }
+  Box(Modifier.padding(top = 12.dp)) { FormButton(tr(R.string.inviteAuth_continue), Colors.input, !busy) { join() } }
+  Row(Modifier.fillMaxWidth().padding(top = 6.4.dp)) { LinkText(tr(R.string.inviteAuth_reject), onClick = onReject) }
 }
 
 @Composable

@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import gg.strims.app.R
 import gg.strims.app.chat.ChatConfig
 import gg.strims.app.chat.ChatThread
 import gg.strims.app.chat.isContinuation
@@ -41,6 +42,7 @@ import gg.strims.app.ui.Colors
 import gg.strims.app.ui.Icon
 import gg.strims.app.ui.Icons
 import gg.strims.app.ui.Text
+import gg.strims.app.ui.tr
 import okio.ByteString
 
 /** A thread's messages, newest at the bottom, where the list stays unless scrolled away. */
@@ -111,7 +113,7 @@ fun Messages(
         Arrangement.SpaceBetween,
         Alignment.CenterVertically,
       ) {
-        Text("More messages below", size = 12.8.sp, color = Colors.chatResume)
+        Text(tr(R.string.chat_moreMessagesBelow), size = 12.8.sp, color = Colors.chatResume)
         Icon(Icons.arrowDownCircle, Modifier.size(16.dp), Colors.chatResume)
       }
     }

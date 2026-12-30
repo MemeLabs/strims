@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import gg.strims.app.R
 import gg.strims.app.chat.ChatActions
 import gg.strims.app.chat.ChatState
 import gg.strims.app.chat.RoomListing
@@ -60,6 +61,7 @@ import gg.strims.app.ui.Icon
 import gg.strims.app.ui.Icons
 import gg.strims.app.ui.LocalChatOnLeft
 import gg.strims.app.ui.Text
+import gg.strims.app.ui.tr
 import java.util.Calendar
 import java.util.Date
 import kotlin.math.roundToInt
@@ -203,7 +205,7 @@ private fun Rooms(rooms: List<RoomListing>, onOpen: (RoomListing) -> Unit) {
 private fun Whispers(state: ChatState, actions: ChatActions, onClose: () -> Unit) {
   LaunchedEffect(Unit) { actions.refreshChatters() }
   val networks = state.chatters.associate { it.peerKey to it.networkKey }
-  Heading("WHISPERS")
+  Heading(tr(R.string.chat_drawers_whispers).uppercase())
   var deleting by remember { mutableStateOf<ByteString?>(null) }
   for ((peer, thread) in state.whispers.entries.sortedByDescending { it.value.last_message_time }) {
     // Someone who left can still be read, and written to once back.
@@ -241,7 +243,7 @@ private fun Whispers(state: ChatState, actions: ChatActions, onClose: () -> Unit
             deleting = null
             actions.deleteWhispers(peer)
           }
-          MenuItem("Cancel") { deleting = null }
+          MenuItem(tr(R.string.cancel)) { deleting = null }
         }
       }
     }

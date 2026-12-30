@@ -1,3 +1,6 @@
+import groovy.json.JsonParserType
+import groovy.json.JsonSlurper
+
 plugins {
   alias(libs.plugins.android)
   alias(libs.plugins.compose)
@@ -21,11 +24,88 @@ android {
   }
   // The stories' emotes, those of the web's.
   sourceSets.getByName("debug").assets.srcDir("../../src/devtools/mocks/chat/emotes")
+  // Without the libraries' other languages, which would win over a user's second choice.
+  androidResources.localeFilters += file("../../assets/locales").list().orEmpty()
   testOptions.unitTests.isIncludeAndroidResources = true
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17
   }
+}
+
+/**
+ * Makes string resources of the web UI's translations: `player.fullScreen` is
+ * R.string.player_fullScreen. A message's ICU syntax is kept, for tr() to format.
+ * locales_config lists the languages, for the system's settings.
+ */
+abstract class GenerateStrings : DefaultTask() {
+  @get:InputDirectory
+  @get:PathSensitive(PathSensitivity.RELATIVE)
+  abstract val locales: DirectoryProperty
+
+  @get:OutputDirectory abstract val resources: DirectoryProperty
+
+  @TaskAction
+  fun generate() {
+    val out = resources.get().asFile
+    out.deleteRecursively()
+    val languages = locales.get().asFile.listFiles().orEmpty().sorted()
+    for (dir in languages) {
+      val language = dir.name
+      // Lax, for the comments.
+      val messages = JsonSlurper().setType(JsonParserType.LAX).parse(dir.resolve("translation.json"), "UTF-8")
+      val strings = sortedMapOf<String, String>()
+      flatten("", messages) { key, text ->
+        val name = key.replace('.', '_')
+        check(Regex("[A-Za-z][A-Za-z0-9_]*").matches(name)) { "$language: $key can't name a resource" }
+        check(strings.put(name, text) == null) { "$language: two keys are named $name" }
+      }
+      val file = out.resolve(if (language == DEFAULT) "values/strings.xml" else "values-$language/strings.xml")
+      file.parentFile.mkdirs()
+      file.writeText(
+        strings.entries.joinToString("\n", "<resources>\n", "\n</resources>\n") { (name, text) ->
+          "  <string name=\"$name\" formatted=\"false\">\"${escape(text)}\"</string>"
+        }
+      )
+    }
+    val config = out.resolve("xml/locales_config.xml")
+    config.parentFile.mkdirs()
+    config.writeText(
+      languages.joinToString(
+        "\n",
+        "<locale-config xmlns:android=\"http://schemas.android.com/apk/res/android\">\n",
+        "\n</locale-config>\n",
+      ) { "  <locale android:name=\"${it.name}\" />" }
+    )
+  }
+
+  private fun flatten(prefix: String, node: Any?, add: (String, String) -> Unit) {
+    when (node) {
+      is Map<*, *> -> for ((k, v) in node) flatten(if (prefix.isEmpty()) "$k" else "$prefix.$k", v, add)
+      is String -> add(prefix, node)
+      else -> error("$prefix isn't text")
+    }
+  }
+
+  /** [text] for inside a quoted resource, where spaces and apostrophes stand as they are. */
+  private fun escape(text: String) =
+    text
+      .replace("\\", "\\\\")
+      .replace("\"", "\\\"")
+      .replace("\n", "\\n")
+      .replace("&", "&amp;")
+      .replace("<", "&lt;")
+
+  private companion object {
+    const val DEFAULT = "en"
+  }
+}
+
+val generateStrings =
+  tasks.register<GenerateStrings>("generateStrings") { locales = file("../../assets/locales") }
+
+androidComponents.onVariants { variant ->
+  variant.sources.res?.addGeneratedSourceDirectory(generateStrings, GenerateStrings::resources)
 }
 
 wire {

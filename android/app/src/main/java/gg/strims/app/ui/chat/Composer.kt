@@ -41,6 +41,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import gg.strims.app.R
 import gg.strims.app.chat.ChatConfig
 import gg.strims.app.chat.ChatThread
 import gg.strims.app.chat.Completion
@@ -53,6 +54,7 @@ import gg.strims.app.ui.Colors
 import gg.strims.app.ui.Icon
 import gg.strims.app.ui.Icons
 import gg.strims.app.ui.textStyle
+import gg.strims.app.ui.tr
 import kotlinx.coroutines.delay
 
 /** The composer's height with one line in it. */
@@ -127,14 +129,15 @@ fun Composer(
         cursorBrush = SolidColor(Colors.composerText),
         decorationBox = { field ->
           if (value.text.isEmpty()) {
-            BasicText("Write a message...", style = style.copy(color = Colors.composerPlaceholder))
+            BasicText(tr(R.string.chat_composer_placeholder), style = style.copy(color = Colors.composerPlaceholder))
           }
           field()
         },
       )
+      val emotes = tr(R.string.chat_drawers_emotes)
       Box(
         Modifier.size(44.dp)
-          .semantics { contentDescription = "Emotes" }
+          .semantics { contentDescription = emotes }
           .clickable(role = Role.Button, onClick = onEmotes),
         Alignment.Center,
       ) {
@@ -172,14 +175,14 @@ private fun Suggestions(
     for ((type, suggestions) in completion.suggestions.groupBy { it.type }) {
       val label =
         when (type) {
-          Suggestion.Type.Member -> "MEMBERS"
-          Suggestion.Type.Tag -> "TAGS"
-          Suggestion.Type.Command -> "COMMANDS"
-          Suggestion.Type.Emote -> "EMOTES"
-          Suggestion.Type.Modifier -> "MODIFIERS"
+          Suggestion.Type.Member -> R.string.chat_composer_members
+          Suggestion.Type.Tag -> R.string.chat_composer_tags
+          Suggestion.Type.Command -> R.string.chat_composer_commands
+          Suggestion.Type.Emote -> R.string.chat_composer_emotes
+          Suggestion.Type.Modifier -> R.string.chat_composer_modifiers
         }
       BasicText(
-        label,
+        tr(label).uppercase(),
         Modifier.fillMaxWidth().background(Colors.chatMenu).padding(horizontal = 10.dp, vertical = 6.dp),
         style.copy(fontWeight = FontWeight.Bold),
       )

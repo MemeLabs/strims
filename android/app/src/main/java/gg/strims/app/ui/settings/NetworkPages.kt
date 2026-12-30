@@ -16,13 +16,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import gg.strims.app.R
 import gg.strims.app.rpc.required
-import gg.strims.app.session.root
 import gg.strims.app.session.Invite
+import gg.strims.app.session.root
 import gg.strims.app.settings.validName
 import gg.strims.app.settings.validNetworkName
 import gg.strims.app.ui.Colors
 import gg.strims.app.ui.InputError
+import gg.strims.app.ui.tr
 import gg.strims.network.v1.CreateInvitationRequest
 import gg.strims.network.v1.CreateNetworkFromInvitationRequest
 import gg.strims.network.v1.CreateServerRequest
@@ -100,7 +102,7 @@ private fun PublishDialog(settings: Settings, network: Network, onClose: () -> U
         val placeholder = if (peers.value?.isEmpty() == true) "No bootstrap peers" else "Select bootstrap peer"
         SelectRow("Bootstrap peer", peer, options, placeholder, required = true)
         Buttons {
-          Button("Cancel", onClick = onClose)
+          Button(tr(R.string.cancel), onClick = onClose)
           Button("Publish Network", !form.busy) {
             form.submit {
               val req = PublishNetworkToBootstrapPeerRequest(peer.value.required(), network.id)
@@ -134,7 +136,7 @@ internal fun NewNetworkPage(settings: Settings) {
   PageColumn("Create Network", settings.back(Page.NewNetwork)) {
     FormGroup(form) {
       TextRow("Name", name, "Enter a network name", required = true)
-      TextRow("Alternate Name", alias, "Enter an alternate name for this network")
+      TextRow("Alternate Name", alias, tr(R.string.inviteAuth_aliasPlaceholder))
       Buttons {
         Button("Create Network", !form.busy) {
           form.submit {
@@ -160,7 +162,7 @@ internal fun JoinNetworkPage(settings: Settings) {
   PageColumn("Join Network", settings.back(Page.JoinNetwork)) {
     FormGroup(form) {
       TextRow("Invite string", invite, "Enter an invite string", required = true)
-      TextRow("Alternate Name", alias, "Enter an alternate name for this network")
+      TextRow("Alternate Name", alias, tr(R.string.inviteAuth_aliasPlaceholder))
       Buttons {
         Button("Join Network", !form.busy) {
           form.submit {
@@ -195,8 +197,8 @@ internal fun EditNetworkPage(settings: Settings, page: Page.EditNetwork) =
       TextRow(
         "Alternate Name",
         alias,
-        "Enter an alternate name for this network",
-        description = "Your name in chat and private messages.",
+        tr(R.string.inviteAuth_aliasPlaceholder),
+        description = tr(R.string.inviteAuth_aliasDescription),
       )
       Buttons {
         Button("Update Network", !form.busy) {

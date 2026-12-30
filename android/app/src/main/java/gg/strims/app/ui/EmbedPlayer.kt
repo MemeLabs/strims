@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleStartEffect
 import gg.strims.app.BuildConfig
+import gg.strims.app.R
 import gg.strims.app.session.label
 import gg.strims.app.session.playerUrl
 import gg.strims.network.v1.directory.Listing.Embed
@@ -115,9 +116,9 @@ fun EmbedPlayer(
         Modifier.fillMaxWidth().height(EMBED_BAR_HEIGHT).background(Colors.layoutPlayer).padding(start = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Text(embed.label, Modifier.weight(1f), 14.4.sp, maxLines = 1)
-        if (embed.expands) BarButton(Icons.fullscreen, "Full screen", onExpand)
-        BarButton(Icons.close, "Close", onClose)
+        Text(embed.label?.let { tr(it) } ?: "stream", Modifier.weight(1f), 14.4.sp, maxLines = 1)
+        if (embed.expands) BarButton(Icons.fullscreen, tr(R.string.player_fullScreen), onExpand)
+        BarButton(Icons.close, tr(R.string.player_close), onClose)
       }
     }
   }

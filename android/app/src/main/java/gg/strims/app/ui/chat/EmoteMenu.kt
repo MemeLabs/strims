@@ -38,6 +38,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import gg.strims.app.R
 import gg.strims.app.chat.ChatConfig
 import gg.strims.app.chat.RoomAssets
 import gg.strims.app.ui.Colors
@@ -45,6 +46,7 @@ import gg.strims.app.ui.Icon
 import gg.strims.app.ui.Icons
 import gg.strims.app.ui.Text
 import gg.strims.app.ui.textStyle
+import gg.strims.app.ui.tr
 import gg.strims.ppspp.proto.Emote
 
 private val GAP = 8.dp
@@ -118,7 +120,7 @@ fun EmoteMenu(
         Icon(Icons.close, Modifier.size(24.dp))
       }
     }
-    Text("EMOTES", Modifier.padding(start = 8.dp, top = 8.dp, bottom = 4.dp), 12.8.sp)
+    Text(tr(R.string.chat_drawers_emotes).uppercase(), Modifier.padding(start = 8.dp, top = 8.dp, bottom = 4.dp), 12.8.sp)
     BoxWithConstraints(Modifier.weight(1f).padding(start = 8.dp, end = 12.dp)) {
       val density = LocalDensity.current.density
       val width = maxWidth
