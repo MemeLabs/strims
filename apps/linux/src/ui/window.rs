@@ -298,7 +298,7 @@ impl Window {
         });
         inner.window.add_action(&settings);
         self.enable(false);
-        // Escape is every other view's while there is nothing to leave.
+        // The window manager ends full screen too.
         let weak = Rc::downgrade(inner);
         inner.window.connect_fullscreened_notify(move |window| {
             let Some(inner) = weak.upgrade() else { return };
@@ -306,7 +306,6 @@ impl Window {
             if let Some(shell) = shell.filter(|_| !window.is_fullscreen()) {
                 shell.set_fullscreen(false);
             }
-            Window(inner).enable_escape();
         });
         let weak = Rc::downgrade(inner);
         inner.window.connect_visible_dialog_notify(move |_| {
@@ -316,14 +315,13 @@ impl Window {
         });
     }
 
-    /// Escape leaves full screen, once no dialog is there to close.
+    /// Escape leaves the full screen picture, once no dialog is there to
+    /// close.
     fn enable_escape(&self) {
         let inner = &self.0;
         let shell = inner.shell.borrow().clone();
-        let on = shell.is_some_and(|s| {
-            let full = inner.window.is_fullscreen() || s.status().get().picture;
-            full && inner.window.visible_dialog().is_none()
-        });
+        let on = shell
+            .is_some_and(|s| s.status().get().picture && inner.window.visible_dialog().is_none());
         if let Some(action) = self.action("leave-fullscreen") {
             action.set_enabled(on);
         }

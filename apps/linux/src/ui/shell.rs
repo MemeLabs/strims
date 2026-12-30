@@ -36,6 +36,8 @@ const NARROW: f64 = 768.0;
 const TALL: (i32, i32) = (6, 5);
 /// The floating mini player's sizes, in a wide and a narrow window.
 const MINI: [(i32, i32); 2] = [(320, 180), (240, 135)];
+/// The search entry's least widths, in a wide and a narrow window.
+const SEARCH_WIDTH: [i32; 2] = [200, 120];
 /// Around the floating mini player.
 const MINI_MARGIN: i32 = 16;
 
@@ -165,6 +167,8 @@ struct Inner {
     float: gtk::Frame,
     /// Where the picture is.
     stage: Cell<Stage>,
+    /// The header's, which a narrow window has no room for.
+    home: gtk::Button,
     history_buttons: gtk::Box,
     chat_button: gtk::ToggleButton,
     /// The chat's own button, which closes it or leaves the full window.
@@ -348,6 +352,7 @@ impl Shell {
             dock,
             float,
             stage: Cell::new(Stage::Page),
+            home,
             history_buttons,
             chat_button,
             collapse,
@@ -366,7 +371,7 @@ impl Shell {
             search,
             settings: RefCell::default(),
         }));
-        shell.connect(&home);
+        shell.connect();
         let set_shape = |narrow, tall| {
             let with = shell.with();
             move || {
@@ -418,10 +423,10 @@ impl Shell {
         }
     }
 
-    fn connect(&self, home: &gtk::Button) {
+    fn connect(&self) {
         let inner = &self.0;
         let with = self.with();
-        home.connect_clicked({
+        inner.home.connect_clicked({
             let ctx = inner.ctx.clone();
             move |_| ctx.go(Go::Directory(None))
         });
@@ -693,11 +698,18 @@ impl Shell {
     /// Ends the modes a page is left with, and the window's full screen if
     /// it was for the picture.
     fn leave_modes(&self) {
+        self.leave_picture();
+        self.0.mode.set(Mode {
+            theater: false,
+            full_chat: false,
+            ..self.0.mode.get()
+        });
+    }
+
+    fn leave_picture(&self) {
         let mode = self.0.mode.get();
         self.0.mode.set(Mode {
             picture: false,
-            theater: false,
-            full_chat: false,
             ..mode
         });
         if mode.picture
@@ -721,7 +733,11 @@ impl Shell {
 
         inner.toolbar.set_reveal_top_bars(a.bars);
         inner.nav.set_visible(a.bars);
+        inner.home.set_visible(!mode.narrow);
         inner.history_buttons.set_visible(!mode.narrow);
+        let [wide, narrow] = SEARCH_WIDTH;
+        let search = if mode.narrow { narrow } else { wide };
+        inner.search.widget().set_width_request(search);
         if let Some(meta) = inner.player.page().last_child() {
             meta.set_visible(a.meta);
         }
@@ -841,6 +857,9 @@ impl Shell {
                 listing,
             }),
             Go::Whisper { peer_key, alias } => {
+                self.leave_picture();
+                self.arrange();
+                self.show_status();
                 if !inner.split.shows_sidebar() {
                     self.show_chat(true);
                 }

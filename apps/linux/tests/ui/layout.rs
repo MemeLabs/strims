@@ -49,6 +49,18 @@ pub const TESTS: &[Test] = &[
         mini_chats_line_up_from_the_far_end,
     ),
     (
+        "a_window_full_by_itself_keeps_escape_for_its_views",
+        a_window_full_by_itself_keeps_escape_for_its_views,
+    ),
+    (
+        "a_whisper_shows_in_full_screen",
+        a_whisper_shows_in_full_screen,
+    ),
+    (
+        "a_small_window_holds_its_header",
+        a_small_window_holds_its_header,
+    ),
+    (
         "a_narrow_window_covers_the_directory_with_the_chat",
         a_narrow_window_covers_the_directory_with_the_chat,
     ),
@@ -529,6 +541,87 @@ fn a_narrow_window_covers_the_directory_with_the_chat(app: &adw::Application) {
     app.sees(|a| !a.chat() && a.saved().show_chat);
     app.window.set_default_size(1372, 900);
     until("the chat is beside it", || app.chat().then_some(()));
+}
+
+/// Tells the window it is full screen, as a window manager does.
+fn state_fullscreen(window: &adw::ApplicationWindow) {
+    let title = window.title().unwrap();
+    let id = Command::new("xdotool")
+        .args(["search", "--name", &format!("^{title}$")])
+        .output()
+        .unwrap();
+    let id = String::from_utf8(id.stdout).unwrap();
+    let set = "-f _NET_WM_STATE 32a -set _NET_WM_STATE _NET_WM_STATE_FULLSCREEN";
+    let status = Command::new("xprop")
+        .args(["-id", id.lines().last().unwrap()])
+        .args(set.split(' '))
+        .status();
+    assert!(status.unwrap().success());
+    until("the window is full screen", || {
+        window.is_fullscreen().then_some(())
+    });
+}
+
+fn a_window_full_by_itself_keeps_escape_for_its_views(app: &adw::Application) {
+    let app = App::signed_in(app, "window-full");
+    state_fullscreen(&app.window);
+    settle(50);
+    assert!(!app.enabled("leave-fullscreen"));
+    app.watch(0);
+    app.sees(|a| (a.bars(), a.chat()) == ([true; 3], true));
+    assert!(!app.enabled("leave-fullscreen"));
+}
+
+fn a_whisper_shows_in_full_screen(app: &adw::Application) {
+    let window = adw::ApplicationWindow::builder()
+        .application(app)
+        .default_width(1372)
+        .default_height(900)
+        .build();
+    let toasts = adw::ToastOverlay::new();
+    let ctx = Ctx::new(
+        fixtures::api(World::Full),
+        "slug".into(),
+        fixtures::OWN_KEY.to_vec(),
+        Store::new(Prefs::default()),
+        &toasts,
+    );
+    let shell = Shell::new(&ctx);
+    toasts.set_child(Some(shell.widget()));
+    window.set_content(Some(&toasts));
+    window.present();
+    let item = fixtures::items().remove(0);
+    ctx.go(ui::Go::Watch {
+        network_key: fixtures::network_key(1),
+        listing: item.listing.unwrap(),
+    });
+    shell.toggle_theater();
+    let chat = shell.chat().widget().clone();
+    until("the chat", || chat.is_mapped().then_some(()));
+    shell.set_fullscreen(true);
+    until("the picture alone", || (!chat.is_mapped()).then_some(()));
+    ctx.go(ui::Go::Whisper {
+        peer_key: vec![9; 32],
+        alias: "widdlez".into(),
+    });
+    until("the whisper", || chat.is_mapped().then_some(()));
+    let status = shell.status().get().clone();
+    assert!(status.theater && !status.picture);
+    shell.close();
+    window.destroy();
+}
+
+fn a_small_window_holds_its_header(app: &adw::Application) {
+    let app = App::signed_in(app, "small");
+    app.window.set_default_size(360, 700);
+    until("small", || (app.window.width() <= 360).then_some(()));
+    settle(300);
+    let least = |w: &gtk::Widget| w.measure(gtk::Orientation::Horizontal, -1).0;
+    let header = find::<adw::HeaderBar>(&app.window, &|_| true).unwrap();
+    assert!(least(header.upcast_ref()) <= 360);
+    app.watch(0);
+    let page = find::<adw::ToolbarView>(&app.window, &|_| true).unwrap();
+    assert!(least(page.upcast_ref()) <= 360);
 }
 
 /// Reference cycles would keep a session's streams after it.
