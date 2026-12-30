@@ -13,17 +13,25 @@ import androidx.media3.test.utils.robolectric.ShadowMediaCodecConfig
 import androidx.test.core.app.ApplicationProvider
 import gg.strims.app.Phrase
 import gg.strims.app.R
+import gg.strims.app.node.LocalNode
 import gg.strims.app.rpc.Frontend
 import gg.strims.app.rpc.SIGN_IN_TIMEOUT
 import gg.strims.app.rpc.SvcTest
 import gg.strims.app.rpc.required
 import gg.strims.app.session.DirectoryItem
+import gg.strims.app.session.Invite
 import gg.strims.app.session.ListingsMap
+import gg.strims.app.session.Session
 import gg.strims.app.session.fold
 import gg.strims.app.session.shown
+import gg.strims.app.ui.ProfileFormValues
 import gg.strims.app.session.root
 import gg.strims.auth.v1.SignUpRequest
+import gg.strims.network.v1.CreateInvitationRequest
+import gg.strims.network.v1.CreateNetworkFromInvitationRequest
 import gg.strims.network.v1.CreateServerRequest
+import gg.strims.network.v1.bootstrap.BootstrapClientWebSocketOptions
+import gg.strims.network.v1.bootstrap.CreateBootstrapClientRequest
 import gg.strims.network.v1.directory.FrontendWatchListingsRequest
 import gg.strims.network.v1.directory.Listing
 import gg.strims.network.v1.directory.ListingSnippet
@@ -50,6 +58,8 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeNotNull
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -67,8 +77,18 @@ class StreamPlayerTest : SvcTest() {
   @get:Rule val files = TemporaryFolder()
 
   private val hls = freePort()
+  private val links = freePort()
   override val flags =
-    arrayOf("--server", "hls=127.0.0.1:$hls", "--serve", "hls=hls", "--ffmpeg", "ffmpeg", "--renditions", "240p30@200k")
+    arrayOf(
+      "--server",
+      "hls=127.0.0.1:$hls",
+      "--serve",
+      "hls=hls",
+      "--ffmpeg",
+      "ffmpeg",
+      "--renditions",
+      "240p30@200k",
+    ) + arrayOf("--server", "links=127.0.0.1:$links", "--serve", "links=links")
 
   private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
   private var publisher: Process? = null
@@ -168,6 +188,69 @@ class StreamPlayerTest : SvcTest() {
       assertNull(state.value.pickedQuality)
       assertNull(state.value.failure)
       player.release()
+    }
+  }
+
+  @Test
+  fun `this device's own node plays a stream of a network it joins`() {
+    val library = System.getenv("STRIMS_MOBILE")
+    assumeNotNull(library)
+    System.setProperty("uniffi.component.strims_mobile.libraryOverride", library!!)
+    connect().use { frontend ->
+      val rtmp = channel(frontend)
+      publisher = publish(stream(), subtitles(), rtmp)
+      val invite = runBlocking {
+        val key = frontend.profile.get().profile?.key?.public_.required().hex()
+        val address = BootstrapClientWebSocketOptions("ws://127.0.0.1:$links/$key")
+        val server = frontend.bootstrap.createClient(CreateBootstrapClientRequest(websocket_options = address))
+        val network = frontend.networks.list().networks.single().id
+        val req =
+          CreateInvitationRequest(network_id = network, bootstrap_client_id = server.bootstrap_client.required().id)
+        Invite.parse(frontend.networks.createInvitation(req).invitation.required().encodeByteString().base64())!!
+      }
+
+      val node = LocalNode(File(files.root, "phone.redb"))
+      val session = Session(files.newFolder("profiles"), node)
+      runBlocking(Dispatchers.Default) { session.signUp(ProfileFormValues("viewer", "hunter2", "", true)) }
+      assertNull(session.state.value.error)
+      val phone = session.state.value.frontend!!
+      runBlocking(Dispatchers.Default) {
+        phone.networks.createNetworkFromInvitation(
+          CreateNetworkFromInvitationRequest(alias = "viewer", invitation_bytes = invite.encode(invite.servers))
+        )
+      }
+
+      var listings: ListingsMap = emptyMap()
+      scope.launch {
+        phone.directory
+          .watchListings(FrontendWatchListingsRequest())
+          .catch {} // The connection closes under it.
+          .collect { listings = listings.fold(it.events) }
+      }
+      fun item() = listings.shown().firstOrNull { it.item.listing?.media != null }
+      await("the stream's listing") { item() != null }
+      val player = StreamPlayer(ApplicationProvider.getApplicationContext(), scope, caster)
+      played = player
+      player.player.setVideoSurface(Surface(SurfaceTexture(0)))
+      player.player.trackSelectionParameters =
+        player.player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build()
+      player.open(phone, item()!!)
+      await("the stream to play") { player.state.value.playing }
+      val start = player.player.currentPosition
+      await("two seconds of it") { player.player.currentPosition > start + 2_000 }
+      player.release()
+
+      // The profile stays on the device, and signs in with its key.
+      session.signOut()
+      runBlocking(Dispatchers.Default) {
+        node.stop()
+        val again = Session(File(files.root, "profiles"), node)
+        assertTrue(again.signIn(again.state.value.linkedProfiles.single()))
+        assertNull(again.state.value.error)
+        assertEquals("viewer", again.state.value.profile?.name)
+        again.signOut()
+        node.stop()
+      }
     }
   }
 

@@ -5,6 +5,7 @@ package gg.strims.app.session
 
 import gg.strims.app.Phrase
 import gg.strims.app.R
+import gg.strims.app.node.LocalNode
 import gg.strims.app.phrase
 import gg.strims.app.rpc.Frontend
 import gg.strims.app.rpc.RpcClient
@@ -30,8 +31,10 @@ data class SessionState(
   val error: Phrase? = null,
 )
 
-/** The signed-in profile, and those [dir] keeps to sign in with again. */
-class Session(private val dir: File) {
+/**
+ * The signed-in profile, and those [dir] keeps to sign in with again. A profile without a server address is [node]'s.
+ */
+class Session(private val dir: File, private val node: LocalNode) {
   private val mutableState = MutableStateFlow(SessionState(linkedProfiles = load()))
   val state: StateFlow<SessionState> = mutableState
 
@@ -81,7 +84,7 @@ class Session(private val dir: File) {
     mutableState.update { it.copy(loading = true, error = null) }
     var frontend: Frontend? = null
     try {
-      frontend = Frontend(RpcClient(address))
+      frontend = Frontend(if (address.isEmpty()) node.connect() else RpcClient(address))
       val (linked, profile) = auth(frontend)
       if (linked != null) store(linked, address)
       mutableState.update { it.copy(loading = false, profile = profile, frontend = frontend) }

@@ -93,6 +93,19 @@ checks it.
   - open `/invite/<code>` links and look their codes up (Targets, invite
     shortlinks);
   - open links to a stream, a network or an embed.
+- **The phone's own node** (`crates/strims-mobile`), for a profile with no
+  server address.
+  - Try it on a phone: sign in, join a network, play a stream, then see its
+    heat, battery and data use.
+  - Keep it running in the background while a stream plays, with a
+    foreground service, and stop it when nothing does.
+  - Follow the phone between networks: dial again at once, and take WebRTC
+    links, which need the address of the network it is on.
+  - Cap its upload on mobile data.
+  - Cast its streams: serve them on the LAN for as long as a cast lasts.
+  - Build it for x86_64, for emulators.
+- **Reconnecting.** A connection to a server that drops signs the user
+  out; dial again and sign in with the stored credentials.
 - **Notifications.** Show the node's (`Notification.Watch`, `Dismiss`),
   and a toast when a call the user started fails.
 - **Player.**
@@ -258,7 +271,8 @@ checks it.
     serve it from codes the owner mints, or point the page at the
     bootstrap API's invitations.
 - Desktop: macOS and Windows apps, as apps/linux is for Linux.
-- Mobile: apps on a uniffi binding of strims-node-core.
+- Mobile: an iOS app on `crates/strims-mobile`, with the Android app's
+  screens in SwiftUI. iOS suspends an app in the background, and its node.
 - strims-node's TLS runs on ring, which compiles C, so each desktop and
   mobile cross build needs a C toolchain for its target.
 

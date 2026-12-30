@@ -5,3 +5,4 @@ vendor linguist-vendored
 go.sum linguist-generated
 pnpm-lock.yaml linguist-generated
 webpack/lib/** linguist-generated
+android/app/src/main/java/gg/strims/app/node/strims_mobile.kt linguist-generated

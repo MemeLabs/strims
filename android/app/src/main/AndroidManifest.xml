@@ -5,6 +5,7 @@
       android:allowBackup="false"
       android:label="strims"
       android:localeConfig="@xml/locales_config"
+      android:networkSecurityConfig="@xml/network_security"
       android:theme="@android:style/Theme.Material.NoActionBar">
     <activity
         android:name=".MainActivity"

@@ -104,7 +104,33 @@ abstract class GenerateStrings : DefaultTask() {
 val generateStrings =
   tasks.register<GenerateStrings>("generateStrings") { locales = file("../../assets/locales") }
 
+/** Builds the app's own node, crates/strims-mobile. Cargo knows what is fresh. */
+abstract class BuildNode @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
+  @get:Internal abstract val script: RegularFileProperty
+  @get:Internal abstract val sdk: DirectoryProperty
+  @get:OutputDirectory abstract val libraries: DirectoryProperty
+
+  init {
+    outputs.upToDateWhen { false }
+  }
+
+  @TaskAction
+  fun build() {
+    exec.exec {
+      environment("ANDROID_HOME", sdk.get().asFile.path)
+      commandLine(script.get().asFile.path, "lib", libraries.get().asFile.path)
+    }
+  }
+}
+
+val buildNode =
+  tasks.register<BuildNode>("buildNode") {
+    script = file("../../hack/android/node.sh")
+    sdk = androidComponents.sdkComponents.sdkDirectory
+  }
+
 androidComponents.onVariants { variant ->
+  variant.sources.jniLibs?.addGeneratedSourceDirectory(buildNode, BuildNode::libraries)
   variant.sources.res?.addGeneratedSourceDirectory(generateStrings, GenerateStrings::resources)
 }
 
@@ -126,6 +152,7 @@ dependencies {
   implementation(libs.coil)
   implementation(libs.coil.okhttp)
   implementation(libs.coroutines)
+  implementation(libs.jna) { artifact { type = "aar" } }
   implementation(libs.media3.exoplayer)
   implementation(libs.media3.hls)
   implementation(libs.media3.okhttp)
@@ -136,6 +163,7 @@ dependencies {
   implementation(libs.zxing)
   testImplementation(platform(libs.compose.bom))
   testImplementation(libs.compose.ui.test)
+  testImplementation(libs.jna)
   testImplementation(libs.junit)
   testImplementation(libs.media3.test)
   testImplementation(libs.robolectric)
@@ -146,8 +174,11 @@ dependencies {
 // fails where a story has changed, and compareRoborazziDebug only shows it.
 roborazzi { outputDir = file("src/test/screenshots") }
 
-// The strims-svc binary the RPC tests run; without it they are skipped.
+// The strims-svc binary the RPC tests run, and a host build of crates/strims-mobile
+// (target/debug/libstrims_mobile.so); without them their tests are skipped.
 tasks.withType<Test>().configureEach {
+  val node = providers.environmentVariable("STRIMS_MOBILE")
+  inputs.property("node", node).optional(true)
   val svc = providers.environmentVariable("STRIMS_SVC")
   inputs.property("svc", svc).optional(true)
 }

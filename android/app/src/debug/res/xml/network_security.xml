@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Also a node on the LAN: ws://, or wss:// with a CA installed on the device. -->
 <network-security-config>
   <base-config cleartextTrafficPermitted="true">
     <trust-anchors>

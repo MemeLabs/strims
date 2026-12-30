@@ -86,7 +86,8 @@ private fun nameError(v: String): Phrase? =
   else if (!validName.matches(v)) Phrase(R.string.common_nameInvalid) else null
 
 private fun addressError(v: String): Phrase? {
-  if (v.isEmpty()) return Phrase(R.string.landing_serverAddressRequired)
+  // Empty is this device's own node.
+  if (v.isEmpty()) return null
   val uri = runCatching { URI(v) }.getOrNull()
   return if (uri?.host != null && uri.scheme in setOf("ws", "wss")) null else Phrase(R.string.landing_urlInvalid)
 }
@@ -113,7 +114,6 @@ fun ProfileForm(
   val addressFocus = remember { FocusRequester() }
   val submit = {
     submitted = true
-    // The app runs no node of its own yet, so it needs one's address.
     if (addressError(address) != null) advanced = true
     if (nameError(name) == null && password.isNotEmpty() && addressError(address) == null) {
       focus.clearFocus()

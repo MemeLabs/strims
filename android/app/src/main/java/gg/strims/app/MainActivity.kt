@@ -23,6 +23,7 @@ import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import gg.strims.app.chat.ChatController
+import gg.strims.app.node.LocalNode
 import gg.strims.app.player.GoogleCaster
 import gg.strims.app.player.StreamPlayer
 import gg.strims.app.session.ListingsMap
@@ -50,6 +51,8 @@ import gg.strims.network.v1.directory.ListingContentType
 import gg.strims.network.v1.directory.Network
 import java.io.File
 import java.io.IOException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -59,7 +62,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 class AppModel(app: android.app.Application) : AndroidViewModel(app) {
-  val session = Session(File(app.filesDir, "profiles"))
+  private val node = LocalNode.get(app)
+  val session = Session(File(app.filesDir, "profiles"), node)
   val listings = MutableStateFlow<ListingsMap>(emptyMap())
   val player = StreamPlayer(app, viewModelScope, GoogleCaster(app))
   val chat = ChatController(viewModelScope)
@@ -107,6 +111,7 @@ class AppModel(app: android.app.Application) : AndroidViewModel(app) {
   override fun onCleared() {
     player.release()
     session.signOut()
+    CoroutineScope(Dispatchers.IO).launch { node.stop() }
   }
 }
 

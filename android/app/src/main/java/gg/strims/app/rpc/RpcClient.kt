@@ -27,8 +27,26 @@ import strims.rpc.Error
 
 class RpcException(message: String, val code: Int) : IOException(message)
 
-/** Calls to a node's frontend API over a WebSocket. */
-class RpcClient(address: String, http: OkHttpClient = defaultHttp) : AutoCloseable {
+/** Carries an [RpcClient]'s bytes to a node. */
+interface Transport : AutoCloseable {
+  fun send(bytes: ByteString)
+
+  /** What a transport tells its client, from any thread but one call at a time. */
+  interface Listener {
+    fun onOpen()
+
+    fun onBytes(bytes: ByteString)
+
+    /** The transport is over. */
+    fun onEnd(why: IOException)
+  }
+}
+
+/** Calls to a node's frontend API over the transport [open] makes. */
+class RpcClient(open: (Transport.Listener) -> Transport) : AutoCloseable {
+  /** Calls over a WebSocket to the node at [address]. */
+  constructor(address: String) : this({ WebSocketTransport(address, it) })
+
   private class Pending(val responses: Channel<Call>)
 
   private val lock = Any()
@@ -38,31 +56,23 @@ class RpcClient(address: String, http: OkHttpClient = defaultHttp) : AutoCloseab
   private val opened = CompletableDeferred<Unit>()
   private val frames = FrameReader(MAX_MESSAGE_BYTES)
 
-  private val socket: WebSocket =
-    http.newWebSocket(
-      Request.Builder().url(address).build(),
-      object : WebSocketListener() {
-        override fun onOpen(webSocket: WebSocket, response: Response) {
+  private val transport =
+    open(
+      object : Transport.Listener {
+        override fun onOpen() {
           opened.complete(Unit)
         }
 
-        override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+        override fun onBytes(bytes: ByteString) {
           try {
             frames.push(bytes, ::dispatch)
           } catch (e: IOException) {
-            fail(e)
-            webSocket.cancel()
+            close(e)
           }
         }
 
-        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-          webSocket.close(1000, null)
-          fail(IOException("connection closed"))
-        }
-
-        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) =
-          fail(t as? IOException ?: IOException(t))
-      },
+        override fun onEnd(why: IOException) = fail(why)
+      }
     )
 
   /** A call with one response. */
@@ -117,9 +127,11 @@ class RpcClient(address: String, http: OkHttpClient = defaultHttp) : AutoCloseab
     }
   }
 
-  override fun close() {
-    fail(IOException("connection closed"))
-    socket.close(1000, null)
+  override fun close() = close(IOException("connection closed"))
+
+  private fun close(why: IOException) {
+    fail(why)
+    transport.close()
   }
 
   private fun start(method: String, request: Message<*, *>): Pair<Long, Pending> {
@@ -152,7 +164,7 @@ class RpcClient(address: String, http: OkHttpClient = defaultHttp) : AutoCloseab
     val bytes = Call.ADAPTER.encode(call)
     val frame = Buffer()
     writeVarint(frame, bytes.size)
-    socket.send(frame.write(bytes).readByteString())
+    transport.send(frame.write(bytes).readByteString())
   }
 
   private fun dispatch(frame: ByteString) {
