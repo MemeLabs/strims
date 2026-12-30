@@ -109,13 +109,16 @@ pub fn button(
         .css_classes(["emote-menu"])
         .build();
     popover.set_size_request(SIZE.0, SIZE.1);
+    let name = if room.is_some() { "Emotes" } else { "Emoji" };
     let button = gtk::MenuButton::builder()
         .icon_name("face-smile-big-symbolic")
-        .tooltip_text(if room.is_some() { "Emotes" } else { "Emoji" })
+        .tooltip_text(name)
         .popover(&popover)
         .css_classes(["flat"])
         .valign(gtk::Align::Center)
         .build();
+    // Else it is named by all that is in the open menu.
+    button.update_property(&[gtk::accessible::Property::Label(name)]);
     let menu = Rc::new(RefCell::new(None::<Menu>));
     let pick: Rc<dyn Fn(Pick)> = Rc::new(pick);
     button.set_create_popup_func({
@@ -184,14 +187,16 @@ impl Menu {
         popover: &gtk::Popover,
         pick: Rc<dyn Fn(Pick)>,
     ) -> Menu {
+        let find = if room.is_some() {
+            "Find an emote"
+        } else {
+            "Find an emoji"
+        };
         let search = gtk::SearchEntry::builder()
-            .placeholder_text(if room.is_some() {
-                "Find an emote"
-            } else {
-                "Find an emoji"
-            })
+            .placeholder_text(find)
             .hexpand(true)
             .build();
+        search.update_property(&[gtk::accessible::Property::Label(find)]);
         let tone_button = gtk::MenuButton::builder()
             .tooltip_text("Skin tone")
             .css_classes(["flat", "tone"])

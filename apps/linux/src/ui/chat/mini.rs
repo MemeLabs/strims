@@ -178,15 +178,19 @@ impl Bar {
     /// Calls `f` as the number of mini chats there is room for changes:
     /// none while the bar is hidden, unless it is kept.
     pub fn on_capacity(&self, f: impl Fn(usize) + 'static) {
-        let last = Cell::new(0);
+        let last = Rc::new(Cell::new(0));
+        let told = Rc::new(Cell::new(0));
         let f = Rc::new(f);
         let measured = Rc::new(move |width: i32| {
             let capacity = usize::try_from(width / SIZE.0).unwrap_or(0);
             if last.replace(capacity) != capacity {
                 // Widgets can't move while they are placed.
-                let f = f.clone();
+                let (f, last, told) = (f.clone(), last.clone(), told.clone());
                 glib::idle_add_local_full(glib::Priority::HIGH_IDLE, move || {
-                    f(capacity);
+                    let now = last.get();
+                    if told.replace(now) != now {
+                        f(now);
+                    }
                     glib::ControlFlow::Break
                 });
             }
@@ -202,10 +206,14 @@ impl Bar {
         });
         self.root.connect_unmap({
             let (measured, kept) = (measured.clone(), self.kept.clone());
-            move |_| {
-                if !kept.get() {
-                    measured(0);
-                }
+            move |root| {
+                // One shown again at once never went.
+                let (root, measured, kept) = (root.downgrade(), measured.clone(), kept.clone());
+                glib::idle_add_local_once(move || {
+                    if !kept.get() && !root.upgrade().is_some_and(|r| r.is_mapped()) {
+                        measured(0);
+                    }
+                });
             }
         });
         let width = &self.row.imp().width;
@@ -267,6 +275,7 @@ impl MiniChat {
             .orientation(gtk::Orientation::Vertical)
             .overflow(gtk::Overflow::Hidden)
             .css_classes(["chat", "mini-chat"])
+            .accessible_role(gtk::AccessibleRole::Group)
             .build();
         root.append(&header);
         root.append(thread.widget());
@@ -311,6 +320,8 @@ impl MiniChat {
             n => format!("{label} ({n})"),
         };
         self.0.title.set_label(&title);
+        let named = [gtk::accessible::Property::Label(&title)];
+        self.0.root.update_property(&named);
         self.0.toggle.set_tooltip_text(Some(&title));
     }
 

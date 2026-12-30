@@ -52,7 +52,9 @@ struct Inner {
     header: gtk::Box,
     /// The menu, over the current thread.
     split: adw::OverlaySplitView,
-    gems: gtk::Box,
+    /// Holds the gems.
+    row: gtk::Box,
+    gems: RefCell<Vec<Gem>>,
     stack: gtk::Stack,
     bar: Bar,
     minis: RefCell<Vec<MiniChat>>,
@@ -65,9 +67,9 @@ impl Panel {
     pub fn new(ctx: &Ctx) -> Panel {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.add_css_class("chat");
-        let gems = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         let scroll = gtk::ScrolledWindow::builder()
-            .child(&gems)
+            .child(&row)
             .vscrollbar_policy(gtk::PolicyType::Never)
             .hscrollbar_policy(gtk::PolicyType::External)
             .hexpand(true)
@@ -116,7 +118,8 @@ impl Panel {
             root,
             header,
             split,
-            gems,
+            row,
+            gems: RefCell::default(),
             stack,
             bar: Bar::new(),
             minis: RefCell::default(),
@@ -492,60 +495,41 @@ impl Panel {
         for chat in self.0.minis.borrow().iter() {
             chat.draw_title();
         }
-        // The gem with the focus keeps it.
-        let focused = std::iter::successors(self.0.gems.first_child(), WidgetExt::next_sibling)
-            .position(|gem| gem.has_focus());
-        ui::clear(&self.0.gems);
         let topics = self.0.topics.borrow().clone();
-        for (at, topic) in topics.main().iter().enumerate() {
-            let Some(thread) = self.thread(topic) else {
-                continue;
-            };
-            let gem = self.gem(&thread);
-            if Some(topic) == topics.active() {
-                gem.add_css_class("current");
+        let open = topics.main().iter().filter_map(|t| self.thread(t));
+        let open: Vec<Thread> = open.collect();
+        // They stay as they are redrawn: one may be pressed, or have the focus.
+        let mut gems = self.0.gems.take();
+        let goes = |gem: &Gem| !open.iter().any(|t| *t.topic() == gem.topic);
+        let gone = gems.iter().position(|g| g.button.has_focus() && goes(g));
+        gems.retain(|gem| {
+            let goes = goes(gem);
+            if goes {
+                self.0.row.remove(&gem.button);
             }
-            self.0.gems.append(&gem);
-            if focused == Some(at) {
-                gem.grab_focus();
-            }
+            !goes
+        });
+        for (at, thread) in open.iter().enumerate() {
+            let old = gems.iter().position(|g| g.topic == *thread.topic());
+            let mut gem = old.map_or_else(|| self.gem(thread.topic()), |at| gems.remove(at));
+            gem.draw(thread, Some(thread.topic()) == topics.active());
+            let before = at.checked_sub(1).and_then(|at| gems.get(at));
+            let before = before.map(|g: &Gem| &g.button);
+            self.0.row.reorder_child_after(&gem.button, before);
+            gems.insert(at.min(gems.len()), gem);
+        }
+        // The focus of a gem that went is the next's.
+        let next = gone.and_then(|at| gems.get(at).or(gems.last()));
+        let next = next.map(|g| g.button.clone());
+        self.0.gems.replace(gems);
+        if let Some(next) = next {
+            next.grab_focus();
         }
     }
 
-    fn gem(&self, thread: &Thread) -> gtk::Button {
-        let label = thread.label();
-        let face: gtk::Widget = match thread.icon() {
-            Some(icon) => gtk::Image::builder()
-                .paintable(&icon)
-                .pixel_size(32)
-                .overflow(gtk::Overflow::Hidden)
-                .css_classes(["logo"])
-                .build()
-                .upcast(),
-            None => gtk::Label::builder()
-                .label(label.chars().take(2).collect::<String>())
-                .css_classes(["letter"])
-                .build()
-                .upcast(),
-        };
-        let overlay = gtk::Overlay::builder().child(&face).build();
-        if let Some(badge) = badge(thread.unread()) {
-            badge.set_halign(gtk::Align::End);
-            badge.set_valign(gtk::Align::End);
-            overlay.add_overlay(&badge);
-        }
-        let tip = match thread.unread() {
-            0 => label,
-            n => format!("{label} ({n} unread)"),
-        };
-        let gem = gtk::Button::builder()
-            .child(&overlay)
-            .tooltip_text(&tip)
-            .css_classes(["flat", "tab"])
-            .build();
-        gem.update_property(&[gtk::accessible::Property::Label(&tip)]);
-        let topic = thread.topic().clone();
-        gem.connect_clicked({
+    fn gem(&self, topic: &Topic) -> Gem {
+        let button = gtk::Button::builder().css_classes(["flat", "tab"]).build();
+        button.connect_clicked({
             let (panel, topic) = (self.downgrade(), topic.clone());
             move |_| {
                 if let Some(p) = panel.upgrade() {
@@ -553,13 +537,20 @@ impl Panel {
                 }
             }
         });
-        let panel = self.downgrade();
-        on_context_menu(&gem, move |gem, at| {
-            if let Some(p) = panel.upgrade() {
-                Panel(p).open_gem_menu(&topic, gem, at);
+        on_context_menu(&button, {
+            let (panel, topic) = (self.downgrade(), topic.clone());
+            move |gem, at| {
+                if let Some(p) = panel.upgrade() {
+                    Panel(p).open_gem_menu(&topic, gem, at);
+                }
             }
         });
-        gem
+        self.0.row.append(&button);
+        Gem {
+            topic: topic.clone(),
+            button,
+            drawn: None,
+        }
     }
 
     fn open_gem_menu(&self, topic: &Topic, gem: &gtk::Widget, at: Option<(f64, f64)>) {
@@ -574,7 +565,7 @@ impl Panel {
             });
             (label, enabled, act)
         };
-        // Its own redraws drop the gem: the pane holds the menu.
+        // The gem may go under it: the pane holds the menu.
         popup_menu(
             &self.0.root,
             gem,
@@ -589,6 +580,64 @@ impl Panel {
                 item("Close", true, Panel::close),
             ],
         );
+    }
+}
+
+/// An open thread's button in the pane's header.
+struct Gem {
+    topic: Topic,
+    button: gtk::Button,
+    /// The label, icon and unread count it shows.
+    drawn: Option<(String, Option<gdk::Texture>, u32)>,
+}
+
+impl Gem {
+    fn draw(&mut self, thread: &Thread, current: bool) {
+        if current {
+            self.button.add_css_class("current");
+        } else {
+            self.button.remove_css_class("current");
+        }
+        self.button
+            .update_state(&[gtk::accessible::State::Selected(Some(current))]);
+        let now = (thread.label(), thread.icon(), thread.unread());
+        if self.drawn.as_ref() == Some(&now) {
+            return;
+        }
+        let (label, icon, unread) = &now;
+        let face: gtk::Widget = match icon {
+            Some(icon) => gtk::Image::builder()
+                .paintable(icon)
+                .pixel_size(32)
+                .overflow(gtk::Overflow::Hidden)
+                .css_classes(["logo"])
+                .build()
+                .upcast(),
+            None => gtk::Label::builder()
+                .label(label.chars().take(2).collect::<String>())
+                .css_classes(["letter"])
+                .build()
+                .upcast(),
+        };
+        // A press is the button's, whose face may change under it.
+        let overlay = gtk::Overlay::builder()
+            .child(&face)
+            .can_target(false)
+            .build();
+        if let Some(badge) = badge(*unread) {
+            badge.set_halign(gtk::Align::End);
+            badge.set_valign(gtk::Align::End);
+            overlay.add_overlay(&badge);
+        }
+        self.button.set_child(Some(&overlay));
+        let tip = match unread {
+            0 => label.clone(),
+            n => format!("{label} ({n} unread)"),
+        };
+        self.button.set_tooltip_text(Some(&tip));
+        self.button
+            .update_property(&[gtk::accessible::Property::Label(&tip)]);
+        self.drawn = Some(now);
     }
 }
 

@@ -122,13 +122,39 @@ fn rooms(ctx: &Ctx, panel: &Panel) -> gtk::Widget {
     });
     let panel = Rc::downgrade(&panel.0);
     let owner = stack.clone();
+    // What is listed, and the rows' user counts.
+    let shown = RefCell::new((Vec::new(), Vec::<gtk::Label>::new()));
     let stack_ref = stack.downgrade();
     listings.watch(&owner, move |l| {
         let Some(stack) = stack_ref.upgrade() else {
             return;
         };
-        ui::clear(&groups);
         let rooms = l.rooms();
+        let listed: Vec<_> = rooms
+            .iter()
+            .flat_map(|(n, rooms)| rooms.iter().map(move |r| (n, r)))
+            .map(|(n, r)| (n.key.clone(), n.name.clone(), r.key.clone(), r.name.clone()))
+            .collect();
+        let mut shown = shown.borrow_mut();
+        let all = rooms.iter().flat_map(|(_, rooms)| rooms);
+        if !listed.is_empty() && shown.0 == listed {
+            // The rows stay under the pointer and the focus.
+            for (count, room) in shown.1.iter().zip(all) {
+                count.set_label(&users(room.user_count));
+            }
+            return;
+        }
+        shown.0 = listed;
+        shown.1 = all
+            .map(|r| {
+                gtk::Label::builder()
+                    .label(users(r.user_count))
+                    .css_classes(["muted"])
+                    .build()
+            })
+            .collect();
+        let mut counts = shown.1.iter();
+        ui::clear(&groups);
         for (network, rooms) in &rooms {
             let group = adw::PreferencesGroup::builder()
                 .title(glib::markup_escape_text(&network.name))
@@ -138,15 +164,9 @@ fn rooms(ctx: &Ctx, panel: &Panel) -> gtk::Widget {
                     .title(glib::markup_escape_text(&room.name))
                     .activatable(true)
                     .build();
-                row.add_suffix(
-                    &gtk::Label::builder()
-                        .label(match room.user_count {
-                            1 => "1 user".to_owned(),
-                            n => format!("{n} users"),
-                        })
-                        .css_classes(["muted"])
-                        .build(),
-                );
+                if let Some(count) = counts.next() {
+                    row.add_suffix(count);
+                }
                 let (panel, network_key, room) = (panel.clone(), network.key.clone(), room.clone());
                 row.connect_activated(move |_| {
                     if let Some(p) = panel.upgrade() {
@@ -162,13 +182,21 @@ fn rooms(ctx: &Ctx, panel: &Panel) -> gtk::Widget {
     stack.upcast()
 }
 
+fn users(count: u32) -> String {
+    match count {
+        1 => "1 user".to_owned(),
+        n => format!("{n} users"),
+    }
+}
+
 /// What the whispers' page shows.
 struct Whispers {
     /// Weak, as it holds this.
     stack: glib::WeakRef<gtk::Stack>,
     threads: adw::PreferencesGroup,
     people: adw::PreferencesGroup,
-    rows: RefCell<Vec<(adw::PreferencesGroup, adw::ActionRow)>>,
+    /// The rows by peer key.
+    rows: RefCell<Vec<(Vec<u8>, adw::PreferencesGroup, adw::ActionRow)>>,
     /// Who is on the networks.
     users: RefCell<FrontendGetUsersResponse>,
 }
@@ -221,12 +249,17 @@ fn whispers(ctx: &Ctx, panel: &Panel) -> gtk::Widget {
 
 impl Whispers {
     fn draw(&self, ctx: &Ctx, panel: &Panel) {
-        for (group, row) in self.rows.take() {
+        let mut focused = None;
+        for (at, (peer_key, group, row)) in self.rows.take().into_iter().enumerate() {
+            if row.has_focus() {
+                focused = Some((at, peer_key));
+            }
             group.remove(&row);
         }
-        let add = |group: &adw::PreferencesGroup, row: adw::ActionRow| {
+        let add = |group: &adw::PreferencesGroup, peer_key: &[u8], row: adw::ActionRow| {
             group.add(&row);
-            self.rows.borrow_mut().push((group.clone(), row));
+            let mut rows = self.rows.borrow_mut();
+            rows.push((peer_key.to_vec(), group.clone(), row));
         };
         let users = self.users.borrow();
         let all = panel.whispers().get();
@@ -234,7 +267,8 @@ impl Whispers {
         threads.sort_by_key(|t| std::cmp::Reverse(t.last_message_time));
         for t in &threads {
             let online = users.users.iter().any(|u| u.peer_key == t.peer_key);
-            add(&self.threads, self.thread_row(ctx, panel, t, online));
+            let row = self.thread_row(ctx, panel, t, online);
+            add(&self.threads, &t.peer_key, row);
         }
         let mut people: Vec<(&str, &[u8])> = users
             .users
@@ -249,6 +283,7 @@ impl Whispers {
                 .activatable(true)
                 .build();
             let network = peer_networks(&users, peer_key).into_iter().next();
+            add(&self.people, peer_key, row.clone());
             let (weak, peer_key, alias) =
                 (panel.downgrade(), peer_key.to_vec(), (*alias).to_owned());
             row.connect_activated(move |_| {
@@ -257,13 +292,22 @@ impl Whispers {
                     Panel(p).open(topic, network.clone(), &alias);
                 }
             });
-            add(&self.people, row);
         }
         self.threads.set_visible(!threads.is_empty());
         self.people.set_visible(!people.is_empty());
         let empty = threads.is_empty() && people.is_empty();
         if let Some(stack) = self.stack.upgrade() {
             stack.set_visible_child_name(if empty { "empty" } else { "groups" });
+        }
+        // The peer's new row has the focus, or the one in its place.
+        let next = focused.and_then(|(at, peer_key)| {
+            let rows = self.rows.borrow();
+            let same = rows.iter().find(|(key, ..)| *key == peer_key);
+            let row = same.or(rows.get(at)).or(rows.last());
+            row.map(|(.., row)| row.clone())
+        });
+        if let Some(next) = next {
+            next.grab_focus();
         }
     }
 
