@@ -23,21 +23,21 @@ use strims_proto::network::v1::network_frontend_methods::{
     UpdateServerConfig,
 };
 use strims_proto::network::v1::{
-    CreateInvitationRequest, CreateNetworkFromInvitationRequest, CreateServerRequest,
-    DeleteNetworkRequest, DeletePeerRequest, GetNetworkRequest, GrantPeerInvitationRequest,
-    ListAliasReservationsRequest, ListNetworksRequest, ListPeersRequest, Network,
-    ResetAliasReservationCooldownRequest, ResetPeerRenameCooldownRequest, TogglePeerBanRequest,
-    UpdateAliasRequest, UpdateServerConfigRequest,
+    AliasReservation, CreateInvitationRequest, CreateNetworkFromInvitationRequest,
+    CreateServerRequest, DeleteNetworkRequest, DeletePeerRequest, GetNetworkRequest,
+    GrantPeerInvitationRequest, ListAliasReservationsRequest, ListNetworksRequest,
+    ListPeersRequest, Network, ResetAliasReservationCooldownRequest,
+    ResetPeerRenameCooldownRequest, ServerConfig, TogglePeerBanRequest, UpdateAliasRequest,
+    UpdateServerConfigRequest,
 };
 use strims_proto::r#type::CertificateBody;
 
 use super::super::still;
-use super::form::{
-    Actions, Choice, List, MAX_IMAGE, Nav, Page, Picture, date, delete, entry, invalid, link,
-    switch,
-};
+use super::fields::{Choice, MAX_IMAGE, Picture, Takes, entry, link, password, switch};
+use super::form::{Actions, List, Nav, Page, date, delete, required};
 use crate::api::ApiError;
 use crate::networks::root;
+use crate::ui::Ctx;
 use crate::ui::landing::{from_base64, valid_name};
 
 fn name_of(n: &Network) -> String {
@@ -49,13 +49,12 @@ fn name_of(n: &Network) -> String {
         .unwrap_or_else(|| "Unknown".into())
 }
 
-/// The name the user goes by on a network, or none for the profile's.
-fn alias(row: &adw::EntryRow) -> Result<String, ApiError> {
-    let alias = row.text().trim().to_owned();
-    if !alias.is_empty() && !valid_name(&alias) {
-        return invalid("a name is 3 to 20 letters, numbers and underscores");
-    }
-    Ok(alias)
+/// What is wrong with the name the user goes by on a network. None is the
+/// profile's.
+fn bad_alias(alias: &str) -> Option<String> {
+    let alias = alias.trim();
+    (!alias.is_empty() && !valid_name(alias))
+        .then(|| "A name is 3 to 20 letters, numbers and underscores".into())
 }
 
 pub fn list(nav: &Nav) -> Page {
@@ -81,6 +80,13 @@ pub fn list(nav: &Nav) -> Page {
                         move || nav.push(&edit(&nav, id))
                     });
                     row.set_subtitle(&expires.unwrap_or_default());
+                    let open = |build: fn(&Nav, u64) -> Page| {
+                        let (nav, id) = (nav.clone(), n.id);
+                        move || nav.push(&build(&nav, id))
+                    };
+                    Actions::new(&row, &nav.ctx, &reload)
+                        .run("Create Invite", open(invite))
+                        .run("Publish to a Bootstrap", open(publish));
                     delete::<Delete>(
                         &row,
                         &nav.ctx,
@@ -110,62 +116,71 @@ pub fn list(nav: &Nav) -> Page {
 pub fn create(nav: &Nav) -> Page {
     let page = Page::new("Create Network");
     let name = entry("Name");
-    let alias_row = entry("Your name on it (optional)");
-    let icon = Picture::new(&nav.ctx, "Icon (optional)", MAX_IMAGE);
-    page.group("", &[&name, &alias_row, &icon]);
+    let alias = entry("Your name on it (optional)");
+    let icon = Picture::new("Icon (optional)", Takes::Any, MAX_IMAGE);
+    page.fields("", &[&name, &alias, &icon]);
+    page.form.check(&name, {
+        let name = name.clone();
+        move || required(&name.text(), "Enter a name")
+    });
+    page.form.check(&alias, {
+        let alias = alias.clone();
+        move || bad_alias(&alias.text())
+    });
     let ctx = nav.ctx.clone();
+    let nav = nav.clone();
     page.submit(
         "Create Network",
         move || {
             let ctx = ctx.clone();
-            let (name, alias, icon) = (name.text().trim().to_owned(), alias(&alias_row), icon.get());
+            let req = CreateServerRequest {
+                name: name.text().trim().to_owned(),
+                icon: icon.get(),
+                alias: alias.text().trim().to_owned(),
+            };
             async move {
-                let ok = (3..=20).contains(&name.len())
-                    && name
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b));
-                if !ok {
-                    return invalid("a network's name is 3 to 20 letters, numbers, dots, dashes and underscores");
-                }
-                let req = CreateServerRequest {
-                    name,
-                    icon,
-                    alias: alias?,
-                };
-                ctx.api.call::<CreateServer>(req).await?;
+                let res = ctx.api.call::<CreateServer>(req).await?;
                 ctx.toast("Network created");
-                Ok(())
+                Ok(res.network.unwrap_or_default().id)
             }
         },
-        pop(nav),
+        move |id| nav.replace(&edit(&nav, id)),
     );
     page
 }
 
-fn pop(nav: &Nav) -> impl Fn() + 'static {
+fn pop(nav: &Nav) -> impl Fn(()) + 'static {
     let nav = nav.clone();
-    move || nav.pop()
+    move |()| nav.pop()
 }
 
 pub fn join(nav: &Nav) -> Page {
     let page = Page::new("Join Network");
     let invite = entry("Invite code");
-    let alias_row = entry("Your name on it (optional)");
-    page.group("", &[&invite, &alias_row]);
+    let alias = entry("Your name on it (optional)");
+    page.fields("", &[&invite, &alias]);
+    page.form.check(&invite, {
+        let invite = invite.clone();
+        move || {
+            from_base64(&invite.text())
+                .is_none()
+                .then(|| "That isn't an invite code".into())
+        }
+    });
+    page.form.check(&alias, {
+        let alias = alias.clone();
+        move || bad_alias(&alias.text())
+    });
     let ctx = nav.ctx.clone();
     page.submit(
         "Join Network",
         move || {
             let ctx = ctx.clone();
-            let (invite, alias) = (from_base64(&invite.text()), alias(&alias_row));
+            let req = CreateNetworkFromInvitationRequest {
+                alias: alias.text().trim().to_owned(),
+                invitation: from_base64(&invite.text()).map(Invitation::InvitationBytes),
+            };
             async move {
-                let Some(invite) = invite else {
-                    return invalid("that isn't an invite code");
-                };
-                let req = CreateNetworkFromInvitationRequest {
-                    alias: alias?,
-                    invitation: Some(Invitation::InvitationBytes(invite)),
-                };
                 ctx.api.call::<CreateNetworkFromInvitation>(req).await?;
                 ctx.toast("Network joined");
                 Ok(())
@@ -178,58 +193,66 @@ pub fn join(nav: &Nav) -> Page {
 
 fn edit(nav: &Nav, id: u64) -> Page {
     let page = Page::new("Network");
-    let alias_row = entry("Your name on it");
-    alias_row.set_show_apply_button(true);
-    page.group("", &[&alias_row]);
-    let invite = link("Create Invite", {
-        let nav = nav.clone();
-        move || nav.push(&self::invite(&nav, id))
+    let alias = entry("Your name on it");
+    alias.set_show_apply_button(true);
+    page.fields("", &[&alias]);
+    page.form.check(&alias, {
+        let alias = alias.clone();
+        move || bad_alias(&alias.text())
     });
-    let publish = link("Publish to a Bootstrap", {
+    let open = |title: &str, build: fn(&Nav, u64) -> Page| {
         let nav = nav.clone();
-        move || nav.push(&self::publish(&nav, id))
-    });
-    page.group("", &[&invite, &publish]);
-    let icon = link("Icon", {
-        let nav = nav.clone();
-        move || nav.push(&self::icon(&nav, id))
-    });
-    let directory = link("Directory", {
-        let nav = nav.clone();
-        move || nav.push(&self::directory(&nav, id))
-    });
-    let peers = link("Peers", {
-        let nav = nav.clone();
-        move || nav.push(&self::peers(&nav, id))
-    });
-    let reservations = link("Reserved Names", {
-        let nav = nav.clone();
-        move || nav.push(&self::reservations(&nav, id))
-    });
-    let server = page.group("Server", &[&icon, &directory, &peers, &reservations]);
+        link(title, move || nav.push(&build(&nav, id)))
+    };
+    page.group(
+        "",
+        &[
+            &open("Create Invite", invite),
+            &open("Publish to a Bootstrap", publish),
+        ],
+    );
+    let server = page.group(
+        "Server",
+        &[
+            &open("Icon", icon),
+            &open("Directory", directory),
+            &open("Peers", peers),
+            &open("Reserved Names", reservations),
+        ],
+    );
     server.set_visible(false);
-    let ctx = nav.ctx.clone();
-    alias_row.connect_apply(move |row| match alias(row) {
-        Ok(alias) => {
-            ctx.send::<UpdateAlias>(UpdateAliasRequest { id, alias }, "Couldn't change the name");
+    let (ctx, form) = (nav.ctx.clone(), page.form.downgrade());
+    alias.connect_apply(move |row| {
+        let Some(form) = form.upgrade() else { return };
+        let bad = bad_alias(&row.text());
+        form.mark(row, bad.as_deref());
+        if bad.is_some() {
+            return;
         }
-        Err(e) => ctx.toast(&e.to_string()),
+        let (ctx, alias) = (ctx.clone(), row.text().trim().to_owned());
+        glib::spawn_future_local(async move {
+            let req = UpdateAliasRequest { id, alias };
+            let failed = "Couldn't change the name";
+            if ctx
+                .call_or_toast::<UpdateAlias>(req, failed)
+                .await
+                .is_some()
+            {
+                form.clean();
+            }
+        });
     });
-    let ctx = nav.ctx.clone();
+    let (ctx, form) = (nav.ctx.clone(), page.form.clone());
     let title = page.page.downgrade();
     page.on_show(move |_| {
-        let (ctx, alias, server, title) = (
-            ctx.clone(),
-            alias_row.clone(),
-            server.clone(),
-            title.clone(),
-        );
+        let (ctx, form, title) = (ctx.clone(), form.clone(), title.clone());
+        let (alias, server) = (alias.clone(), server.clone());
         async move {
             let network = get(&ctx, id).await?;
             if let Some(title) = title.upgrade() {
                 title.set_title(&name_of(&network));
             }
-            alias.set_text(&network.alias);
+            form.fill(|| alias.set_text(&network.alias));
             server.set_visible(network.server_config.is_some());
             Ok(())
         }
@@ -237,7 +260,7 @@ fn edit(nav: &Nav, id: u64) -> Page {
     page
 }
 
-async fn get(ctx: &crate::ui::Ctx, id: u64) -> Result<Network, ApiError> {
+async fn get(ctx: &Ctx, id: u64) -> Result<Network, ApiError> {
     ctx.api
         .call::<Get>(GetNetworkRequest { id })
         .await?
@@ -245,19 +268,25 @@ async fn get(ctx: &crate::ui::Ctx, id: u64) -> Result<Network, ApiError> {
         .ok_or_else(|| ApiError::new("the network is gone"))
 }
 
+/// The config of a network this profile runs.
+async fn config(ctx: &Ctx, id: u64) -> Result<ServerConfig, ApiError> {
+    let config = get(ctx, id).await?.server_config;
+    config.ok_or_else(|| ApiError::new("someone else runs this network"))
+}
+
 fn invite(nav: &Nav, network_id: u64) -> Page {
     let page = Page::new("Create Invite");
-    let bootstrap = Choice::<u64>::new("Bootstrap");
+    let bootstrap = Choice::<u64>::searchable("Bootstrap");
     bootstrap.set(vec![("None".into(), 0)]);
-    let group = page.group("", &[&bootstrap]);
+    let group = page.fields("", &[&bootstrap]);
     group.set_description(Some(
         "An invite with a bootstrap also tells its holder where to find the network.",
     ));
-    let ctx = nav.ctx.clone();
+    let (ctx, form) = (nav.ctx.clone(), page.form.clone());
     page.on_show({
         let bootstrap = bootstrap.clone();
         move |_| {
-            let (ctx, bootstrap) = (ctx.clone(), bootstrap.clone());
+            let (ctx, form, bootstrap) = (ctx.clone(), form.clone(), bootstrap.clone());
             async move {
                 let res = ctx
                     .api
@@ -269,10 +298,12 @@ fn invite(nav: &Nav, network_id: u64) -> Page {
                     Some((o.url, c.id))
                 }));
                 let first = options.get(1).map(|(_, id)| *id);
-                bootstrap.set(options);
-                if let Some(first) = first {
-                    bootstrap.select(&first);
-                }
+                form.fill(|| {
+                    bootstrap.set(options);
+                    if let Some(first) = first {
+                        bootstrap.select(&first);
+                    }
+                });
                 Ok(())
             }
         }
@@ -305,24 +336,28 @@ fn invite(nav: &Nav, network_id: u64) -> Page {
 
 fn publish(nav: &Nav, network_id: u64) -> Page {
     let page = Page::new("Publish Network");
-    let peer = Choice::<u64>::new("Bootstrap peer");
-    page.group("", &[&peer]);
-    let ctx = nav.ctx.clone();
+    let peer = Choice::<u64>::searchable("Bootstrap peer");
+    page.fields("", &[&peer]);
+    page.form.check(&peer, {
+        let peer = peer.clone();
+        move || {
+            peer.get()
+                .is_none()
+                .then(|| "No connected bootstrap takes networks".into())
+        }
+    });
+    let (ctx, form) = (nav.ctx.clone(), page.form.clone());
     page.on_show({
         let peer = peer.clone();
         move |_| {
-            let (ctx, peer) = (ctx.clone(), peer.clone());
+            let (ctx, form, peer) = (ctx.clone(), form.clone(), peer.clone());
             async move {
                 let res = ctx
                     .api
                     .call::<ListBootstrapPeers>(ListBootstrapPeersRequest {})
                     .await?;
-                peer.set(
-                    res.peers
-                        .into_iter()
-                        .map(|p| (p.label, p.peer_id))
-                        .collect(),
-                );
+                let peers = res.peers.into_iter().map(|p| (p.label, p.peer_id));
+                form.fill(|| peer.set(peers.collect()));
                 Ok(())
             }
         }
@@ -331,15 +366,12 @@ fn publish(nav: &Nav, network_id: u64) -> Page {
     page.submit(
         "Publish",
         move || {
-            let (ctx, peer) = (ctx.clone(), peer.get());
+            let ctx = ctx.clone();
+            let req = PublishNetworkToBootstrapPeerRequest {
+                peer_id: peer.get().unwrap_or_default(),
+                network_id,
+            };
             async move {
-                let Some(peer_id) = peer else {
-                    return invalid("no connected bootstrap takes networks");
-                };
-                let req = PublishNetworkToBootstrapPeerRequest {
-                    peer_id,
-                    network_id,
-                };
                 ctx.api.call::<PublishNetworkToPeer>(req).await?;
                 ctx.toast("Network published");
                 Ok(())
@@ -352,33 +384,31 @@ fn publish(nav: &Nav, network_id: u64) -> Page {
 
 fn icon(nav: &Nav, id: u64) -> Page {
     let page = Page::new("Network Icon");
-    let icon = Picture::new(&nav.ctx, "Icon", MAX_IMAGE);
-    page.group("", &[&icon]);
-    let ctx = nav.ctx.clone();
+    let icon = Picture::new("Icon", Takes::Any, MAX_IMAGE);
+    page.fields("", &[&icon]);
+    page.form.check(&icon, {
+        let icon = icon.clone();
+        move || icon.is_none().then(|| "Pick a picture".into())
+    });
+    let (ctx, form) = (nav.ctx.clone(), page.form.clone());
     page.on_show({
         let icon = icon.clone();
         move |_| {
-            let (ctx, icon) = (ctx.clone(), icon.clone());
+            let (ctx, form, icon) = (ctx.clone(), form.clone(), icon.clone());
             async move {
-                // Not over a picture the user just picked.
-                if icon.get().is_none() {
-                    icon.set(get(&ctx, id).await?.server_config.and_then(|c| c.icon));
-                }
+                let config = config(&ctx, id).await?;
+                form.fill(|| icon.store(config.icon));
                 Ok(())
             }
         }
     });
     let ctx = nav.ctx.clone();
-    page.submit(
-        "Save",
+    page.save(
         move || {
             let (ctx, icon) = (ctx.clone(), icon.get());
             async move {
-                let Some(icon) = icon else {
-                    return invalid("pick a picture");
-                };
-                let mut config = get(&ctx, id).await?.server_config.unwrap_or_default();
-                config.icon = Some(icon);
+                let mut config = config(&ctx, id).await?;
+                config.icon = icon;
                 update(&ctx, id, config).await
             }
         },
@@ -387,11 +417,7 @@ fn icon(nav: &Nav, id: u64) -> Page {
     page
 }
 
-async fn update(
-    ctx: &crate::ui::Ctx,
-    network_id: u64,
-    config: strims_proto::network::v1::ServerConfig,
-) -> Result<(), ApiError> {
+async fn update(ctx: &Ctx, network_id: u64, config: ServerConfig) -> Result<(), ApiError> {
     let req = UpdateServerConfigRequest {
         network_id,
         server_config: Some(config),
@@ -400,104 +426,118 @@ async fn update(
     Ok(())
 }
 
-fn directory(nav: &Nav, id: u64) -> Page {
-    let page = Page::new("Directory");
-    let swarm = switch("Allow streams shared on the network");
-    let angelthump = switch("Allow AngelThump");
-    let twitch = switch("Allow Twitch");
-    let twitch_id = entry("Twitch client ID");
-    let twitch_secret = adw::PasswordEntryRow::builder()
-        .title("Twitch client secret")
-        .build();
-    let youtube = switch("Allow YouTube");
-    let youtube_key = adw::PasswordEntryRow::builder()
-        .title("YouTube public API key")
-        .build();
-    page.group("", &[&swarm, &angelthump]);
-    page.group("Twitch", &[&twitch, &twitch_id, &twitch_secret]);
-    page.group("YouTube", &[&youtube, &youtube_key]);
-    for (on, rows) in [
-        (
-            &twitch,
-            vec![
-                twitch_id.clone().upcast::<gtk::Widget>(),
-                twitch_secret.clone().upcast(),
-            ],
-        ),
-        (&youtube, vec![youtube_key.clone().upcast()]),
-    ] {
-        for row in rows {
-            on.bind_property("active", &row, "sensitive")
+/// The fields of what a network's directory takes.
+#[derive(Clone)]
+struct DirectoryFields {
+    swarm: adw::SwitchRow,
+    angelthump: adw::SwitchRow,
+    twitch: adw::SwitchRow,
+    twitch_id: adw::EntryRow,
+    twitch_secret: adw::PasswordEntryRow,
+    youtube: adw::SwitchRow,
+    youtube_key: adw::PasswordEntryRow,
+}
+
+impl DirectoryFields {
+    fn new(page: &Page) -> DirectoryFields {
+        let fields = DirectoryFields {
+            swarm: switch("Allow streams shared on the network"),
+            angelthump: switch("Allow AngelThump"),
+            twitch: switch("Allow Twitch"),
+            twitch_id: entry("Twitch client ID"),
+            twitch_secret: password("Twitch client secret"),
+            youtube: switch("Allow YouTube"),
+            youtube_key: password("YouTube public API key"),
+        };
+        page.fields("", &[&fields.swarm, &fields.angelthump]);
+        page.fields(
+            "Twitch",
+            &[&fields.twitch, &fields.twitch_id, &fields.twitch_secret],
+        );
+        page.fields("YouTube", &[&fields.youtube, &fields.youtube_key]);
+        let secret: &adw::EntryRow = fields.twitch_secret.upcast_ref();
+        let key: &adw::EntryRow = fields.youtube_key.upcast_ref();
+        for (on, row, why) in [
+            (
+                &fields.twitch,
+                &fields.twitch_id,
+                "Twitch needs a client ID",
+            ),
+            (&fields.twitch, secret, "Twitch needs a client secret"),
+            (&fields.youtube, key, "YouTube needs an API key"),
+        ] {
+            // One that is off isn't checked.
+            on.bind_property("active", row, "sensitive")
                 .sync_create()
                 .build();
+            let (text, form) = (row.clone(), page.form.downgrade());
+            page.form.check(row, move || required(&text.text(), why));
+            let row = row.downgrade();
+            on.connect_active_notify(move |_| {
+                if let (Some(form), Some(row)) = (form.upgrade(), row.upgrade()) {
+                    form.mark(&row, None);
+                }
+            });
+        }
+        fields
+    }
+
+    fn store(&self, i: Integrations) {
+        self.swarm.set_active(i.swarm.is_some_and(|s| s.enable));
+        self.angelthump
+            .set_active(i.angelthump.is_some_and(|s| s.enable));
+        let t = i.twitch.unwrap_or_default();
+        self.twitch.set_active(t.enable);
+        self.twitch_id.set_text(&t.client_id);
+        self.twitch_secret.set_text(&t.client_secret);
+        let y = i.youtube.unwrap_or_default();
+        self.youtube.set_active(y.enable);
+        self.youtube_key.set_text(&y.public_api_key);
+    }
+
+    fn get(&self) -> Integrations {
+        Integrations {
+            angelthump: Some(integrations::AngelThump {
+                enable: self.angelthump.is_active(),
+            }),
+            twitch: Some(integrations::Twitch {
+                enable: self.twitch.is_active(),
+                client_id: self.twitch_id.text().into(),
+                client_secret: self.twitch_secret.text().into(),
+            }),
+            youtube: Some(integrations::YouTube {
+                enable: self.youtube.is_active(),
+                public_api_key: self.youtube_key.text().into(),
+            }),
+            swarm: Some(integrations::Swarm {
+                enable: self.swarm.is_active(),
+            }),
         }
     }
-    let ctx = nav.ctx.clone();
+}
+
+fn directory(nav: &Nav, id: u64) -> Page {
+    let page = Page::new("Directory");
+    let fields = DirectoryFields::new(&page);
+    let (ctx, form) = (nav.ctx.clone(), page.form.clone());
     page.on_show({
-        let (swarm, angelthump) = (swarm.clone(), angelthump.clone());
-        let (twitch, twitch_id, twitch_secret) =
-            (twitch.clone(), twitch_id.clone(), twitch_secret.clone());
-        let (youtube, youtube_key) = (youtube.clone(), youtube_key.clone());
+        let fields = fields.clone();
         move |_| {
-            let ctx = ctx.clone();
-            let (swarm, angelthump) = (swarm.clone(), angelthump.clone());
-            let (twitch, twitch_id, twitch_secret) =
-                (twitch.clone(), twitch_id.clone(), twitch_secret.clone());
-            let (youtube, youtube_key) = (youtube.clone(), youtube_key.clone());
+            let (ctx, form, fields) = (ctx.clone(), form.clone(), fields.clone());
             async move {
-                let config = get(&ctx, id).await?.server_config.unwrap_or_default();
-                let i = config
-                    .directory
-                    .and_then(|d| d.integrations)
-                    .unwrap_or_default();
-                swarm.set_active(i.swarm.is_some_and(|s| s.enable));
-                angelthump.set_active(i.angelthump.is_some_and(|s| s.enable));
-                let t = i.twitch.unwrap_or_default();
-                twitch.set_active(t.enable);
-                twitch_id.set_text(&t.client_id);
-                twitch_secret.set_text(&t.client_secret);
-                let y = i.youtube.unwrap_or_default();
-                youtube.set_active(y.enable);
-                youtube_key.set_text(&y.public_api_key);
+                let directory = config(&ctx, id).await?.directory;
+                let integrations = directory.and_then(|d| d.integrations);
+                form.fill(|| fields.store(integrations.unwrap_or_default()));
                 Ok(())
             }
         }
     });
     let ctx = nav.ctx.clone();
-    page.submit(
-        "Save",
+    page.save(
         move || {
-            let ctx = ctx.clone();
-            let integrations = Integrations {
-                angelthump: Some(integrations::AngelThump {
-                    enable: angelthump.is_active(),
-                }),
-                twitch: Some(integrations::Twitch {
-                    enable: twitch.is_active(),
-                    client_id: twitch_id.text().into(),
-                    client_secret: twitch_secret.text().into(),
-                }),
-                youtube: Some(integrations::YouTube {
-                    enable: youtube.is_active(),
-                    public_api_key: youtube_key.text().into(),
-                }),
-                swarm: Some(integrations::Swarm {
-                    enable: swarm.is_active(),
-                }),
-            };
+            let (ctx, integrations) = (ctx.clone(), fields.get());
             async move {
-                let (t, y) = (&integrations.twitch, &integrations.youtube);
-                if t.as_ref().is_some_and(|t| {
-                    t.enable && (t.client_id.is_empty() || t.client_secret.is_empty())
-                }) {
-                    return invalid("Twitch needs a client ID and secret");
-                }
-                if y.as_ref()
-                    .is_some_and(|y| y.enable && y.public_api_key.is_empty())
-                {
-                    return invalid("YouTube needs an API key");
-                }
-                let mut config = get(&ctx, id).await?.server_config.unwrap_or_default();
+                let mut config = config(&ctx, id).await?;
                 config
                     .directory
                     .get_or_insert_with(Default::default)
@@ -559,6 +599,24 @@ fn peers(nav: &Nav, network_id: u64) -> Page {
     page
 }
 
+/// Whether a reserved name is in use, and until when it is kept otherwise.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reserved {
+    Active,
+    Cooldown(i64),
+    Free,
+}
+
+fn reserved(r: &AliasReservation, now: i64) -> Reserved {
+    if !r.peer_key.is_empty() {
+        Reserved::Active
+    } else if r.reserved_until > now {
+        Reserved::Cooldown(r.reserved_until)
+    } else {
+        Reserved::Free
+    }
+}
+
 fn reservations(nav: &Nav, network_id: u64) -> Page {
     let page = Page::new("Reserved Names");
     let names = List::new(&page, "", "No names are reserved");
@@ -566,22 +624,32 @@ fn reservations(nav: &Nav, network_id: u64) -> Page {
     page.on_show(move |reload| {
         let (ctx, names) = (ctx.clone(), names.clone());
         async move {
-            let res = ctx
+            let mut res = ctx
                 .api
                 .call::<ListAliasReservations>(ListAliasReservationsRequest { network_id })
                 .await?;
+            res.alias_reservations
+                .sort_by_cached_key(|r| r.alias.to_lowercase());
             let now = still::now();
             let rows = res.alias_reservations.into_iter().map(|r| {
-                let held = r.reserved_until > now;
                 let row = adw::ActionRow::builder()
                     .title(glib::markup_escape_text(&r.alias))
                     .build();
-                if held {
-                    row.set_subtitle(&format!("Until {}", date(r.reserved_until)));
-                    Actions::new(&row, &ctx, &reload).call::<ResetAliasReservationCooldown>(
-                        "Release",
-                        ResetAliasReservationCooldownRequest { id: r.id },
-                    );
+                match reserved(&r, now) {
+                    Reserved::Active => row.set_subtitle("Active"),
+                    Reserved::Free => row.set_subtitle("Free"),
+                    Reserved::Cooldown(until) => {
+                        // One kept for good is past what a date holds.
+                        let until = match date(until).as_str() {
+                            "" => String::new(),
+                            date => format!(" until {date}"),
+                        };
+                        row.set_subtitle(&format!("On cooldown{until}"));
+                        Actions::new(&row, &ctx, &reload).call::<ResetAliasReservationCooldown>(
+                            "Release",
+                            ResetAliasReservationCooldownRequest { id: r.id },
+                        );
+                    }
                 }
                 row
             });
@@ -590,4 +658,24 @@ fn reservations(nav: &Nav, network_id: u64) -> Page {
         }
     });
     page
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reserved_name_a_peer_holds_is_active() {
+        let name = |peer_key: &[u8], reserved_until| AliasReservation {
+            peer_key: peer_key.to_vec(),
+            reserved_until,
+            ..Default::default()
+        };
+        // What the CA stores for a held name.
+        let forever = i64::MAX / 1_000_000_000;
+        assert_eq!(reserved(&name(&[1], forever), 100), Reserved::Active);
+        assert_eq!(reserved(&name(&[], 200), 100), Reserved::Cooldown(200));
+        assert_eq!(reserved(&name(&[], 100), 100), Reserved::Free);
+        assert_eq!(reserved(&name(&[], 0), 100), Reserved::Free);
+    }
 }

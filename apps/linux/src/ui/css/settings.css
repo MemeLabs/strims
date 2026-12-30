@@ -1,0 +1,5 @@
+.settings-text { background: transparent; }
+.settings-word { padding: 2px 10px; min-height: 0; font-size: 0.9em; }
+.settings-qr { background: white; border-radius: 12px; }
+row.error > box > label:first-child { color: var(--error-color); }
+row:drop(active) { box-shadow: inset 0 0 0 2px var(--accent-bg-color); }

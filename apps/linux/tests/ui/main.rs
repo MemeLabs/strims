@@ -272,8 +272,7 @@ fn node_signs_up_chats_and_plays(app: &adw::Application) {
     let new = page(&window, "Create Network");
     entry(&new, "Name").set_text("Home");
     click(&new, "Create Network");
-    let networks = page(&window, "Networks");
-    get::<adw::ActionRow>(&networks, "the network", |r| r.title() == "Home");
+    page(&window, "Home");
     settle(500);
     shot("1-network");
 
@@ -291,9 +290,11 @@ fn node_signs_up_chats_and_plays(app: &adw::Application) {
     follow(&section("Chat Servers"), "Create Chat Server");
     let new = page(&window, "Create Chat Server");
     entry(&new, "Name").set_text("lounge");
+    get::<adw::ComboRow>(&new, "the network", |r| r.title() == "Network").set_selected(1);
     settle(300);
     click(&new, "Save");
-    get::<adw::ActionRow>(&page(&window, "Chat Servers"), "the server", |r| {
+    page(&window, "lounge");
+    get::<adw::ActionRow>(&section("Chat Servers"), "the server", |r| {
         r.title() == "lounge" && r.subtitle().as_deref() == Some("Home")
     });
 

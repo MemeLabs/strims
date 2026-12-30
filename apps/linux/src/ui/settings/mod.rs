@@ -3,11 +3,14 @@
 
 //! The settings.
 
+mod bulk;
 mod chat;
+mod fields;
 mod form;
 mod networks;
 mod node;
 mod profile;
+mod style;
 mod video;
 
 use std::rc::Rc;

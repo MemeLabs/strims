@@ -1,23 +1,21 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! What the settings' pages are made of: rows, and pages that load as they
-//! show and say why a change failed.
+//! What the settings' pages are made of: pages that load as they show, forms
+//! that check and save, and lists.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::future::Future;
-use std::rc::Rc;
+use std::pin::Pin;
+use std::rc::{Rc, Weak};
 
 use adw::prelude::*;
-use gtk::{gdk, gio, glib};
+use gtk::{gio, glib};
 use strims_proto::service::UnaryMethod;
-use strims_proto::r#type::{Image, ImageType};
 
+use super::fields::{Field, Row, texts};
 use crate::api::ApiError;
-use crate::ui::{Ctx, confirm, icon_button, images};
-
-/// The most a picture's file holds.
-pub const MAX_IMAGE: usize = 10 << 20;
+use crate::ui::{Ctx, confirm, icon_button};
 
 /// The settings' navigation. Clones share it.
 #[derive(Clone)]
@@ -45,25 +43,33 @@ impl Nav {
             view.pop_to_tag("root");
         }
     }
+
+    /// Puts `page` in the place of the one shown.
+    pub fn replace(&self, page: &Page) {
+        if let Some(view) = self.view.upgrade() {
+            let mut stack: Vec<adw::NavigationPage> = view
+                .navigation_stack()
+                .iter::<adw::NavigationPage>()
+                .flatten()
+                .collect();
+            stack.pop();
+            stack.push(page.page.clone());
+            view.replace(&stack);
+        }
+    }
 }
 
 /// A page of the settings. Clones share it.
 #[derive(Clone)]
 pub struct Page {
     pub page: adw::NavigationPage,
+    pub form: Form,
     content: gtk::Box,
     header: adw::HeaderBar,
-    error: gtk::Label,
 }
 
 impl Page {
     pub fn new(title: &str) -> Page {
-        let error = gtk::Label::builder()
-            .css_classes(["error"])
-            .wrap(true)
-            .xalign(0.0)
-            .visible(false)
-            .build();
         let content = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(24)
@@ -72,7 +78,8 @@ impl Page {
             .margin_start(12)
             .margin_end(12)
             .build();
-        content.append(&error);
+        let form = Form::default();
+        content.append(&form.0.failure);
         let clamp = adw::Clamp::builder()
             .maximum_size(560)
             .child(&content)
@@ -89,11 +96,16 @@ impl Page {
             .title(title)
             .child(&view)
             .build();
+        // The form lives as long as its page.
+        page.connect_showing({
+            let form = form.clone();
+            move |_| form.0.refresh()
+        });
         Page {
             page,
+            form,
             content,
             header,
-            error,
         }
     }
 
@@ -101,13 +113,30 @@ impl Page {
         self.content.append(widget);
     }
 
-    pub fn group(&self, title: &str, rows: &[&dyn Row]) -> adw::PreferencesGroup {
-        let group = adw::PreferencesGroup::builder()
-            .title(glib::markup_escape_text(title))
+    /// A place in the page for groups that come and go.
+    pub fn section(&self) -> gtk::Box {
+        let section = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(24)
+            .visible(false)
             .build();
+        self.add(&section);
+        section
+    }
+
+    /// Rows that aren't the form's.
+    pub fn group(&self, title: &str, rows: &[&dyn Row]) -> adw::PreferencesGroup {
+        let group = group(title);
         for row in rows {
             group.add(&row.widget());
         }
+        self.add(&group);
+        group
+    }
+
+    /// Rows of the page's form.
+    pub fn fields(&self, title: &str, rows: &[&dyn Field]) -> adw::PreferencesGroup {
+        let group = self.form.group(title, rows);
         self.add(&group);
         group
     }
@@ -120,57 +149,93 @@ impl Page {
     }
 
     /// Runs `load` each time the page shows: first, and again when one over
-    /// it closes. It is given what loads the page again. Its error shows on
-    /// the page.
+    /// it closes. It is given what loads the page again. The form can't be
+    /// used until it succeeds.
     pub fn on_show<F>(&self, load: impl Fn(Rc<dyn Fn()>) -> F + 'static)
     where
         F: Future<Output = Result<(), ApiError>> + 'static,
     {
-        let error = self.error.downgrade();
+        let form = Rc::downgrade(&self.form.0);
         let loader = Rc::new(Loader(Box::new(move |reload| {
-            let (load, error) = (load(reload), error.clone());
+            let (load, form) = (load(reload), form.clone());
             glib::spawn_future_local(async move {
                 let res = load.await;
-                if let (Err(e), Some(error)) = (res, error.upgrade()) {
-                    error.set_label(&e.to_string());
-                    error.set_visible(true);
+                if let Some(form) = form.upgrade() {
+                    form.loaded(res.err().as_ref());
                 }
             });
         })));
+        self.form.0.ready.set(false);
+        self.form.0.loader.replace(Rc::downgrade(&loader));
+        self.form.0.refresh();
         self.page.connect_showing(move |_| loader.run());
     }
 
-    /// The button that saves the form: `save` checks and sends it, then
-    /// `done` runs.
-    pub fn submit<F>(&self, label: &str, save: impl Fn() -> F + 'static, done: impl Fn() + 'static)
-    where
-        F: Future<Output = Result<(), ApiError>> + 'static,
+    /// The button that sends the form: `send` sends it once its fields'
+    /// checks pass, then `done` runs with what it gave.
+    pub fn submit<T, F>(
+        &self,
+        label: &str,
+        send: impl Fn() -> F + 'static,
+        done: impl Fn(T) + 'static,
+    ) where
+        T: 'static,
+        F: Future<Output = Result<T, ApiError>> + 'static,
     {
         let button = gtk::Button::builder()
             .label(label)
             .halign(gtk::Align::Center)
             .css_classes(["suggested-action", "pill"])
             .build();
-        let error = self.error.clone();
-        let done = Rc::new(done);
-        button.connect_clicked(move |button| {
-            button.set_sensitive(false);
-            error.set_visible(false);
-            let (save, button, error, done) = (save(), button.clone(), error.clone(), done.clone());
-            glib::spawn_future_local(async move {
-                let res = save.await;
-                button.set_sensitive(true);
-                match res {
-                    Ok(()) => done(),
-                    Err(e) => {
-                        error.set_label(&e.to_string());
-                        error.set_visible(true);
-                    }
-                }
-            });
+        let form = &self.form.0;
+        let weak = Rc::downgrade(form);
+        button.connect_clicked(move |_| {
+            if let Some(form) = weak.upgrade() {
+                form.send();
+            }
         });
+        let done = Rc::new(done);
+        form.sender.replace(Some(Rc::new(move || {
+            let (res, done) = (send(), done.clone());
+            Box::pin(async move {
+                let value = res.await?;
+                Ok(Box::new(move || done(value)) as Box<dyn FnOnce()>)
+            })
+        })));
+        form.button.replace(Some(button.clone()));
+        form.refresh();
+        self.add(&form.error);
         self.add(&button);
     }
+
+    /// As [`submit`](Self::submit), for a form of what is stored: there is
+    /// nothing to save until the user changes it.
+    pub fn save<T, F>(&self, send: impl Fn() -> F + 'static, done: impl Fn(T) + 'static)
+    where
+        T: 'static,
+        F: Future<Output = Result<T, ApiError>> + 'static,
+    {
+        self.form.0.stored.set(true);
+        self.submit("Save", send, done);
+    }
+
+    /// What follows a save that leaves the page open: it says so, and loads
+    /// the form as it was stored.
+    pub fn saved(&self, ctx: &Ctx) -> impl Fn(()) + 'static {
+        let (ctx, form) = (ctx.clone(), Rc::downgrade(&self.form.0));
+        move |()| {
+            ctx.toast("Saved");
+            if let Some(form) = form.upgrade() {
+                form.reload();
+            }
+        }
+    }
+}
+
+fn group(title: &str) -> adw::PreferencesGroup {
+    adw::PreferencesGroup::builder()
+        .title(glib::markup_escape_text(title))
+        .build()
 }
 
 /// Loads a page, given what loads it again.
@@ -188,129 +253,424 @@ impl Loader {
     }
 }
 
+type Local<T> = Pin<Box<dyn Future<Output = T>>>;
+/// Finds what is wrong with a field.
+type Check = Rc<dyn Fn() -> Local<Option<String>>>;
+/// Sends the form, giving what to do then.
+type Sender = Rc<dyn Fn() -> Local<Result<Box<dyn FnOnce()>, ApiError>>>;
+
+/// A field of a form, and the line under it that says what is wrong.
+struct Entry {
+    row: gtk::Widget,
+    group: adw::PreferencesGroup,
+    line: adw::PreferencesRow,
+    label: gtk::Label,
+    check: Option<Check>,
+    /// The user changed it since its last check.
+    unchecked: Cell<bool>,
+}
+
+/// A page's fields: whether they can be used, what is wrong with them, and
+/// sending them. Clones share it. What its fields hold has to hold it
+/// weakly.
+#[derive(Clone)]
+pub struct Form(Rc<Inner>);
+
+pub struct Inner {
+    entries: RefCell<Vec<Entry>>,
+    groups: RefCell<Vec<adw::PreferencesGroup>>,
+    /// Shows why the page didn't load, and loads it again.
+    failure: gtk::Box,
+    why: gtk::Label,
+    /// Shows why it wasn't sent.
+    error: gtk::Label,
+    button: RefCell<Option<gtk::Button>>,
+    sender: RefCell<Option<Sender>>,
+    loader: RefCell<Weak<Loader>>,
+    /// Its values are what is stored, or it has none to load.
+    ready: Cell<bool>,
+    sending: Cell<bool>,
+    /// Its values are set by the page, not the user.
+    filling: Cell<bool>,
+    /// It shows what is stored, so sending it needs a change.
+    stored: Cell<bool>,
+    /// Counts the user's changes, and those that are saved.
+    edits: Cell<u64>,
+    clean: Cell<u64>,
+}
+
+impl Default for Form {
+    fn default() -> Form {
+        let label = || {
+            gtk::Label::builder()
+                .css_classes(["error"])
+                .wrap(true)
+                .xalign(0.0)
+                .build()
+        };
+        let why = label();
+        why.set_hexpand(true);
+        let failure = gtk::Box::builder().spacing(12).visible(false).build();
+        let again = gtk::Button::builder()
+            .label("Try Again")
+            .valign(gtk::Align::Center)
+            .build();
+        failure.append(&why);
+        failure.append(&again);
+        let error = label();
+        error.set_visible(false);
+        let form = Rc::new(Inner {
+            entries: RefCell::default(),
+            groups: RefCell::default(),
+            failure,
+            why,
+            error,
+            button: RefCell::default(),
+            sender: RefCell::default(),
+            loader: RefCell::new(Weak::new()),
+            ready: Cell::new(true),
+            sending: Cell::new(false),
+            filling: Cell::new(false),
+            stored: Cell::new(false),
+            edits: Cell::new(0),
+            clean: Cell::new(0),
+        });
+        let weak = Rc::downgrade(&form);
+        again.connect_clicked(move |_| {
+            if let Some(form) = weak.upgrade() {
+                form.reload();
+            }
+        });
+        Form(form)
+    }
+}
+
+impl Form {
+    pub fn downgrade(&self) -> WeakForm {
+        WeakForm(Rc::downgrade(&self.0))
+    }
+
+    /// A group of the form's fields, for the page to place.
+    pub fn group(&self, title: &str, rows: &[&dyn Field]) -> adw::PreferencesGroup {
+        let group = group(title);
+        for field in rows {
+            let row = field.widget();
+            group.add(&row);
+            let label = gtk::Label::builder()
+                .css_classes(["error", "caption"])
+                .wrap(true)
+                .xalign(0.0)
+                .margin_top(6)
+                .margin_bottom(6)
+                .margin_start(12)
+                .margin_end(12)
+                .build();
+            let line = adw::PreferencesRow::builder()
+                .child(&label)
+                .activatable(false)
+                .selectable(false)
+                .focusable(false)
+                .visible(false)
+                .build();
+            group.add(&line);
+            if let Some(under) = field.under() {
+                group.add(&under);
+            }
+            self.watch(*field, &row, &line);
+            self.0.entries.borrow_mut().push(Entry {
+                row,
+                group: group.clone(),
+                line,
+                label,
+                check: None,
+                unchecked: Cell::new(false),
+            });
+        }
+        self.0.groups.borrow_mut().push(group.clone());
+        self.0.refresh();
+        group
+    }
+
+    fn watch(&self, field: &dyn Field, row: &gtk::Widget, line: &adw::PreferencesRow) {
+        let weak = Rc::downgrade(&self.0);
+        let key = line.downgrade();
+        field.on_edit(Rc::new({
+            let weak = weak.clone();
+            move || {
+                let Some(form) = weak.upgrade().filter(|f| !f.filling.get()) else {
+                    return;
+                };
+                form.mark_line(key.upgrade().as_ref(), None);
+                form.edits.set(form.edits.get() + 1);
+                form.refresh();
+            }
+        }));
+        let key = line.downgrade();
+        field.on_refuse(Rc::new({
+            let weak = weak.clone();
+            move |why| {
+                if let Some(form) = weak.upgrade() {
+                    form.mark_line(key.upgrade().as_ref(), Some(why));
+                }
+            }
+        }));
+        for text in texts(row) {
+            let weak = weak.clone();
+            text.connect_activate(move |_| {
+                if let Some(form) = weak.upgrade() {
+                    form.send();
+                }
+            });
+        }
+        // Only what the user has been in and changed: a form that opens
+        // says nothing yet.
+        let leave = gtk::EventControllerFocus::new();
+        let key = line.downgrade();
+        leave.connect_leave(move |_| {
+            if let Some(form) = weak.upgrade() {
+                form.left(key.upgrade().as_ref());
+            }
+        });
+        row.add_controller(leave);
+    }
+
+    /// Adds a group of the form's fields to a page's section.
+    pub fn add(&self, to: &gtk::Box, title: &str, rows: &[&dyn Field]) -> adw::PreferencesGroup {
+        let group = self.group(title, rows);
+        to.append(&group);
+        to.set_visible(true);
+        group
+    }
+
+    /// Takes a group of its fields out of the form.
+    pub fn remove(&self, group: &adw::PreferencesGroup) {
+        self.0.entries.borrow_mut().retain(|e| e.group != *group);
+        self.0.groups.borrow_mut().retain(|g| g != group);
+        if let Some(parent) = group.parent().and_downcast::<gtk::Box>() {
+            parent.remove(group);
+            parent.set_visible(parent.first_child().is_some());
+        }
+        self.edited();
+    }
+
+    /// The user changed something that isn't a field.
+    pub fn edited(&self) {
+        if !self.0.filling.get() {
+            self.0.edits.set(self.0.edits.get() + 1);
+            self.0.refresh();
+        }
+    }
+
+    /// Sets the fields to what is stored, unless the user changed them.
+    pub fn fill(&self, set: impl FnOnce()) {
+        if self.0.changed() {
+            return;
+        }
+        self.0.filling.set(true);
+        set();
+        self.0.filling.set(false);
+    }
+
+    /// Only shows its fields, from here on.
+    pub fn lock(&self) {
+        for group in self.0.groups.take() {
+            group.set_sensitive(false);
+        }
+    }
+
+    /// The fields are what is stored now.
+    pub fn clean(&self) {
+        self.0.clean.set(self.0.edits.get());
+        self.0.refresh();
+    }
+
+    /// Has `check` say what is wrong with a field, before the form is sent
+    /// and as the user leaves the field.
+    pub fn check(&self, field: &impl Row, check: impl Fn() -> Option<String> + 'static) {
+        self.check_later(field, move || std::future::ready(check()));
+    }
+
+    /// As [`check`](Self::check), for one that takes a while.
+    pub fn check_later<F>(&self, field: &impl Row, check: impl Fn() -> F + 'static)
+    where
+        F: Future<Output = Option<String>> + 'static,
+    {
+        let row = field.widget();
+        for e in self.0.entries.borrow_mut().iter_mut() {
+            if e.row == row {
+                e.check = Some(Rc::new(move || Box::pin(check())));
+                return;
+            }
+        }
+    }
+
+    /// Says what is wrong with a field, or that nothing is.
+    pub fn mark(&self, field: &impl Row, why: Option<&str>) {
+        let row = field.widget();
+        let line = self
+            .0
+            .entries
+            .borrow()
+            .iter()
+            .find(|e| e.row == row)
+            .map(|e| e.line.clone());
+        self.0.mark_line(line.as_ref(), why);
+    }
+}
+
+/// A form that what it holds can hold.
+#[derive(Clone)]
+pub struct WeakForm(Weak<Inner>);
+
+impl WeakForm {
+    pub fn upgrade(&self) -> Option<Form> {
+        self.0.upgrade().map(Form)
+    }
+}
+
+impl Inner {
+    fn changed(&self) -> bool {
+        self.edits != self.clean
+    }
+
+    fn refresh(&self) {
+        let ready = self.ready.get();
+        for group in self.groups.borrow().iter() {
+            group.set_sensitive(ready);
+        }
+        if let Some(button) = &*self.button.borrow() {
+            let due = !self.stored.get() || self.changed();
+            button.set_sensitive(ready && due && !self.sending.get());
+        }
+    }
+
+    fn reload(&self) {
+        let loader = self.loader.borrow().upgrade();
+        if let Some(loader) = loader {
+            loader.run();
+        }
+    }
+
+    fn loaded(&self, error: Option<&ApiError>) {
+        self.ready.set(error.is_none());
+        self.failure.set_visible(error.is_some());
+        self.why
+            .set_label(&error.map(ToString::to_string).unwrap_or_default());
+        self.refresh();
+    }
+
+    fn mark_line(&self, line: Option<&adw::PreferencesRow>, why: Option<&str>) {
+        for e in self.entries.borrow().iter() {
+            if Some(&e.line) != line {
+                continue;
+            }
+            e.unchecked.set(why.is_none());
+            e.label.set_label(why.unwrap_or_default());
+            e.line.set_visible(why.is_some());
+            if why.is_some() {
+                e.row.add_css_class("error");
+                e.row.update_state(&[gtk::accessible::State::Invalid(
+                    gtk::AccessibleInvalidState::True,
+                )]);
+                e.row
+                    .update_relation(&[gtk::accessible::Relation::DescribedBy(&[e
+                        .label
+                        .upcast_ref()])]);
+            } else {
+                e.row.remove_css_class("error");
+                e.row.reset_state(gtk::AccessibleState::Invalid);
+                e.row.reset_relation(gtk::AccessibleRelation::DescribedBy);
+            }
+        }
+    }
+
+    fn left(self: &Rc<Self>, line: Option<&adw::PreferencesRow>) {
+        let found = self
+            .entries
+            .borrow()
+            .iter()
+            .find(|e| Some(&e.line) == line && e.unchecked.get())
+            .and_then(|e| Some((e.line.clone(), e.check.clone()?)));
+        let Some((line, check)) = found.filter(|_| self.ready.get()) else {
+            return;
+        };
+        let (form, edits) = (self.clone(), self.edits.get());
+        glib::spawn_future_local(async move {
+            if let Some(why) = check().await
+                && form.edits.get() == edits
+            {
+                form.mark_line(Some(&line), Some(&why));
+            }
+        });
+    }
+
+    /// Checks every field, then sends the form if none is wrong.
+    fn send(self: &Rc<Self>) {
+        let sender = self.sender.borrow().clone();
+        let due = !self.stored.get() || self.changed();
+        let Some(sender) = sender.filter(|_| self.ready.get() && due && !self.sending.get()) else {
+            return;
+        };
+        self.sending.set(true);
+        self.error.set_visible(false);
+        self.refresh();
+        let form = self.clone();
+        glib::spawn_future_local(async move {
+            let edits = form.edits.get();
+            let res = if form.valid().await {
+                Some(sender().await)
+            } else {
+                None
+            };
+            form.sending.set(false);
+            if matches!(res, Some(Ok(_))) {
+                form.clean.set(edits);
+            }
+            form.refresh();
+            match res {
+                Some(Ok(done)) => done(),
+                Some(Err(e)) => {
+                    form.error.set_label(&e.to_string());
+                    form.error.set_visible(true);
+                }
+                None => {}
+            }
+        });
+    }
+
+    /// Marks every wrong field, and goes to the first.
+    async fn valid(&self) -> bool {
+        let checks: Vec<_> = self
+            .entries
+            .borrow()
+            .iter()
+            .filter(|e| e.row.is_sensitive())
+            .filter_map(|e| Some((e.row.clone(), e.line.clone(), e.check.clone()?)))
+            .collect();
+        let mut first = None;
+        for (row, line, check) in checks {
+            let why = check().await;
+            self.mark_line(Some(&line), why.as_deref());
+            if why.is_some() {
+                first.get_or_insert(row);
+            }
+        }
+        if let Some(row) = &first
+            && !row.grab_focus()
+        {
+            row.child_focus(gtk::DirectionType::TabForward);
+        }
+        first.is_none()
+    }
+}
+
 pub fn invalid<T>(why: &str) -> Result<T, ApiError> {
     Err(ApiError::new(why))
 }
 
-/// A form's row.
-pub trait Row {
-    fn widget(&self) -> gtk::Widget;
-}
-
-macro_rules! row {
-    ($($t:ty),*) => {
-        $(impl Row for $t {
-            fn widget(&self) -> gtk::Widget {
-                self.clone().upcast()
-            }
-        })*
-    };
-}
-row!(
-    adw::EntryRow,
-    adw::PasswordEntryRow,
-    adw::SwitchRow,
-    adw::SpinRow,
-    adw::ActionRow,
-    adw::ExpanderRow
-);
-
-pub fn entry(title: &str) -> adw::EntryRow {
-    adw::EntryRow::builder().title(title).build()
-}
-
-pub fn switch(title: &str) -> adw::SwitchRow {
-    adw::SwitchRow::builder().title(title).build()
-}
-
-pub fn number(title: &str, min: u32, max: u32, value: u32) -> adw::SpinRow {
-    let row = adw::SpinRow::with_range(f64::from(min), f64::from(max), 1.0);
-    row.set_title(title);
-    row.set_value(f64::from(value));
-    row
-}
-
-pub fn value(row: &adw::SpinRow) -> u32 {
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let value = row.value() as u32;
-    value
-}
-
-/// A row that opens another page.
-pub fn link(title: &str, open: impl Fn() + 'static) -> adw::ActionRow {
-    let row = adw::ActionRow::builder()
-        .title(glib::markup_escape_text(title))
-        .activatable(true)
-        .build();
-    row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
-    row.connect_activated(move |_| open());
-    row
-}
-
-/// A choice of one of several values.
-#[derive(Clone)]
-pub struct Choice<T> {
-    row: adw::ComboRow,
-    values: Rc<RefCell<Vec<T>>>,
-}
-
-impl<T: Clone + PartialEq + 'static> Choice<T> {
-    pub fn new(title: &str) -> Choice<T> {
-        Choice {
-            row: adw::ComboRow::builder().title(title).build(),
-            values: Rc::default(),
-        }
-    }
-
-    pub fn set(&self, options: Vec<(String, T)>) {
-        let labels: Vec<&str> = options.iter().map(|(l, _)| l.as_str()).collect();
-        self.row.set_model(Some(&gtk::StringList::new(&labels)));
-        self.values
-            .replace(options.into_iter().map(|(_, v)| v).collect());
-    }
-
-    pub fn select(&self, value: &T) {
-        let at = self.values.borrow().iter().position(|v| v == value);
-        if let Some(at) = at.and_then(|at| u32::try_from(at).ok()) {
-            self.row.set_selected(at);
-        }
-    }
-
-    pub fn get(&self) -> Option<T> {
-        let at = usize::try_from(self.row.selected()).ok()?;
-        self.values.borrow().get(at).cloned()
-    }
-
-    pub fn on_change(&self, f: impl Fn(T) + 'static) {
-        let values = self.values.clone();
-        self.row.connect_selected_notify(move |row| {
-            let at = usize::try_from(row.selected()).ok();
-            let value = at.and_then(|at| values.borrow().get(at).cloned());
-            if let Some(value) = value {
-                f(value);
-            }
-        });
-    }
-}
-
-impl<T> Row for Choice<T> {
-    fn widget(&self) -> gtk::Widget {
-        self.row.clone().upcast()
-    }
-}
-
-/// A choice of one of the profile's networks, by key.
-pub fn network(ctx: &Ctx) -> Choice<Vec<u8>> {
-    let choice = Choice::new("Network");
-    choice.set(
-        ctx.networks
-            .get()
-            .ordered()
-            .iter()
-            .map(|n| (n.name.clone(), n.key.clone()))
-            .collect(),
-    );
-    choice
+/// What is wrong with text that has to be there.
+pub fn required(text: &str, why: &str) -> Option<String> {
+    text.trim().is_empty().then(|| why.to_owned())
 }
 
 /// A group whose rows are what a call listed.
@@ -435,177 +795,6 @@ impl Actions {
         self.group.add_action(&action);
         self.menu.append(Some(label), Some(&format!("row.{id}")));
         self
-    }
-}
-
-/// A picture to pick from a file.
-#[derive(Clone)]
-pub struct Picture {
-    row: adw::ActionRow,
-    preview: gtk::Image,
-    image: Rc<RefCell<Option<Image>>>,
-}
-
-impl Picture {
-    pub fn new(ctx: &Ctx, title: &str, max: usize) -> Picture {
-        let preview = gtk::Image::builder()
-            .pixel_size(48)
-            .overflow(gtk::Overflow::Hidden)
-            .css_classes(["logo"])
-            .build();
-        let row = adw::ActionRow::builder()
-            .title(title)
-            .subtitle("Click to pick a file")
-            .activatable(true)
-            .build();
-        row.add_prefix(&preview);
-        row.add_suffix(&gtk::Image::from_icon_name("document-open-symbolic"));
-        let picture = Picture {
-            row: row.clone(),
-            preview,
-            image: Rc::default(),
-        };
-        let (picked, ctx) = (picture.clone(), ctx.clone());
-        row.connect_activated(move |row| {
-            let filter = gtk::FileFilter::new();
-            filter.add_pixbuf_formats();
-            filter.set_name(Some("Images"));
-            let filters = gio::ListStore::new::<gtk::FileFilter>();
-            filters.append(&filter);
-            let dialog = gtk::FileDialog::builder()
-                .title("Pick a Picture")
-                .filters(&filters)
-                .build();
-            let window = row.root().and_downcast::<gtk::Window>();
-            let (picked, ctx) = (picked.clone(), ctx.clone());
-            glib::spawn_future_local(async move {
-                // An error here is the user closing the dialog.
-                let Ok(file) = dialog.open_future(window.as_ref()).await else {
-                    return;
-                };
-                match read_image(&file, max).await {
-                    Ok(image) => picked.set(Some(image)),
-                    Err(e) => ctx.toast(&e.to_string()),
-                }
-            });
-        });
-        picture
-    }
-
-    pub fn set(&self, image: Option<Image>) {
-        let texture = image.as_ref().and_then(images::image);
-        self.preview.set_paintable(texture.as_ref());
-        self.image.replace(image);
-    }
-
-    pub fn get(&self) -> Option<Image> {
-        self.image.borrow().clone()
-    }
-}
-
-impl Row for Picture {
-    fn widget(&self) -> gtk::Widget {
-        self.row.clone().upcast()
-    }
-}
-
-async fn read_image(file: &gio::File, max: usize) -> Result<Image, ApiError> {
-    let failed = |e: glib::Error| ApiError::new(e.message());
-    let info = file
-        .query_info_future(
-            gio::FILE_ATTRIBUTE_STANDARD_SIZE,
-            gio::FileQueryInfoFlags::NONE,
-            glib::Priority::DEFAULT,
-        )
-        .await
-        .map_err(failed)?;
-    if usize::try_from(info.size()).map_or(true, |size| size > max) {
-        let max = glib::format_size(max as u64);
-        return Err(ApiError::new(format!("The picture is larger than {max}")));
-    }
-    let (data, _) = file.load_contents_future().await.map_err(failed)?;
-    image_from(data.to_vec()).ok_or_else(|| ApiError::new("that file isn't a picture strims takes"))
-}
-
-/// An image of a kind every client shows.
-pub fn image_from(data: Vec<u8>) -> Option<Image> {
-    let kind = match data.as_slice() {
-        [0x89, b'P', b'N', b'G', ..] => ImageType::Png,
-        [0xff, 0xd8, 0xff, ..] => ImageType::Jpeg,
-        [b'G', b'I', b'F', b'8', ..] => ImageType::Gif,
-        [
-            b'R',
-            b'I',
-            b'F',
-            b'F',
-            _,
-            _,
-            _,
-            _,
-            b'W',
-            b'E',
-            b'B',
-            b'P',
-            ..,
-        ] => ImageType::Webp,
-        _ => return None,
-    };
-    let texture = images::texture(&data)?;
-    Some(Image {
-        r#type: kind.into(),
-        width: u32::try_from(texture.width()).ok()?,
-        height: u32::try_from(texture.height()).ok()?,
-        data,
-    })
-}
-
-/// A color to pick, as `0xRRGGBB`.
-#[derive(Clone)]
-pub struct Color {
-    row: adw::ActionRow,
-    button: gtk::ColorDialogButton,
-}
-
-impl Color {
-    pub fn new(title: &str, rgb: u32) -> Color {
-        let dialog = gtk::ColorDialog::builder().with_alpha(false).build();
-        let button = gtk::ColorDialogButton::builder()
-            .dialog(&dialog)
-            .valign(gtk::Align::Center)
-            .build();
-        let row = adw::ActionRow::builder()
-            .title(title)
-            .activatable_widget(&button)
-            .build();
-        row.add_suffix(&button);
-        let color = Color { row, button };
-        color.set(rgb);
-        color
-    }
-
-    pub fn set(&self, rgb: u32) {
-        if let Ok(c) = gdk::RGBA::parse(format!("#{:06x}", rgb & 0xff_ffff)) {
-            self.set_rgba(&c);
-        }
-    }
-
-    pub fn set_rgba(&self, color: &gdk::RGBA) {
-        self.button.set_rgba(color);
-    }
-
-    pub fn get(&self) -> u32 {
-        let c = self.button.rgba();
-        [c.red(), c.green(), c.blue()].into_iter().fold(0, |n, v| {
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let v = (v.clamp(0.0, 1.0) * 255.0).round() as u32;
-            n << 8 | v
-        })
-    }
-}
-
-impl Row for Color {
-    fn widget(&self) -> gtk::Widget {
-        self.row.clone().upcast()
     }
 }
 

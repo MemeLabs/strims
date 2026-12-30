@@ -108,7 +108,7 @@ fn mock(path: &str) -> Vec<u8> {
     std::fs::read(mocks.join(path)).unwrap_or_default()
 }
 
-fn emote_png(name: &str) -> Vec<u8> {
+pub(super) fn emote_png(name: &str) -> Vec<u8> {
     let animated = EMOTES
         .iter()
         .any(|(n, frames, _)| *n == name && *frames > 0);
@@ -116,7 +116,7 @@ fn emote_png(name: &str) -> Vec<u8> {
     mock(&format!("chat/emotes/{kind}/{name}.png"))
 }
 
-fn png(data: Vec<u8>) -> Option<Image> {
+pub(super) fn png(data: Vec<u8>) -> Option<Image> {
     (!data.is_empty()).then(|| Image {
         r#type: ImageType::Png.into(),
         data,
@@ -665,7 +665,12 @@ pub enum World {
 
 /// The mock's API: enough of a node's answers for every view.
 pub fn api(world: World) -> Api {
-    Api::mock(move |method, _| answer(world, method))
+    Api::mock(move |method, req| reply(world, method, req))
+}
+
+/// The answer the mock's API gives a call.
+pub fn reply(world: World, method: &str, req: &[u8]) -> Reply {
+    super::settings::answer(world, method, req).unwrap_or_else(|| answer(world, method))
 }
 
 /// The mock's answer to a call.
