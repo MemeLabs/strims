@@ -66,6 +66,13 @@ impl Matrix {
         )
     }
 
+    /// Whether all it does is move by whole units.
+    pub fn moves(self) -> bool {
+        let whole = |v: f32| v.fract() == 0.0 && v.abs() < 1e6;
+        let still = (self.a, self.b, self.c, self.d) == (1.0, 0.0, 0.0, 1.0);
+        still && whole(self.e) && whole(self.f)
+    }
+
     /// None for a matrix that flattens everything.
     pub(crate) fn invert(self) -> Option<Matrix> {
         let det = self.a * self.d - self.b * self.c;

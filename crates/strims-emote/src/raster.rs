@@ -340,24 +340,22 @@ impl<'a> Rasterizer<'a> {
             ..Matrix::IDENTITY
         };
         let all = Polygon::from(Rect::sized(grid.width as f32, grid.height as f32));
-        for item in &group.items {
+        for (i, item) in group.items.iter().enumerate() {
             if matches!(item.kind, Kind::Fills(_) | Kind::Shadow(_)) {
+                let straight = i == 0
+                    && item.clip.is_none()
+                    && item.opacity >= 1.0
+                    && item.blend == BlendMode::SourceOver;
+                if straight {
+                    self.paint(&mut pixmap, &item.kind, matrix.of(item.matrix));
+                    continue;
+                }
                 let clip = item
                     .clip
                     .as_ref()
                     .map_or_else(|| all.clone(), |c| all.meet(&c.map(matrix)));
                 let mut own = Pixmap::new(grid.width, grid.height)?;
-                match &item.kind {
-                    Kind::Shadow(s) => {
-                        self.shadow(&mut own, s, matrix.of(item.matrix));
-                    }
-                    Kind::Fills(fills) => {
-                        for f in fills {
-                            self.fill(&mut own, f, matrix.of(item.matrix));
-                        }
-                    }
-                    _ => {}
-                }
+                self.paint(&mut own, &item.kind, matrix.of(item.matrix));
                 let brush = Look {
                     opacity: item.opacity,
                     blend: item.blend,
@@ -387,6 +385,17 @@ impl<'a> Rasterizer<'a> {
             self.mask(&mut pixmap, mask, matrix)?;
         }
         Some(Texture::new(grid.width, grid.height, pixmap.take()))
+    }
+
+    /// Draws a shadow or fills on an empty `onto`.
+    fn paint(&mut self, onto: &mut Pixmap, kind: &Kind, matrix: Matrix) {
+        match kind {
+            Kind::Shadow(s) => {
+                self.shadow(onto, s, matrix);
+            }
+            Kind::Fills(fills) => fills.iter().for_each(|f| self.fill(onto, f, matrix)),
+            _ => {}
+        }
     }
 
     fn shadow(&mut self, onto: &mut Pixmap, s: &Shadow, matrix: Matrix) -> Option<()> {
@@ -459,6 +468,15 @@ impl<'a> Rasterizer<'a> {
                 }
             }
             Paint::Color(_) | Paint::Gradient(_) => {
+                let within = |repeats: bool, from: f32, size: f32, start: f32, area: f32| {
+                    repeats || (from < start + area && from + size > start)
+                };
+                let (tile, area) = (f.tile, f.area);
+                if !within(f.repeat.0, tile.x, tile.width, area.x, area.width)
+                    || !within(f.repeat.1, tile.y, tile.height, area.y, area.height)
+                {
+                    return;
+                }
                 let Some(mut pixels) = Pixmap::new(onto.width(), onto.height()) else {
                     return;
                 };
@@ -588,6 +606,42 @@ fn draw(onto: &mut Pixmap, pixels: PixmapRef<'_>, matrix: Matrix, clip: &Polygon
         };
         pixels = copy;
     }
+    if let Some(rect) = shape.as_rect() {
+        let size = (pixels.width() as f32, pixels.height() as f32);
+        // Whether over the whole picture a turn moves nothing.
+        let none = |x: f32, y: f32| (x * size.0).abs() < 1e-3 && (y * size.1).abs() < 1e-3;
+        let direct = matches!(look.blend, BlendMode::SourceOver | BlendMode::Screen);
+        if direct && none(matrix.b, matrix.c) {
+            return stamp(onto, pixels, matrix, rect, look.blend);
+        }
+        if direct && none(matrix.a, matrix.d) {
+            // Turned on its side, it's upright.
+            let turned = on_its_side(pixels);
+            let matrix = Matrix {
+                a: matrix.c,
+                b: 0.0,
+                c: 0.0,
+                d: matrix.b,
+                ..matrix
+            };
+            if let Some(pixels) =
+                PixmapRef::from_bytes(turned.as_flattened(), pixels.height(), pixels.width())
+            {
+                return stamp(onto, pixels, matrix, rect, look.blend);
+            }
+        }
+    }
+    sample(onto, pixels, matrix, &shape, look.blend);
+}
+
+/// Draws the part of `pixels` in `shape` through any matrix.
+fn sample(
+    onto: &mut Pixmap,
+    pixels: PixmapRef<'_>,
+    matrix: Matrix,
+    shape: &Polygon,
+    blend: BlendMode,
+) {
     let Matrix {
         mut a,
         b,
@@ -608,11 +662,159 @@ fn draw(onto: &mut Pixmap, pixels: PixmapRef<'_>, matrix: Matrix, clip: &Polygon
             1.0,
             Transform::from_row(a, b, c, d, e, f),
         ),
-        blend_mode: look.blend,
+        blend_mode: blend,
         anti_alias: true,
         ..Brush::default()
     };
-    fill_shape(onto, &shape, &brush);
+    fill_shape(onto, shape, &brush);
+}
+
+fn on_its_side(pixels: PixmapRef<'_>) -> Vec<[u8; 4]> {
+    let (width, height) = (pixels.width() as usize, pixels.height() as usize);
+    let from = pixels.data().as_chunks::<4>().0;
+    let column = |x: usize| from.iter().skip(x).step_by(width.max(1)).take(height);
+    (0..width).flat_map(column).copied().collect()
+}
+
+/// Draws the part of `pixels` in `rect` through a matrix that doesn't turn:
+/// pixels wholly in it here, much faster, and its partly covered edges as any
+/// shape. It blends as normal or as a screen.
+fn stamp(onto: &mut Pixmap, pixels: PixmapRef<'_>, matrix: Matrix, rect: Rect, blend: BlendMode) {
+    let page = Rect::sized(onto.width() as f32, onto.height() as f32);
+    let rect = rect.meet(page);
+    if rect.is_empty() {
+        return;
+    }
+    // A thousandth of a pixel covers one, or doesn't.
+    let (left, top) = ((rect.x - 1e-3).ceil(), (rect.y - 1e-3).ceil());
+    let (right, bottom) = (
+        (rect.right() + 1e-3).floor(),
+        (rect.bottom() + 1e-3).floor(),
+    );
+    // So few are sooner done at once with the edges.
+    if right <= left || bottom <= top || (right - left) * (bottom - top) < 64.0 {
+        return sample(onto, pixels, matrix, &rect.into(), blend);
+    }
+    for edge in [
+        Rect::between(rect.x, rect.y, rect.right(), top),
+        Rect::between(rect.x, bottom, rect.right(), rect.bottom()),
+        Rect::between(rect.x, top, left, bottom),
+        Rect::between(right, top, rect.right(), bottom),
+    ] {
+        if edge.width > 1e-3 && edge.height > 1e-3 {
+            sample(onto, pixels, matrix, &edge.into(), blend);
+        }
+    }
+
+    let (columns, rows) = (left as usize..right as usize, top as usize..bottom as usize);
+    let stride = onto.width() as usize;
+    let (width, height) = (pixels.width() as usize, pixels.height() as usize);
+    let from = pixels.data().as_chunks::<4>().0;
+    let lines = onto
+        .data_mut()
+        .as_chunks_mut::<4>()
+        .0
+        .chunks_exact_mut(stride)
+        .enumerate()
+        .take(rows.end)
+        .skip(rows.start)
+        .filter_map(|(y, line)| Some((y, line.get_mut(columns.clone())?)));
+
+    let screens = blend == BlendMode::Screen;
+    if matrix.moves() {
+        let put = if screens { screen } else { over };
+        let x = columns.start as i64 - matrix.e as i64;
+        for (y, line) in lines {
+            let row = usize::try_from(y as i64 - matrix.f as i64).ok();
+            let row = row.and_then(|y| from.chunks_exact(width).nth(y));
+            let row = row.and_then(|row| row.get(usize::try_from(x).ok()?..));
+            if let Some(row) = row {
+                put(line, row);
+            }
+        }
+        return;
+    }
+
+    // Between which two of `count` pixels one falls, and how far along.
+    let between = |at: usize, scale: f32, start: f32, count: usize| {
+        let v = (at as f32 + 0.5 - start) / scale - 0.5;
+        let near = v.floor();
+        let inside = |v: f32| (v.max(0.0) as usize).min(count - 1);
+        (inside(near), inside(near + 1.0), v - near)
+    };
+    let across: Vec<(usize, usize, f32)> = columns
+        .clone()
+        .map(|x| between(x, matrix.a, matrix.e, width))
+        .collect();
+    let stretch = |y: usize, out: &mut Vec<Rgba32>| {
+        let row = from.chunks_exact(width).nth(y).unwrap_or_default();
+        let at = |x: usize| row.get(x).copied().unwrap_or_default().map(f32::from);
+        out.clear();
+        out.extend(across.iter().map(|(a, b, t)| mixed(&at(*a), &at(*b), *t)));
+    };
+    // The two rows last stretched, which the next line most often needs again.
+    let (mut upper, mut lower) = ((usize::MAX, Vec::new()), (usize::MAX, Vec::new()));
+    for (y, line) in lines {
+        let (a, b, t) = between(y, matrix.d, matrix.f, height);
+        if upper.0 != a {
+            std::mem::swap(&mut upper, &mut lower);
+        }
+        for (kept, wanted) in [(&mut upper, a), (&mut lower, b)] {
+            if kept.0 != wanted {
+                stretch(wanted, &mut kept.1);
+                kept.0 = wanted;
+            }
+        }
+        for ((under, p), q) in line.iter_mut().zip(&upper.1).zip(&lower.1) {
+            let p = mixed(p, q, t);
+            let hides = if screens { p } else { [p[3]; 4] };
+            let mut out = [0.0; 4];
+            for (((o, p), u), h) in out.iter_mut().zip(p).zip(*under).zip(hides) {
+                *o = (p + f32::from(u) * (1.0 - h / 255.0)).min(255.0);
+            }
+            *under = out.map(byte);
+        }
+    }
+}
+
+fn mixed(a: &Rgba32, b: &Rgba32, t: f32) -> Rgba32 {
+    let mut out = *a;
+    for (o, b) in out.iter_mut().zip(b) {
+        *o += (b - *o) * t;
+    }
+    out
+}
+
+/// `v`, from 0 to 255, rounded. Unlike `as`, compilers do many of it at once.
+fn byte(v: f32) -> u8 {
+    // From here on, floats are a whole apart, and halves go to the even one.
+    (v + 8_388_608.0).to_bits() as u8
+}
+
+/// The product of two parts of 255, rounded.
+fn product(a: u8, b: u8) -> u8 {
+    let v = u16::from(a) * u16::from(b) + 128;
+    ((v + (v >> 8)) >> 8) as u8
+}
+
+/// Puts a row of pixels over another.
+fn over(line: &mut [[u8; 4]], row: &[[u8; 4]]) {
+    for (under, p) in line.iter_mut().zip(row) {
+        let left = 255 - p[3];
+        let mut out = *p;
+        for (o, u) in out.iter_mut().zip(*under) {
+            *o = o.saturating_add(product(u, left));
+        }
+        *under = out;
+    }
+}
+
+/// Screens a row of pixels with another.
+fn screen(line: &mut [[u8; 4]], row: &[[u8; 4]]) {
+    let (line, row) = (line.as_flattened_mut(), row.as_flattened());
+    for (under, p) in line.iter_mut().zip(row) {
+        *under = p.wrapping_add(*under - product(*p, *under));
+    }
 }
 
 fn fill_shape(onto: &mut Pixmap, shape: &Polygon, brush: &Brush<'_>) {
@@ -650,20 +852,17 @@ pub fn paint(onto: &mut Pixmap, layer: &Layer, matrix: Matrix) {
     );
 }
 
-/// How far along a gradient a point of its tile is.
-type Along = Box<dyn Fn(f32, f32) -> f32>;
-
 /// Colours every pixel of `onto` as `f`'s colour or gradient has it.
 fn shade(onto: &mut Pixmap, f: &Fill, matrix: Matrix) {
     let Some(back) = matrix.invert() else { return };
     let (w, h) = (f.tile.width, f.tile.height);
-    let (stops, along): (Vec<(f32, Rgba)>, Along) = match &f.paint {
+    match &f.paint {
         Paint::Gradient(Gradient::Linear { degrees, stops }) => {
             let (sin, cos) = degrees.to_radians().sin_cos();
             let length = (w * sin).abs() + (h * cos).abs();
-            let along =
-                move |x: f32, y: f32| ((x - w / 2.0) * sin - (y - h / 2.0) * cos) / length + 0.5;
-            (place(stops, length), Box::new(along))
+            shade_along(onto, f, back, &place(stops, length), |x, y| {
+                ((x - w / 2.0) * sin - (y - h / 2.0) * cos) / length + 0.5
+            });
         }
         Paint::Gradient(Gradient::Radial {
             center: [cx, cy],
@@ -675,14 +874,27 @@ fn shade(onto: &mut Pixmap, f: &Fill, matrix: Matrix) {
                 cx.max(w - cx) * std::f32::consts::SQRT_2,
                 cy.max(h - cy) * std::f32::consts::SQRT_2,
             );
-            (
-                place(stops, rx),
-                Box::new(move |x, y| ((x - cx) / rx).hypot((y - cy) / ry)),
-            )
+            shade_along(onto, f, back, &place(stops, rx), |x, y| {
+                let (x, y) = ((x - cx) / rx, (y - cy) / ry);
+                (x * x + y * y).sqrt()
+            });
         }
-        Paint::Color(color) => (vec![(0.0, *color)], Box::new(|_, _| 0.0)),
-        Paint::Image(_) => return,
-    };
+        Paint::Color(color) => shade_along(onto, f, back, &[(0.0, *color)], |_, _| 0.0),
+        Paint::Image(_) => {}
+    }
+}
+
+/// Colours every pixel of `onto`, which `back` takes to `f`'s coordinates, as
+/// `stops` have it. `along` is how far along them a point of the tile is.
+fn shade_along(
+    onto: &mut Pixmap,
+    f: &Fill,
+    back: Matrix,
+    stops: &[(f32, Rgba)],
+    along: impl Fn(f32, f32) -> f32,
+) {
+    let (w, h) = (f.tile.width, f.tile.height);
+    let steps = Steps::new(stops);
     // How much of a pixel at `v` the tile covers along one axis. An edge the
     // tile shares with its area is left to the area's clip.
     let (ex, ey) = (0.5 * back.a.abs(), 0.5 * back.d.abs());
@@ -702,25 +914,45 @@ fn shade(onto: &mut Pixmap, f: &Fill, matrix: Matrix) {
         side(v, start.abs() < 1e-3) * side(size - v, (start + size - area).abs() < 1e-3)
     };
     let start = (f.tile.x - f.area.x, f.tile.y - f.area.y);
+    let wrap = |v: f32, size: f32, repeats: bool| if repeats { v.rem_euclid(size) } else { v };
+    // Where in the tile a point is along each axis, and how covered.
+    let across = |x: f32| {
+        let x = wrap(x - f.tile.x, f.pitch.0, f.repeat.0);
+        (
+            x,
+            cover(x, ex, w, f.pitch.0, start.0, f.area.width, f.repeat.0),
+        )
+    };
+    let down = |y: f32| {
+        let y = wrap(y - f.tile.y, f.pitch.1, f.repeat.1);
+        (
+            y,
+            cover(y, ey, h, f.pitch.1, start.1, f.area.height, f.repeat.1),
+        )
+    };
     let width = onto.width() as usize;
-    for (row, line) in onto
-        .data_mut()
-        .chunks_exact_mut(width.max(1) * 4)
-        .enumerate()
-    {
-        for (column, p) in line.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            let (x, y) = back.apply((column as f32 + 0.5, row as f32 + 0.5));
-            let wrap =
-                |v: f32, size: f32, repeats: bool| if repeats { v.rem_euclid(size) } else { v };
-            let (x, y) = (
-                wrap(x - f.tile.x, f.pitch.0, f.repeat.0),
-                wrap(y - f.tile.y, f.pitch.1, f.repeat.1),
-            );
-            let covered = cover(x, ex, w, f.pitch.0, start.0, f.area.width, f.repeat.0)
-                * cover(y, ey, h, f.pitch.1, start.1, f.area.height, f.repeat.1);
-            if covered > 0.0 {
-                *p = color_at(&stops, along(x, y)).map(|v| (v * covered * 255.0 + 0.5) as u8);
+    let lines = onto.data_mut().as_chunks_mut::<4>().0;
+    let lines = lines.chunks_exact_mut(width.max(1)).enumerate();
+    let color = |(x, x_covered): (f32, f32), (y, y_covered): (f32, f32)| {
+        let covered = x_covered * y_covered;
+        (covered > 0.0).then(|| steps.at(along(x, y)).map(|v| byte(v * covered * 255.0)))
+    };
+    if back.b == 0.0 && back.c == 0.0 {
+        let columns: Vec<(f32, f32)> = (0..width)
+            .map(|column| across(back.apply((column as f32 + 0.5, 0.0)).0))
+            .collect();
+        for (row, line) in lines {
+            let y = down(back.apply((0.0, row as f32 + 0.5)).1);
+            for (p, x) in line.iter_mut().zip(&columns) {
+                *p = color(*x, y).unwrap_or(*p);
             }
+        }
+        return;
+    }
+    for (row, line) in lines {
+        for (column, p) in line.iter_mut().enumerate() {
+            let (x, y) = back.apply((column as f32 + 0.5, row as f32 + 0.5));
+            *p = color(across(x), down(y)).unwrap_or(*p);
         }
     }
 }
@@ -759,28 +991,45 @@ fn place(stops: &[Stop], length: f32) -> Vec<(f32, Rgba)> {
     out
 }
 
-/// Premultiplied, each from 0 to 1.
-fn color_at(stops: &[(f32, Rgba)], t: f32) -> [f32; 4] {
-    let pre = |c: Rgba| [c.r * c.a, c.g * c.a, c.b * c.a, c.a];
-    let next = stops.iter().position(|(p, _)| *p > t);
-    let (Some((from, a)), Some((to, b))) = (match next {
-        Some(0) => (stops.first(), stops.first()),
-        Some(n) => (stops.get(n - 1), stops.get(n)),
-        None => (stops.last(), stops.last()),
-    }) else {
-        return [0.0; 4];
-    };
-    let part = if to > from {
-        ((t - from) / (to - from)).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    let (a, b) = (pre(*a), pre(*b));
-    let mut out = a;
-    for (o, b) in out.iter_mut().zip(b) {
-        *o += (b - *o) * part;
+/// A gradient between its stops.
+struct Steps {
+    first: Rgba32,
+    /// Where each stop is, and its colour and how that changes from there on.
+    from: Vec<(f32, Rgba32, Rgba32)>,
+}
+
+impl Steps {
+    fn new(stops: &[(f32, Rgba)]) -> Steps {
+        let pre = |c: Rgba| [c.r * c.a, c.g * c.a, c.b * c.a, c.a];
+        let next = stops.iter().skip(1).map(Some).chain([None]);
+        let from = stops.iter().zip(next).map(|((at, color), next)| {
+            let color = pre(*color);
+            let mut change = [0.0; 4];
+            if let Some((end, to)) = next.filter(|(end, _)| end > at) {
+                for ((c, a), b) in change.iter_mut().zip(color).zip(pre(*to)) {
+                    *c = (b - a) / (end - at);
+                }
+            }
+            (*at, color, change)
+        });
+        Steps {
+            first: stops.first().map(|(_, c)| pre(*c)).unwrap_or_default(),
+            from: from.collect(),
+        }
     }
-    out
+
+    /// Premultiplied, each from 0 to 1.
+    fn at(&self, t: f32) -> Rgba32 {
+        let Some((at, color, change)) = self.from.iter().rev().find(|(at, ..)| *at <= t) else {
+            return self.first;
+        };
+        let mut out = *color;
+        for (o, c) in out.iter_mut().zip(change) {
+            // Past the last stop, however far, nothing changes.
+            *o += c * (t - at).min(1e6);
+        }
+        out
+    }
 }
 
 fn filter(mut pixmap: Pixmap, f: Filter, grid: Grid) -> Option<Pixmap> {
@@ -885,20 +1134,22 @@ fn diagonal(v: f32) -> [[f32; 3]; 3] {
 
 /// Each colour through a matrix, plus `add`.
 fn recolor(pixmap: &mut Pixmap, m: [[f32; 3]; 3], add: f32) {
+    let [x, y, z] = m;
+    // By channel read, what it adds to each written; alpha is left alone.
+    let from_r = [x[0], y[0], z[0], 0.0];
+    let from_g = [x[1], y[1], z[1], 0.0];
+    let from_b = [x[2], y[2], z[2], 0.0];
+    let from_a = [add, add, add, 1.0];
     for p in pixmap.data_mut().as_chunks_mut::<4>().0 {
-        let [r, g, b, a] = *p;
-        if a == 0 {
-            continue;
+        let [r, g, b, a] = p.map(f32::from);
+        // What's multiplied by alpha goes from 0 to alpha.
+        let mut out = [0.0f32; 4];
+        for (i, o) in out.iter_mut().enumerate() {
+            let of = |m: &[f32; 4]| m.get(i).copied().unwrap_or_default();
+            *o = of(&from_r) * r + of(&from_g) * g + of(&from_b) * b + of(&from_a) * a;
         }
-        let alpha = f32::from(a);
-        let (r, g, b) = (
-            f32::from(r) / alpha,
-            f32::from(g) / alpha,
-            f32::from(b) / alpha,
-        );
-        let [r, g, b] =
-            m.map(|[x, y, z]| ((x * r + y * g + z * b + add).clamp(0.0, 1.0) * alpha + 0.5) as u8);
-        *p = [r, g, b, a];
+        // Halves go up.
+        *p = out.map(|v| byte(v.max(0.0).min(a) + 1e-3));
     }
 }
 
@@ -927,13 +1178,16 @@ fn blur_rows(data: &[u8], width: usize, height: usize, sigma: f32) -> Vec<u8> {
         .chunks_exact(width.max(1))
         .enumerate()
     {
+        if from.iter().all(|p| *p == [0; 4]) {
+            continue;
+        }
         for (to, from) in line.iter_mut().zip(from) {
             *to = from.map(f32::from);
         }
         blur_line(&mut line, &mut blurred);
         for (column, p) in blurred.iter().enumerate() {
             if let Some(to) = out.get_mut(column * height + row) {
-                *to = p.map(|v| (v + 0.5) as u8);
+                *to = p.map(byte);
             }
         }
     }
@@ -949,6 +1203,8 @@ fn gaussian(sigma: f32) -> impl FnMut(&mut Vec<Rgba32>, &mut Vec<Rgba32>) {
     let mut kernel: Vec<f32> = (0..=2 * reach).map(weight).collect();
     let total: f32 = kernel.iter().sum();
     kernel.iter_mut().for_each(|k| *k /= total);
+    let half: Vec<f32> = kernel.iter().take(reach).copied().collect();
+    let middle = kernel.get(reach).copied().unwrap_or(1.0);
     let mut padded = Vec::new();
     move |line, out| {
         padded.clear();
@@ -956,14 +1212,17 @@ fn gaussian(sigma: f32) -> impl FnMut(&mut Vec<Rgba32>, &mut Vec<Rgba32>) {
         for (to, from) in padded.iter_mut().skip(reach).zip(line.iter()) {
             *to = *from;
         }
-        for (window, to) in padded.windows(kernel.len()).zip(out.iter_mut()) {
-            let mut sum = [0.0; 4];
-            for (k, p) in kernel.iter().zip(window) {
-                for (s, v) in sum.iter_mut().zip(p) {
-                    *s += k * v;
-                }
+        // A weight at a time, so that no sum waits for the one before; those
+        // as far back as ahead are the same.
+        let out = out.as_flattened_mut();
+        let from = |i: usize| padded.get(i..).unwrap_or_default().as_flattened();
+        for (to, v) in out.iter_mut().zip(from(reach)) {
+            *to = middle * v;
+        }
+        for (i, k) in half.iter().enumerate() {
+            for ((to, a), b) in out.iter_mut().zip(from(i)).zip(from(2 * reach - i)) {
+                *to += k * (a + b);
             }
-            *to = sum;
         }
     }
 }

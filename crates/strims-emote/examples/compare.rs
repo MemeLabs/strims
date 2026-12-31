@@ -5,14 +5,14 @@
 //! from Chromium's pictures of them, in DIR/index.html:
 //!
 //!     cargo run --release -p strims-emote --example compare -- DIR [MODIFIER...]
-//!     cargo run --release -p strims-emote --example compare -- --bench DIR
+//!     cargo run --release -p strims-emote --example compare -- --bench DIR [CELL...]
 //!     cargo run --release -p strims-emote --example compare -- --cases DIR
 //!     cargo run --release -p strims-emote --example compare -- --fixture DIR
 //!
 //! Without modifiers named, every cell is drawn. `--bench` times the layers
-//! of a few stacks of modifiers and draws no report. `--cases` reports on the
-//! tests' reference cases, in DIR/cases.html. `--fixture` rewrites the
-//! tests' copy of the storybook's modifiers, after they change.
+//! of each cell's last emote, slowest first, and draws no report. `--cases`
+//! reports on the tests' reference cases, in DIR/cases.html. `--fixture`
+//! rewrites the tests' copy of the storybook's modifiers, after they change.
 
 #![allow(
     clippy::unwrap_used,
@@ -272,8 +272,8 @@ fn main() {
         drawn: BTreeMap::new(),
     };
     match args.as_slice() {
-        [flag, dir] if flag == "--bench" => {
-            bench(&mut Room::read(&Path::new(dir).join("web")), &mut glyphs)
+        [flag, dir, only @ ..] if flag == "--bench" => {
+            bench(&Path::new(dir).join("web"), only, &mut glyphs)
         }
         [flag, dir] if flag == "--cases" => cases(Path::new(dir)),
         [flag, dir] if flag == "--fixture" => fixture(&Path::new(dir).join("web")),
@@ -575,67 +575,102 @@ fn decode_rgb(data: &[u8]) -> (Vec<u8>, u32) {
     (data, info.width)
 }
 
-fn name(code: &str) -> Option<&str> {
-    code.split(':').next()
+/// How long the emote of a cell takes, in ms.
+struct Timing {
+    code: String,
+    new: f64,
+    first: f64,
+    /// Those after the first, shortest first.
+    frames: Vec<f64>,
+    redrawn: usize,
+    bytes: usize,
 }
 
-fn bench(room: &mut Room, glyphs: &mut Emoji) {
-    println!(
-        "{:28} {:>5} {:>10} {:>10} {:>10} {:>9} {:>7}",
-        "emote", "scale", "first ms", "median ms", "p99 ms", "redrawn %", "KiB"
-    );
-    for code in [
-        "FeelsGoodMan",
-        "FeelsGoodMan:wide",
-        "FeelsGoodMan:spin",
-        "FeelsGoodMan:love",
-        "FeelsGoodMan:angel",
-        "FeelsGoodMan:gold",
-        "PeepoRun:angel:love:spin",
-        "FeelsGoodMan:gold:wide:spin",
-        "PeepoRun:gold:wide:spin",
-        "FeelsGoodMan:dank",
-        "FeelsGoodMan:hyper",
-        "FeelsGoodMan:noir",
-        "FeelsGoodMan:rain",
-        "FeelsGoodMan:snow",
-        "Gigachad FeelsGoodMan",
-        "DOIT FeelsGoodMan",
-        "MiyanoHype:mirror FeelsGoodMan",
-        "OHTTER",
-    ] {
-        // Some are only in the styled emotes' bundle.
-        let there = |c: &str| name(c).is_some_and(|n| room.emotes.contains_key(n));
-        if !code.split(' ').all(there) {
-            continue;
-        }
-        for scale in [1.0, 3.0, 4.0] {
-            // The last in the cell, which the others style.
-            let mut emote = room.emotes(code).pop().unwrap();
-            let mut textures = Textures::new();
+impl Timing {
+    fn mean(&self) -> f64 {
+        self.frames.iter().sum::<f64>() / self.frames.len() as f64
+    }
+}
+
+fn time(room: &mut Room, code: &str, scale: f32, glyphs: &mut Emoji) -> Timing {
+    /// Twelve seconds at 60 Hz: past the first turn of everything here.
+    const FRAMES: usize = 720;
+    /// The shortest time of each frame counts.
+    const ROUNDS: usize = 3;
+    let ms = |start: Instant| start.elapsed().as_secs_f64() * 1e3;
+    let mut out = Timing {
+        code: code.to_owned(),
+        new: f64::INFINITY,
+        first: f64::INFINITY,
+        frames: vec![f64::INFINITY; FRAMES - 1],
+        redrawn: 0,
+        bytes: 0,
+    };
+    for _ in 0..ROUNDS {
+        let start = Instant::now();
+        let mut emotes = room.emotes(code);
+        out.new = out.new.min(ms(start) / emotes.len() as f64);
+        // The others in the cell style it.
+        let mut emote = emotes.pop().unwrap();
+        let mut textures = Textures::new();
+        let start = Instant::now();
+        emote.layers(Duration::ZERO, scale, &mut textures, glyphs);
+        out.first = out.first.min(ms(start));
+        out.redrawn = 0;
+        for (n, frame) in (1..).zip(&mut out.frames) {
+            let at = Duration::from_nanos(n * 16_666_667);
+            let before = emote.textures_drawn();
             let start = Instant::now();
-            emote.layers(Duration::ZERO, scale, &mut textures, glyphs);
-            let first = start.elapsed();
-            // Twelve seconds at 60 Hz: past the first turn of everything here.
-            let frame = |n: i64| Duration::from_nanos(n * 16_666_667);
-            let (mut times, mut redrawn) = (Vec::new(), 0);
-            for n in 1..720 {
-                let before = emote.textures_drawn();
-                let start = Instant::now();
-                std::hint::black_box(emote.layers(frame(n), scale, &mut textures, glyphs));
-                times.push(start.elapsed());
-                redrawn += usize::from(emote.textures_drawn() > before);
-            }
-            times.sort();
-            let ms = |d: std::time::Duration| d.as_secs_f64() * 1e3;
+            std::hint::black_box(emote.layers(at, scale, &mut textures, glyphs));
+            *frame = frame.min(ms(start));
+            out.redrawn += usize::from(emote.textures_drawn() > before);
+        }
+        out.bytes = emote.texture_bytes() + textures.bytes();
+    }
+    out.frames.sort_by(f64::total_cmp);
+    out
+}
+
+fn bench(web: &Path, only: &[String], glyphs: &mut Emoji) {
+    let mut room = Room::read(web);
+    let cells: Vec<serde_json::Value> =
+        serde_json::from_str(&std::fs::read_to_string(web.join("cells.json")).unwrap()).unwrap();
+    let mut codes: Vec<&str> = cells.iter().map(|c| c["emote"].as_str().unwrap()).collect();
+    if !only.is_empty() {
+        codes = only.iter().map(String::as_str).collect();
+    }
+    for scale in [1.0, 3.0] {
+        let mut all: Vec<Timing> = codes
+            .iter()
+            .map(|code| time(&mut room, code, scale, glyphs))
+            .collect();
+        all.sort_by(|a, b| b.mean().total_cmp(&a.mean()));
+        println!(
+            "{:36} {:>7} {:>8} {:>8} {:>8} {:>8} {:>9} {:>6}",
+            format!("ms at {scale}x"),
+            "new",
+            "first",
+            "mean",
+            "median",
+            "p99",
+            "redrawn %",
+            "KiB"
+        );
+        for t in &all {
+            let at = |part: f64| t.frames[(t.frames.len() as f64 * part) as usize];
             println!(
-                "{code:28} {scale:>5} {:>10.3} {:>10.4} {:>10.3} {:>9.1} {:>7}",
-                ms(first),
-                ms(times[times.len() / 2]),
-                ms(times[times.len() * 99 / 100]),
-                100.0 * redrawn as f64 / times.len() as f64,
-                (emote.texture_bytes() + textures.bytes()) >> 10,
+                "{:36} {:>7.3} {:>8.3} {:>8.4} {:>8.4} {:>8.3} {:>9.1} {:>6}",
+                t.code,
+                t.new,
+                t.first,
+                t.mean(),
+                at(0.5),
+                at(0.99),
+                100.0 * t.redrawn as f64 / t.frames.len() as f64,
+                t.bytes >> 10,
             );
         }
+        let total: f64 = all.iter().map(Timing::mean).sum();
+        println!("{:36} {:>25.4}\n", "one of each", total);
     }
 }
