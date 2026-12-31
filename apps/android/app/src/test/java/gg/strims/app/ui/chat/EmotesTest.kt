@@ -8,9 +8,11 @@ import android.graphics.Color
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.captureToImage
@@ -25,6 +27,8 @@ import gg.strims.app.chat.RoomAssets
 import gg.strims.app.chat.Topic
 import gg.strims.ppspp.proto.AssetBundle
 import gg.strims.ppspp.proto.Emote
+import gg.strims.ppspp.proto.EmoteEffect
+import gg.strims.ppspp.proto.EmoteEffect.SpriteAnimation
 import gg.strims.ppspp.proto.EmoteFileType
 import gg.strims.ppspp.proto.EmoteImage
 import gg.strims.ppspp.proto.EmoteScale
@@ -33,6 +37,7 @@ import gg.strims.ppspp.proto.Message.Entities
 import gg.strims.ppspp.proto.Message.Entities.Bounds
 import gg.strims.ppspp.proto.Modifier as EmoteModifier
 import gg.strims.ppspp.proto.StyleSheet
+import gg.strims.ppspp.proto.UIConfig.AnimateEmotes
 import java.io.ByteArrayOutputStream
 import kotlin.coroutines.EmptyCoroutineContext
 import okio.ByteString.Companion.encodeUtf8
@@ -52,9 +57,16 @@ private const val SIDE = 30
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [36], qualifiers = "mdpi")
 class EmotesTest {
-  @get:Rule val compose = createComposeRule()
+  /** The system's scale of its animations' durations. */
+  private val system =
+    object : MotionDurationScale {
+      override var scaleFactor by mutableFloatStateOf(1f)
+    }
 
-  private val emotes = Emotes({ 0 }, EmptyCoroutineContext, ULong.MAX_VALUE / 4u)
+  @get:Rule val compose = createComposeRule(system)
+
+  private var now = 0L
+  private val emotes = Emotes({ now }, EmptyCoroutineContext, ULong.MAX_VALUE / 4u)
 
   @After fun close() = emotes.close()
 
@@ -66,6 +78,19 @@ class EmotesTest {
     val data = png.toByteArray().toByteString()
     val image = EmoteImage(data, EmoteFileType.FILE_TYPE_PNG, SIDE, SIDE, EmoteScale.EMOTE_SCALE_1X)
     return Emote(id = id, name = name, images = listOf(image))
+  }
+
+  /** Shows its colors in turn, each for half a second. */
+  private fun sprite(id: Long, name: String, vararg colors: Int): Emote {
+    val png = ByteArrayOutputStream()
+    Bitmap.createBitmap(SIDE * colors.size, SIDE, Bitmap.Config.ARGB_8888)
+      .apply { colors.forEachIndexed { i, it -> for (x in 0 until SIDE) for (y in 0 until SIDE) setPixel(i * SIDE + x, y, it) } }
+      .compress(Bitmap.CompressFormat.PNG, 100, png)
+    val data = png.toByteArray().toByteString()
+    val image =
+      EmoteImage(data, EmoteFileType.FILE_TYPE_PNG, SIDE, SIDE * colors.size, EmoteScale.EMOTE_SCALE_1X)
+    val frames = SpriteAnimation(colors.size, colors.size * 500, iteration_count = 1, loop_forever = true)
+    return Emote(id = id, name = name, images = listOf(image), effects = listOf(EmoteEffect(sprite_animation = frames)))
   }
 
   private var assets by mutableStateOf(RoomAssets())
@@ -167,6 +192,25 @@ class EmotesTest {
     assert(painted >= SIDE * SIDE * 3 / 4) { painted }
     assert(height() < stretched) { "${height()} of $stretched" }
     compose.onNodeWithContentDescription("red").assertWidthIsEqualTo((SIDE + 6).dp)
+  }
+
+  @Test
+  fun emotesMoveAsTheSettingOrTheSystemSays() {
+    assets += AssetBundle(emotes = listOf(sprite(1, "both", Color.RED, Color.BLUE)))
+    show(message(Entities.Emote(Bounds(2, 3), "both")))
+    fun moves(setting: AnimateEmotes, scale: Float): Boolean {
+      config = config.copy(ui = config.ui.copy(animate_emotes = setting))
+      system.scaleFactor = scale
+      assertEquals(SIDE * SIDE, count(Color.RED) + count(Color.BLUE))
+      // It starts anew as it changes, if it moves.
+      val seen = List(4) { count(Color.BLUE).also { now += 500_000_000 } > 0 }
+      return seen.distinct().size == 2
+    }
+    assertEquals(true, moves(AnimateEmotes.ANIMATE_EMOTES_SYSTEM, 1f))
+    assertEquals(false, moves(AnimateEmotes.ANIMATE_EMOTES_SYSTEM, 0f))
+    assertEquals(true, moves(AnimateEmotes.ANIMATE_EMOTES_SYSTEM, 0.5f))
+    assertEquals(true, moves(AnimateEmotes.ANIMATE_EMOTES_ALWAYS, 0f))
+    assertEquals(false, moves(AnimateEmotes.ANIMATE_EMOTES_NEVER, 1f))
   }
 
   @Test

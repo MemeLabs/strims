@@ -32,6 +32,7 @@ import gg.strims.app.ui.Text
 import gg.strims.app.ui.TextInput
 import gg.strims.app.ui.tr
 import gg.strims.ppspp.proto.UIConfig
+import gg.strims.ppspp.proto.UIConfig.AnimateEmotes
 import gg.strims.ppspp.proto.UIConfig.UserPresenceIndicator
 
 private val labelSize = 12.8.sp
@@ -42,6 +43,13 @@ private val indicators =
     UserPresenceIndicator.USER_PRESENCE_INDICATOR_BAR to R.string.chat_settings_indicatorBar,
     UserPresenceIndicator.USER_PRESENCE_INDICATOR_DOT to R.string.chat_settings_indicatorDot,
     UserPresenceIndicator.USER_PRESENCE_INDICATOR_ARRAY to R.string.chat_settings_indicatorArray,
+  )
+
+private val animations =
+  listOf(
+    AnimateEmotes.ANIMATE_EMOTES_SYSTEM to R.string.chat_settings_animateSystem,
+    AnimateEmotes.ANIMATE_EMOTES_ALWAYS to R.string.chat_settings_animateAlways,
+    AnimateEmotes.ANIMATE_EMOTES_NEVER to R.string.chat_settings_animateNever,
   )
 
 /** The lines typed as a count of messages to keep, or null if they aren't one. */
@@ -60,6 +68,13 @@ fun ChatSettings(ui: UIConfig, configure: ((UIConfig) -> UIConfig) -> Unit) {
     toggle(tr(R.string.chat_settings_showTime), ui.show_time) { copy(show_time = it) }
     toggle(tr(R.string.chat_settings_harshIgnore), ui.ignore_mentions) { copy(ignore_mentions = it) }
     toggle(tr(R.string.chat_settings_hideNsfw), ui.hide_nsfw) { copy(hide_nsfw = it) }
+    SelectInput(
+      tr(R.string.chat_settings_animateEmotes),
+      ui.animate_emotes,
+      animations.map { (setting, label) -> setting to tr(label) },
+      { setting -> configure { it.copy(animate_emotes = setting) } },
+      labelSize,
+    )
     toggle(tr(R.string.chat_settings_loopAnimatedEmotes), ui.animate_forever) { copy(animate_forever = it) }
     toggle(tr(R.string.chat_settings_disableSpoilers), ui.disable_spoilers) { copy(disable_spoilers = it) }
     toggle(tr(R.string.chat_settings_shortenLinks), ui.shorten_links) { copy(shorten_links = it) }

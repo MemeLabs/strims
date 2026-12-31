@@ -3,7 +3,6 @@
 
 package gg.strims.app.ui.chat
 
-import android.animation.ValueAnimator
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Paint
@@ -20,10 +19,12 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.nativeCanvas
@@ -325,9 +326,18 @@ internal class ShownEmotes(private val room: EmoteRoom, pieces: List<EmotePiece>
 /** How emotes show by the user's settings. */
 @Composable
 internal fun emoteShow(ui: UIConfig): EmoteShow {
-  val motion = remember { ValueAnimator.areAnimatorsEnabled() }
-  return EmoteShow(ui.animate_forever, ui.emote_modifiers, motion)
+  // Compose keeps it up to date; 0 with the system's animations off.
+  val scale = rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
+  return EmoteShow(ui.animate_forever, ui.emote_modifiers, ui.animate_emotes.moves(scale > 0))
 }
+
+/** Whether emotes move, given whether the [system]'s animations are on. */
+internal fun UIConfig.AnimateEmotes.moves(system: Boolean) =
+  when (this) {
+    UIConfig.AnimateEmotes.ANIMATE_EMOTES_SYSTEM -> system
+    UIConfig.AnimateEmotes.ANIMATE_EMOTES_ALWAYS -> true
+    UIConfig.AnimateEmotes.ANIMATE_EMOTES_NEVER -> false
+  }
 
 /** An emote where it is on a surface. */
 internal class EmoteSpot(val view: ULong) {

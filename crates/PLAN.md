@@ -110,8 +110,6 @@ checks it.
     400x300 it asks for in portrait.
 - **Chat messages and the composer**, on the Rust libraries they are to
   share with the other apps.
-  - The chat setting "Animate emotes", following the system's "Remove
-    animations", through `Show::motion`.
   - Give emotes a mouse's hover (`Stage::set_hover`).
   - A tap on the newest message, if it's one emote, starts a combo. Combos
     are no one's: not dimmed, tagged or highlighted; they show the time and
