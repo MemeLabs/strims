@@ -25,6 +25,25 @@ on it is in `CONVENTIONS.md`.
   - Then measure on a phone, with `compare --bench`'s chat of 40, and set
     `Limits::draw_rate` and `Limits::redraw_interval` from it.
 
+### Chat logic shared by the apps
+One crate holds how chat behaves, and each app keeps its platform's own
+composer, message list and menus. In order, before the Linux composer:
+
+- Make the crate, on `strims-chat`'s parser (`text`), without the server's
+  dependencies. It takes state and returns data, and knows no toolkit:
+  - a message's spans, whole and while it's typed;
+  - completion: text and cursor in, groups and what each replaces out;
+  - commands, and what each does;
+  - which messages combine, are ignored, highlighted or hidden;
+  - links: `strims://` ones, the services' and shortened ones;
+  - viewers' colours.
+- Move the Linux app to it, from `format.rs`, `command.rs`, `links.rs` and
+  `chat.rs`, then the Android app, from its Kotlin, through
+  `strims-mobile`'s uniffi.
+- Keep cases for each part as JSON that the web's tests read too, as
+  `strims-emote`'s `sheets.json` is. Then decide whether the web uses the
+  crate through wasm.
+
 ### Linux app
 `apps/linux` follows the web UI's PC stories. In order: the composer and the
 messages, which share the inline drawing of emotes, then the rest.
