@@ -88,6 +88,11 @@ interface ModifierState {
   rules: string[];
 }
 
+interface ModifierSheet {
+  isStill: boolean;
+  modifiers: Map<Modifier, ModifierState>;
+}
+
 type Prop = [string, string];
 type PropList = Prop[];
 
@@ -112,6 +117,20 @@ const insertRule = (sheet: CSSStyleSheet, rule: string) => {
   } catch (e) {
     // eslint-disable-next-line no-console
     console.warn(e);
+  }
+};
+
+// Modifiers can move what stands beside their emotes too, where the app has
+// effects of its own.
+const removeMotion = (rules: CSSRuleList) => {
+  for (const rule of Array.from(rules)) {
+    if (rule instanceof CSSStyleRule) {
+      rule.style.removeProperty("animation");
+      rule.style.removeProperty("transition");
+    }
+    if (rule instanceof CSSGroupingRule) {
+      removeMotion(rule.cssRules);
+    }
   }
 };
 
@@ -240,13 +259,15 @@ const StyleSheet: React.FC<StyleSheetProps> = ({
     });
   }, [liveEmotes, styles]);
 
-  const [, setModifiers] = useState(new Map<Modifier, ModifierState>());
+  const [, setSheet] = useState<ModifierSheet>({ isStill: false, modifiers: new Map() });
 
   useLayoutEffect(() => {
-    setModifiers((prev) => {
+    setSheet((sheet) => {
+      const prev = sheet.modifiers;
       const removed = Array.from(prev.entries()).filter(([e]) => !modifiers.includes(e));
-      if (removed.length === 0 && modifiers.every((m) => prev.has(m))) {
-        return prev;
+      const isSame = removed.length === 0 && modifiers.every((m) => prev.has(m));
+      if (isSame && sheet.isStill === isStill) {
+        return sheet;
       }
 
       for (const [, { uris }] of removed) {
@@ -272,10 +293,13 @@ const StyleSheet: React.FC<StyleSheetProps> = ({
         }
         next.set(m, state);
       }
+      if (isStill) {
+        removeMotion(modifiersRef.current.sheet.cssRules);
+      }
 
-      return next;
+      return { isStill, modifiers: next };
     });
-  }, [modifiers]);
+  }, [modifiers, isStill]);
 
   useLayoutEffect(() => {
     deleteMatchingCSSRules(ref.current.sheet, (r) => r.cssText.includes("chat__message--tag_"));

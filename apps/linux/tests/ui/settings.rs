@@ -8,6 +8,7 @@ use prost::Message;
 use strims_linux::api::{ApiError, Reply};
 use strims_linux::stories::fixtures::{self, World, network_key};
 use strims_linux::ui::Ctx;
+use strims_linux::ui::emotes::EmotePicture;
 use strims_linux::ui::shell::Shell;
 use strims_proto::chat::v1 as chat;
 use strims_proto::chat::v1::chat_server_frontend_methods as chat_rpc;
@@ -57,6 +58,11 @@ pub const TESTS: &[Test] = &[
     (
         "settings_find_and_pick_emotes",
         settings_find_and_pick_emotes,
+    ),
+    ("settings_play_emotes_in_view", settings_play_emotes_in_view),
+    (
+        "settings_show_a_renamed_emote",
+        settings_show_a_renamed_emote,
     ),
     ("settings_make_several_emotes", settings_make_several_emotes),
     ("settings_suggest_labels", settings_suggest_labels),
@@ -802,6 +808,124 @@ fn settings_find_and_pick_emotes(app: &adw::Application) {
     click(&page, "Disable");
     let sent = opened.once::<chat_rpc::UpdateEmotes>();
     assert_eq!((sent.ids, sent.enable), (vec![14, 15], Some(false)));
+    opened.window.destroy();
+}
+
+fn picture_of(page: &adw::NavigationPage, title: &str) -> Option<EmotePicture> {
+    let row = find::<adw::ActionRow>(page, &|r| r.title() == title)?;
+    find::<EmotePicture>(&row, &|_| true)
+}
+
+fn settings_play_emotes_in_view(app: &adw::Application) {
+    let of = fixtures::assets().emotes;
+    let of: Vec<_> = of.into_iter().filter(|e| !e.effects.is_empty()).collect();
+    let emotes = (0..120).zip(of.into_iter().cycle());
+    let emotes: Vec<chat::Emote> = emotes
+        .map(|(id, e)| chat::Emote {
+            id,
+            name: format!("Emote{id:03}"),
+            ..e
+        })
+        .collect();
+    let opened = open(app, "chat", move |method, req| {
+        if is::<chat_rpc::GetEmote>(method) {
+            let id = chat::GetEmoteRequest::decode(req).unwrap().id;
+            let emote = emotes.iter().find(|e| e.id == id).cloned();
+            return Some(Reply::value(&chat::GetEmoteResponse { emote }));
+        }
+        is::<chat_rpc::ListEmotes>(method).then(|| {
+            Reply::value(&chat::ListEmotesResponse {
+                emotes: emotes.clone(),
+            })
+        })
+    });
+    go(&opened, &["test", "Emotes"]);
+    let page = at(&opened, "Emotes");
+    let last = until("the pictures", || picture_of(&page, "Emote119"));
+    let first = picture_of(&page, "Emote000").unwrap();
+    until("the first is drawn", || first.is_drawn().then_some(()));
+    let theater = first.theater().unwrap();
+    let lines = theater.lines();
+    assert!((5..40).contains(&lines), "{lines} on the stage");
+    assert!(!last.is_drawn());
+
+    let scroll = find::<gtk::ScrolledWindow>(&page, &|s| s.is_mapped()).unwrap();
+    let at = scroll.vadjustment();
+    at.set_value(at.upper());
+    until("the last is drawn", || last.is_drawn().then_some(()));
+    assert!(!first.is_drawn());
+
+    let moves = || {
+        settle(300);
+        let frames = theater.frames();
+        [300, 700].into_iter().any(|ms| {
+            settle(ms);
+            theater.frames() - frames > 2
+        })
+    };
+    assert!(moves());
+    let reduced = gio::Settings::new("org.gnome.desktop.a11y.interface");
+    reduced.set_string("reduced-motion", "reduce").unwrap();
+    let stopped = !moves();
+    reduced.reset("reduced-motion");
+    assert!(stopped, "it follows the desktop while it shows");
+    assert!(moves());
+    opened.window.destroy();
+}
+
+fn settings_show_a_renamed_emote(app: &adw::Application) {
+    let of = |id, name: &str, file: &str| chat::Emote {
+        id,
+        name: name.into(),
+        images: vec![chat::EmoteImage {
+            data: std::fs::read(emote_file(file)).unwrap(),
+            file_type: chat::EmoteFileType::FileTypePng.into(),
+            scale: chat::EmoteScale::EmoteScale4x.into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let emotes = Rc::new(RefCell::new(vec![
+        of(1, "Early", "PEPE"),
+        of(2, "New", "RedCard"),
+        of(3, "Other", "PEPE"),
+    ]));
+    let opened = open(app, "chat", {
+        let emotes = emotes.clone();
+        move |method, req| {
+            let emotes = emotes.borrow();
+            if is::<chat_rpc::GetEmote>(method) {
+                let id = chat::GetEmoteRequest::decode(req).unwrap().id;
+                let emote = emotes.iter().find(|e| e.id == id).cloned();
+                return Some(Reply::value(&chat::GetEmoteResponse { emote }));
+            }
+            is::<chat_rpc::ListEmotes>(method).then(|| {
+                Reply::value(&chat::ListEmotesResponse {
+                    emotes: emotes.clone(),
+                })
+            })
+        }
+    });
+    go(&opened, &["test", "Emotes"]);
+    let page = at(&opened, "Emotes");
+    let width = |title: &str| {
+        let picture = until("its picture", || picture_of(&page, title));
+        picture.measure(gtk::Orientation::Horizontal, -1).1
+    };
+    let (old, new) = (width("Early"), width("New"));
+    assert_ne!(old, new);
+    // The second goes and the first takes its name, on another device.
+    emotes.replace(vec![of(1, "New", "PEPE"), of(3, "Other", "PEPE")]);
+    follow(&page, "Other");
+    at(&opened, "Emote");
+    view(&opened).pop();
+    until("the list loads again", || {
+        find::<adw::ActionRow>(&page, &|r| r.title() == "Early")
+            .is_none()
+            .then_some(())
+    });
+    settle(500);
+    assert_eq!(width("New"), old);
     opened.window.destroy();
 }
 

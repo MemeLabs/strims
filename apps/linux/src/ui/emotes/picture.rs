@@ -1,7 +1,7 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! A widget that shows one emote.
+//! A widget that shows one emote, which is on the stage while it's in view.
 
 // GObject's subclassing macros implement unsafe traits.
 #![allow(unsafe_code)]
@@ -11,9 +11,12 @@ use std::cell::{Cell, OnceCell, RefCell};
 use gtk::glib;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
-use strims_emote_stage::Piece;
+use strims_emote_stage::{Piece, Show, ViewId};
 
-use super::{Room, Shown};
+use super::{Room, Shown, Theater};
+
+/// How far out of view an emote is made ready, in pixels.
+const MARGIN: f32 = 100.0;
 
 mod imp {
     use super::*;
@@ -23,8 +26,45 @@ mod imp {
         pub of: OnceCell<(Room, Piece)>,
         pub size: Cell<(i32, i32)>,
         pub shrink: Cell<f64>,
-        /// While it's mapped.
-        pub shown: RefCell<Option<Shown>>,
+        /// While it's in view.
+        pub shown: RefCell<Option<(Show, Shown)>>,
+        /// What it scrolls with, while it's mapped.
+        pub scroll: RefCell<Option<(gtk::Adjustment, [glib::SignalHandlerId; 2])>>,
+    }
+
+    impl EmotePicture {
+        fn is_in_view(&self) -> bool {
+            let widget = self.obj();
+            if !widget.is_mapped() || widget.width() == 0 {
+                return false;
+            }
+            let Some(scroll) = widget.ancestor(gtk::ScrolledWindow::static_type()) else {
+                return true;
+            };
+            let bounds = widget.compute_bounds(&scroll);
+            #[allow(clippy::cast_precision_loss)]
+            let end = scroll.height() as f32 + MARGIN;
+            bounds.is_some_and(|b| b.y() < end && b.y() + b.height() > -MARGIN)
+        }
+
+        /// Goes on the stage or leaves it, as it's in view or not.
+        pub fn views(&self) -> Vec<ViewId> {
+            let Some((room, piece)) = self.of.get().filter(|_| self.is_in_view()) else {
+                self.shown.take();
+                return Vec::new();
+            };
+            let show = room.theater().show(true);
+            if self.shown.borrow().as_ref().is_none_or(|(s, _)| *s != show) {
+                let shown = room.show(std::slice::from_ref(piece), show);
+                self.shown.replace(Some((show, shown)));
+            }
+            self.view().into_iter().collect()
+        }
+
+        pub fn view(&self) -> Option<ViewId> {
+            let shown = self.shown.borrow();
+            shown.as_ref().and_then(|(_, s)| *s.views().first()?)
+        }
     }
 
     #[glib::object_subclass]
@@ -48,23 +88,37 @@ mod imp {
         }
 
         fn map(&self) {
-            if let Some((room, piece)) = self.of.get() {
-                let show = room.theater().show(true);
-                let shown = room.show(std::slice::from_ref(piece), show);
-                self.shown.replace(Some(shown));
-            }
             self.parent_map();
+            let scroll = self.obj().ancestor(gtk::ScrolledWindow::static_type());
+            let scroll = scroll.and_downcast::<gtk::ScrolledWindow>();
+            if let Some(((room, _), scroll)) = self.of.get().zip(scroll) {
+                let at = scroll.vadjustment();
+                let (moved, changed) = (room.theater().requests(), room.theater().requests());
+                let ids = [
+                    at.connect_value_changed(move |_| moved()),
+                    at.connect_changed(move |_| changed()),
+                ];
+                self.scroll.replace(Some((at, ids)));
+            }
+        }
+
+        fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
+            self.parent_size_allocate(width, height, baseline);
+            if let Some((room, _)) = self.of.get() {
+                room.theater().request();
+            }
         }
 
         fn unmap(&self) {
             self.parent_unmap();
             self.shown.take();
+            if let Some((at, ids)) = self.scroll.take() {
+                ids.into_iter().for_each(|id| at.disconnect(id));
+            }
         }
 
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
-            let shown = self.shown.borrow();
-            let view = shown.as_ref().and_then(|s| *s.views().first()?);
-            if let (Some((room, _)), Some(view)) = (self.of.get(), view) {
+            if let Some(((room, _), view)) = self.of.get().zip(self.view()) {
                 room.theater().draw(view, self.shrink.get(), snapshot);
             }
         }
@@ -106,19 +160,20 @@ impl EmotePicture {
         let weak = picture.downgrade();
         room.theater().add(&picture, move || {
             let picture = weak.upgrade();
-            let shown = picture.as_ref().map(|p| p.imp().shown.borrow());
-            let views = shown.iter().filter_map(|s| s.as_ref());
-            views.flat_map(|s| s.views()).flatten().copied().collect()
+            picture.map(|p| p.imp().views()).unwrap_or_default()
         });
+        room.theater().watch_motion(&picture);
         Some(picture)
+    }
+
+    pub fn theater(&self) -> Option<&Theater> {
+        self.imp().of.get().map(|(room, _)| room.theater())
     }
 
     /// Whether it shows something.
     pub fn is_drawn(&self) -> bool {
-        let shown = self.imp().shown.borrow();
-        let view = shown.as_ref().and_then(|s| *s.views().first()?);
         let room = self.imp().of.get();
-        room.zip(view)
+        room.zip(self.imp().view())
             .is_some_and(|((room, _), view)| room.theater().is_drawn(view))
     }
 }

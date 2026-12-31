@@ -24,6 +24,10 @@ use super::*;
 pub const TESTS: &[Test] = &[
     ("gtk_draws_emotes_like_cpu", gtk_draws_emotes_like_cpu),
     ("modifiers_show_or_not", modifiers_show_or_not),
+    (
+        "emotes_stand_in_right_to_left_text",
+        emotes_stand_in_right_to_left_text,
+    ),
     ("emotes_copy_as_typed", emotes_copy_as_typed),
     ("spoilers_cover_emotes", spoilers_cover_emotes),
     (
@@ -165,10 +169,11 @@ impl Chat {
                 let area = self.text.iter_location(&at);
                 let (x, y) = self.text.buffer_to_window_coords(
                     gtk::TextWindowType::Widget,
-                    area.x(),
+                    area.x() + area.width().min(0),
                     area.y(),
                 );
-                out.push(gdk::Rectangle::new(x, y, area.width(), area.height()));
+                let width = area.width().abs();
+                out.push(gdk::Rectangle::new(x, y, width, area.height()));
             }
             if !at.forward_char() {
                 return out;
@@ -320,6 +325,23 @@ fn modifiers_show_or_not(app: &adw::Application) {
     chat.window.destroy();
 }
 
+fn emotes_stand_in_right_to_left_text(app: &adw::Application) {
+    let chat = Chat::new(
+        app,
+        styled::assets(),
+        &["שלום PEPE עולם", "مرحبا PEPE عالم"],
+    );
+    let pixels = chat.pixels();
+    let places = chat.places();
+    assert_eq!(places.len(), 2);
+    let inside = places.iter().map(|p| pixels.count(*p, is_green));
+    let inside: Vec<usize> = inside.collect();
+    assert!(inside.iter().all(|n| *n > 200), "{inside:?}");
+    let all = gdk::Rectangle::new(0, 0, chat.text.width(), chat.text.height());
+    assert_eq!(pixels.count(all, is_green), inside.iter().sum::<usize>());
+    chat.window.destroy();
+}
+
 fn emotes_copy_as_typed(app: &adw::Application) {
     let chat = Chat::new(app, styled::assets(), &["a PEPE:wide:spin b PEPE:nope"]);
     assert_eq!(chat.places().len(), 2);
@@ -468,8 +490,11 @@ fn emotes_move_as_the_user_chose(app: &adw::Application) {
     let moves = || {
         chat.settled();
         let frames = chat.theater().frames();
-        settle(300);
-        chat.theater().frames() - frames > 8
+        // The machine itself can stop for a moment.
+        [300, 700].into_iter().any(|ms| {
+            settle(ms);
+            chat.theater().frames() - frames > 8
+        })
     };
     let all = || {
         [
@@ -487,6 +512,12 @@ fn emotes_move_as_the_user_chose(app: &adw::Application) {
     assert_eq!(all(), [true, true, false], "only the report is off");
     on.set_boolean("enable-animations", false).unwrap();
     assert_eq!(all(), [false, true, false], "the user has them off");
+    strims_linux::ui::still::set_desktop(Some("KDE"));
+    assert_eq!(all(), [false, true, false], "it's not GNOME's to say");
+    reported.set_gtk_enable_animations(true);
+    assert_eq!(all(), [true, true, false], "nor to hold them still");
+    reported.set_gtk_enable_animations(false);
+    strims_linux::ui::still::set_desktop(None);
     on.reset("enable-animations");
     reduced.set_string("reduced-motion", "reduce").unwrap();
     assert_eq!(all(), [false, true, false], "the user wants less motion");

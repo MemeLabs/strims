@@ -27,6 +27,9 @@ fn main() -> ExitCode {
         )
         .with_writer(std::io::stderr)
         .init();
+    #[allow(clippy::disallowed_methods)]
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").ok();
+    ui::still::set_desktop(desktop.as_deref());
     let mut args = std::env::args().skip(1);
     let mut data_dir = glib::user_data_dir().join("strims");
     // A store has one node: a second instance on it only shows the first.

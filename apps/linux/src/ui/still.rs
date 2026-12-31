@@ -13,6 +13,7 @@ use strims_proto::chat::v1::ui_config::AnimateEmotes;
 thread_local! {
     static HELD: Cell<Option<i64>> = const { Cell::new(None) };
     static BUSY: Cell<bool> = const { Cell::new(false) };
+    static ELSEWHERE: Cell<bool> = const { Cell::new(false) };
     static CHOSEN: (Option<gio::Settings>, Option<gio::Settings>) = (
         settings("org.gnome.desktop.interface", "enable-animations"),
         settings("org.gnome.desktop.a11y.interface", "reduced-motion"),
@@ -78,8 +79,23 @@ fn reported() -> bool {
     gtk::Settings::default().is_none_or(|s| s.is_gtk_enable_animations())
 }
 
-/// What the user chose in GNOME's settings, if it has them.
+/// Whether a desktop, by its `XDG_CURRENT_DESKTOP`, is GNOME, or doesn't say.
+fn is_gnome(desktop: Option<&str>) -> bool {
+    desktop.is_none_or(|d| d.is_empty() || d.split(':').any(|d| d.eq_ignore_ascii_case("gnome")))
+}
+
+/// Says what the desktop is, by its `XDG_CURRENT_DESKTOP`. It's taken for
+/// GNOME until then.
+pub fn set_desktop(desktop: Option<&str>) {
+    ELSEWHERE.set(!is_gnome(desktop));
+}
+
+/// What the user chose in GNOME's settings, if that's their desktop. Others
+/// may have its settings installed, and not go by them.
 fn chosen() -> Option<bool> {
+    if ELSEWHERE.get() {
+        return None;
+    }
     CHOSEN.with(|(on, reduced)| {
         let on = on.as_ref()?.boolean("enable-animations");
         let reduced = reduced.as_ref().map(|s| s.string("reduced-motion"));
@@ -118,4 +134,15 @@ pub fn spinner() -> gtk::Widget {
     spinner.set_halign(gtk::Align::Center);
     spinner.set_valign(gtk::Align::Center);
     spinner
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_gnomes_settings_are_the_desktops() {
+        assert!([None, Some(""), Some("GNOME"), Some("ubuntu:GNOME")].map(is_gnome) == [true; 4]);
+        assert!([Some("KDE"), Some("XFCE"), Some("X-Cinnamon")].map(is_gnome) == [false; 3]);
+    }
 }

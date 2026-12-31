@@ -36,6 +36,16 @@ struct Surface {
     widget: gtk::Widget,
     /// Asked before each frame.
     views: Views,
+    /// Hears of the window's scale.
+    scale: Option<(gdk::Surface, glib::SignalHandlerId)>,
+}
+
+impl Drop for Surface {
+    fn drop(&mut self) {
+        if let Some((surface, id)) = self.scale.take() {
+            surface.disconnect(id);
+        }
+    }
 }
 
 /// What calls for the next frame.
@@ -130,9 +140,16 @@ impl Theater {
         let weak = Rc::downgrade(&self.0);
         let enter = move |widget: &gtk::Widget| {
             if let Some(theater) = weak.upgrade().map(Theater) {
+                let surface = widget.native().and_then(|n| n.surface());
+                let scale = surface.map(|surface| {
+                    let request = theater.requests();
+                    let id = surface.connect_scale_notify(move |_| request());
+                    (surface, id)
+                });
                 theater.0.surfaces.borrow_mut().push(Surface {
                     widget: widget.clone(),
                     views: views.clone(),
+                    scale,
                 });
                 theater.request();
             }
@@ -148,12 +165,24 @@ impl Theater {
                 theater.leave(widget);
             }
         });
+    }
+
+    /// Asks for a frame while there is a theater.
+    fn requests(&self) -> impl Fn() + 'static {
         let weak = Rc::downgrade(&self.0);
-        widget.connect_scale_factor_notify(move |_| {
+        move || {
             if let Some(theater) = weak.upgrade().map(Theater) {
                 theater.request();
             }
-        });
+        }
+    }
+
+    /// Asks for a frame when whether emotes move may have changed, until
+    /// `widget` is destroyed.
+    fn watch_motion(&self, widget: &impl IsA<gtk::Widget>) {
+        still::watch(widget, self.requests());
+        let request = self.requests();
+        self.0.settings.watch(widget, move |_| request());
     }
 
     fn leave(&self, widget: &gtk::Widget) {

@@ -178,6 +178,8 @@ struct Inner {
     /// The row and the place in it that has the keyboard's focus.
     focused: Cell<Option<(usize, usize)>>,
     tone: RefCell<String>,
+    /// Emotes' widths by their names, until the room's change.
+    widths: RefCell<BTreeMap<String, i32>>,
     pending: Cell<bool>,
     /// A click that may be the first of two, and whether the menu stays.
     click: RefCell<Option<(String, bool, glib::SourceId)>>,
@@ -264,6 +266,7 @@ impl Menu {
             shown: RefCell::default(),
             focused: Cell::new(None),
             tone: RefCell::default(),
+            widths: RefCell::default(),
             pending: Cell::new(false),
             click: RefCell::default(),
         }));
@@ -342,7 +345,10 @@ impl Menu {
 
         // A room's new emotes, or a tone, picked here or on another device.
         if let Some((room, _)) = &inner.room {
-            let refill = self.with(Menu::fill);
+            let refill = self.with(|m| {
+                m.0.widths.take();
+                m.fill();
+            });
             let refill = Rc::new(refill);
             let first = Cell::new(true);
             room.watch(content, move |_| {
@@ -539,11 +545,16 @@ impl Menu {
 
     /// An emote's width in its row: its picture's, `EMOJI` high at most.
     fn emote_width(&self, e: &Emote) -> i32 {
+        if let Some(width) = self.0.widths.borrow().get(&e.name) {
+            return *width;
+        }
         let room = self.0.room.as_ref();
         let fit = room.and_then(|(_, room)| EmotePicture::fit(room, &e.name, PICTURE));
         // One without a picture is its name.
         let w = fit.map_or(64, |((w, _), _)| w).min(WIDTH - PADDING);
-        w.max(EMOJI - PADDING) + PADDING
+        let width = w.max(EMOJI - PADDING) + PADDING;
+        self.0.widths.borrow_mut().insert(e.name.clone(), width);
+        width
     }
 
     fn queue_place(&self) {

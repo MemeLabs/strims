@@ -618,6 +618,14 @@ impl ChatView {
         out
     }
 
+    /// Where a character is. Right to left ones are told of from their right
+    /// edge, with a negative width.
+    fn area(&self, at: &gtk::TextIter) -> gdk::Rectangle {
+        let area = self.0.text.iter_location(at);
+        let (x, width) = (area.x(), area.width());
+        gdk::Rectangle::new(x + width.min(0), area.y(), width.abs(), area.height())
+    }
+
     /// Draws the emotes in view over their places.
     fn paint_emotes(&self, snapshot: &gtk::Snapshot) {
         let inner = &self.0;
@@ -633,7 +641,7 @@ impl ChatView {
                 .iter()
                 .map(|place| {
                     let at = inner.buffer.iter_at_mark(&place.at);
-                    (place, inner.text.iter_location(&at), at)
+                    (place, self.area(&at), at)
                 })
                 .collect();
             for (place, area, at) in &placed {
@@ -671,7 +679,7 @@ impl ChatView {
         let mut places = shown.flat_map(|c| c.places.iter().map(move |p| (c, p)));
         let (cast, place) = places.find(|(_, p)| {
             let at = inner.buffer.iter_at_mark(&p.at);
-            inner.text.iter_location(&at).contains_point(x, y)
+            self.area(&at).contains_point(x, y)
         })?;
         cast.view(place)
     }

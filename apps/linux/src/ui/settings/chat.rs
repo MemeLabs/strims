@@ -308,6 +308,19 @@ impl EmoteList {
         self.refresh();
     }
 
+    /// Forgets the pictures of emotes that aren't among `emotes`, whose names
+    /// others can have now.
+    fn forget_others(&self, emotes: &[Emote]) {
+        let kept: BTreeSet<u64> = emotes.iter().map(|e| e.id).collect();
+        let rows = self.rows.borrow();
+        let ids = rows.iter().map(|r| r.id);
+        self.room.apply(pb::AssetBundle {
+            is_delta: true,
+            removed_ids: ids.filter(|id| !kept.contains(id)).collect(),
+            ..Default::default()
+        });
+    }
+
     /// The picked emotes that show.
     fn chosen(&self) -> Vec<u64> {
         let picked = self.picked.borrow();
@@ -485,6 +498,7 @@ fn emotes(nav: &Nav, server_id: u64) -> Page {
             };
             let mut res = nav.ctx.api.call::<rpc::ListEmotes>(req).await?;
             res.emotes.sort_by_cached_key(|e| e.name.to_lowercase());
+            emotes.forget_others(&res.emotes);
             let rows = res
                 .emotes
                 .iter()

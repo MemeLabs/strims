@@ -44,8 +44,9 @@ fn gif(file: &[u8], width: u32, height: u32) -> Option<Image> {
     let mut frames = Vec::new();
     // One cut short shows the frames it has.
     while let Ok(Some(frame)) = decoder.read_next_frame() {
+        // Nor does a long one show more than there's room for.
         if frames.len() >= MAX_FRAMES as usize || (frames.len() + 1) * size > most {
-            return None;
+            break;
         }
         let before = (frame.dispose == DisposalMethod::Previous).then(|| canvas.clone());
         let (left, top) = (usize::from(frame.left), usize::from(frame.top));
@@ -84,16 +85,21 @@ fn gif(file: &[u8], width: u32, height: u32) -> Option<Image> {
     Image::animated(&frames, turns).ok()
 }
 
-/// The most texts kept, and the largest size they're drawn at.
+/// The most texts kept, the most bytes of their pictures, and the largest size
+/// they're drawn at.
 const MAX_TEXTS: usize = 256;
+const MAX_TEXT_BYTES: usize = 16 << 20;
 const MAX_SIZE: f32 = 256.0;
-/// Pixels drawn to one of a text's.
+/// Pixels drawn to one of a text's, unless they'd be more than `MAX_PIXELS`.
 const FINE: f32 = 2.0;
+const MAX_PIXELS: f32 = 1_048_576.0;
 
 /// The desktop's fonts.
 #[derive(Default)]
 pub struct Emoji {
     drawn: BTreeMap<(String, u32), Option<Glyph>>,
+    /// Of the pictures in `drawn`.
+    bytes: usize,
     lines: BTreeMap<u32, LineMetrics>,
 }
 
@@ -112,9 +118,6 @@ fn px(units: i32) -> f32 {
 }
 
 fn draw(string: &str, size: f32) -> Option<Glyph> {
-    if !(1.0..=MAX_SIZE).contains(&size) {
-        return None;
-    }
     let layout = layout(string, size * FINE);
     let (ink, logical) = layout.extents();
     let baseline = px(layout.baseline());
@@ -124,11 +127,16 @@ fn draw(string: &str, size: f32) -> Option<Glyph> {
     if !(1.0..=4096.0).contains(&width) || !(1.0..=4096.0).contains(&height) {
         return None;
     }
+    let less = (MAX_PIXELS / (width * height)).sqrt().min(1.0);
     #[allow(clippy::cast_possible_truncation)]
-    let (w, h) = (width as i32, height as i32);
+    let (w, h) = ((width * less).ceil() as i32, (height * less).ceil() as i32);
     let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).ok()?;
     {
         let cr = cairo::Context::new(&surface).ok()?;
+        cr.scale(
+            f64::from(w) / f64::from(width),
+            f64::from(h) / f64::from(height),
+        );
         cr.translate(f64::from(-left), f64::from(-top));
         text::show_layout(&cr, &layout);
     }
@@ -154,18 +162,46 @@ fn draw(string: &str, size: f32) -> Option<Glyph> {
     })
 }
 
+/// The size a text is drawn at to show at `size`: one of few, so that a text
+/// that grows isn't drawn for every frame.
+fn drawn_size(size: f32) -> f32 {
+    let step = (size / 32.0).max(1.0).log2().floor().exp2();
+    (size / step).ceil() * step
+}
+
+fn bytes(glyph: Option<&Glyph>) -> usize {
+    glyph.map_or(0, |g| (g.image.width() * g.image.height() * 4) as usize)
+}
+
 impl Glyphs for Emoji {
     fn text(&mut self, text: &str, size: f32) -> Option<Glyph> {
-        let key = (text.to_owned(), size.to_bits());
-        if let Some(drawn) = self.drawn.get(&key) {
-            return drawn.clone();
+        if !(1.0..=MAX_SIZE).contains(&size) {
+            return None;
         }
-        if self.drawn.len() >= MAX_TEXTS {
-            self.drawn.clear();
-        }
-        let drawn = draw(text, size);
-        self.drawn.insert(key, drawn.clone());
-        drawn
+        let at = drawn_size(size);
+        let key = (text.to_owned(), at.to_bits());
+        let drawn = if let Some(drawn) = self.drawn.get(&key) {
+            drawn.clone()
+        } else {
+            let drawn = draw(text, at);
+            let more = bytes(drawn.as_ref());
+            if self.drawn.len() >= MAX_TEXTS || self.bytes + more > MAX_TEXT_BYTES {
+                self.drawn.clear();
+                self.bytes = 0;
+            }
+            self.bytes += more;
+            self.drawn.insert(key, drawn.clone());
+            drawn
+        };
+        let less = size / at;
+        drawn.map(|g| Glyph {
+            image: g.image,
+            left: g.left * less,
+            top: g.top * less,
+            width: g.width * less,
+            height: g.height * less,
+            advance: g.advance * less,
+        })
     }
 
     fn line(&mut self, size: f32) -> LineMetrics {
@@ -269,6 +305,39 @@ mod tests {
         for cut in 0..file.len() {
             gif(file.get(..cut).unwrap(), 2, 1);
         }
+    }
+
+    #[test]
+    fn a_long_gif_shows_the_frames_there_is_room_for() {
+        let mut file = Vec::new();
+        let mut encoder = Encoder::new(&mut file, 1, 1, &[]).unwrap();
+        for _ in 0..MAX_FRAMES + 5 {
+            let red = Frame::from_rgba_speed(1, 1, &mut RED.to_vec(), 30);
+            encoder.write_frame(&red).unwrap();
+        }
+        drop(encoder);
+        assert!(gif(&file, 1, 1).is_some());
+    }
+
+    #[test]
+    fn a_text_that_grows_is_drawn_few_times() {
+        let mut emoji = Emoji::default();
+        let mut before = 0.0;
+        for step in 0..300_u16 {
+            let size = 200.0 + f32::from(step) / 6.0;
+            let glyph = emoji.text("WWWWWWWW", size).unwrap();
+            // Fonts round their letters' widths.
+            assert!(glyph.advance > before * 0.995, "it grows evenly");
+            before = glyph.advance;
+            assert!(emoji.bytes <= MAX_TEXT_BYTES);
+            assert!(bytes(Some(&glyph)) <= 5 << 20);
+        }
+        assert!(emoji.drawn.len() <= 16, "{}", emoji.drawn.len());
+        for n in 0..40 {
+            emoji.text(&format!("WWWWWWW{n}"), 250.0).unwrap();
+            assert!(emoji.bytes <= MAX_TEXT_BYTES);
+        }
+        assert!(emoji.text("W", 257.0).is_none());
     }
 
     #[test]
