@@ -23,6 +23,8 @@ pub use picture::EmotePicture;
 pub use read::{Emoji, Files};
 
 use super::still;
+use crate::chat::Settings;
+use crate::store::Store;
 
 /// What changes sooner than this is waited for frame by frame.
 const SOON: Duration = Duration::from_millis(20);
@@ -47,6 +49,7 @@ enum Next {
 }
 
 struct Inner {
+    settings: Store<Settings>,
     stage: RefCell<Stage>,
     /// Started for the first emote. None in it if it didn't start.
     worker: RefCell<Option<Option<Worker>>>,
@@ -67,9 +70,10 @@ struct Inner {
 #[derive(Clone)]
 pub struct Theater(Rc<Inner>);
 
-impl Default for Theater {
-    fn default() -> Theater {
+impl Theater {
+    pub fn new(settings: &Store<Settings>) -> Theater {
         Theater(Rc::new(Inner {
+            settings: settings.clone(),
             stage: RefCell::new(Stage::new(Limits::default())),
             worker: RefCell::default(),
             glyphs: RefCell::default(),
@@ -84,9 +88,18 @@ impl Default for Theater {
             lines: Cell::new(0),
         }))
     }
-}
 
-impl Theater {
+    /// How emotes show: `forever` or as often as their room says, and moving
+    /// if the chat settings have them move.
+    pub fn show(&self, forever: bool) -> Show {
+        let setting = self.0.settings.get().config.animate_emotes();
+        Show {
+            animate_forever: forever,
+            modifiers: true,
+            motion: still::is_moving(setting),
+        }
+    }
+
     pub fn open_room(&self) -> Room {
         let id = self.0.stage.borrow_mut().open_room();
         Room(Rc::new(RoomInner {
@@ -386,15 +399,5 @@ impl Drop for Shown {
         let inner = &self.room.0.theater.0;
         inner.stage.borrow_mut().hide(self.line.id);
         inner.lines.set(inner.lines.get().saturating_sub(1));
-    }
-}
-
-/// How emotes show: `forever` or as often as their room says, or as stills
-/// if the user has the desktop's animations off.
-pub fn show(forever: bool) -> Show {
-    Show {
-        animate_forever: forever,
-        modifiers: true,
-        motion: still::is_moving(),
     }
 }

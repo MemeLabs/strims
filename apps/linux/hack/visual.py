@@ -75,6 +75,8 @@ def build_base(sha):
             check.git("worktree", "add", "--force", "--detach", str(src), sha)
     except RuntimeError as e:
         raise Failed(f"the base's checkout: {e}") from e
+    # Pnpm would take it for a package of this checkout's.
+    (src / "package.json").unlink(missing_ok=True)
     binary = build(src, target)
     record.write_text(sha)
     return binary

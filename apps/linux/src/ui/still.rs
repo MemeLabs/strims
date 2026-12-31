@@ -4,9 +4,11 @@
 //! What moves by itself in the views, and holding it still for a picture.
 
 use std::cell::Cell;
+use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
+use strims_proto::chat::v1::ui_config::AnimateEmotes;
 
 thread_local! {
     static HELD: Cell<Option<i64>> = const { Cell::new(None) };
@@ -36,10 +38,40 @@ pub fn hold(now: i64) {
     }
 }
 
-/// Whether emotes move. GNOME reports animations off to apps on a desktop
-/// drawn without a GPU, whatever its user chose, so their own choice counts.
-pub fn is_moving() -> bool {
-    HELD.get().is_none() && chosen().unwrap_or_else(reported)
+/// Whether emotes move, by the chat setting. GNOME reports animations off to
+/// apps on a desktop drawn without a GPU, whatever its user chose, so their
+/// own choice counts as the system's.
+pub fn is_moving(setting: AnimateEmotes) -> bool {
+    HELD.get().is_none()
+        && match setting {
+            AnimateEmotes::System => chosen().unwrap_or_else(reported),
+            AnimateEmotes::Always => true,
+            AnimateEmotes::Never => false,
+        }
+}
+
+/// Calls `f` when what the system prefers may have changed, until `widget`
+/// is destroyed.
+pub fn watch(widget: &impl IsA<gtk::Widget>, f: impl Fn() + 'static) {
+    let f = Rc::new(f);
+    let mut watched: Vec<(glib::Object, glib::SignalHandlerId)> = Vec::new();
+    CHOSEN.with(|(on, reduced)| {
+        for settings in [on, reduced].into_iter().flatten() {
+            let f = f.clone();
+            let id = settings.connect_changed(None, move |_, _| f());
+            watched.push((settings.clone().upcast(), id));
+        }
+    });
+    if let Some(settings) = gtk::Settings::default() {
+        let id = settings.connect_gtk_enable_animations_notify(move |_| f());
+        watched.push((settings.upcast(), id));
+    }
+    let watched = Cell::new(watched);
+    widget.connect_destroy(move |_| {
+        for (settings, id) in watched.take() {
+            settings.disconnect(id);
+        }
+    });
 }
 
 fn reported() -> bool {

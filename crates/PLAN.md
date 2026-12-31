@@ -20,6 +20,8 @@ on it is in `CONVENTIONS.md`.
   `strims-mobile`'s uniffi, as the Linux app does (`src/ui/emotes`).
   - Layers cross uniffi as records, and pixels are read by pointer.
   - A `Decoder` for GIFs and SVGs, and `Glyphs` for emoji.
+  - The chat setting "Animate emotes", following the system's "Remove
+    animations", through `Show::motion`.
   - Then measure on a phone, with `compare --bench`'s chat of 40, and set
     `Limits::draw_rate` and `Limits::redraw_interval` from it.
 
@@ -38,8 +40,6 @@ messages, which share the inline drawing of emotes, then the rest.
     candidates in place; the whole word under the cursor is replaced; Tab
     works with the helper off.
 - **Messages.**
-  - With the desktop's animations off, show `lag`, `slide` and `peek`, whose
-    first frames are empty: `Stage` stills are an emote's first moment.
   - Clicking an emote opens its details: picture, code, contributor, link.
   - Twitch, YouTube and AngelThump links show the service and channel, open
     in the app, and have an icon that opens the site; `strims://` links go to

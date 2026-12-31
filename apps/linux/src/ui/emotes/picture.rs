@@ -13,7 +13,7 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use strims_emote_stage::Piece;
 
-use super::{Room, Shown, show};
+use super::{Room, Shown};
 
 mod imp {
     use super::*;
@@ -49,7 +49,8 @@ mod imp {
 
         fn map(&self) {
             if let Some((room, piece)) = self.of.get() {
-                let shown = room.show(std::slice::from_ref(piece), show(true));
+                let show = room.theater().show(true);
+                let shown = room.show(std::slice::from_ref(piece), show);
                 self.shown.replace(Some(shown));
             }
             self.parent_map();
@@ -80,7 +81,7 @@ impl EmotePicture {
     /// The size an emote of `room`'s has within `most`, and how much smaller
     /// than it is that is. None if the room has no such emote.
     pub fn fit(room: &Room, name: &str, most: (i32, i32)) -> Option<((i32, i32), f64)> {
-        let sizes = room.measure(&[Piece::emote(name, &[])], show(true));
+        let sizes = room.measure(&[Piece::emote(name, &[])], room.theater().show(true));
         let (w, h) = sizes.into_iter().next()??;
         let (w, h) = (f64::from(w), f64::from(h));
         let within = |most: i32, side: f64| f64::from(most) / side.max(1.0);

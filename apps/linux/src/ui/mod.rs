@@ -84,14 +84,15 @@ impl Ctx {
         prefs: Store<Prefs>,
         toasts: &adw::ToastOverlay,
     ) -> Ctx {
+        let chat = Store::default();
         Ctx {
             api,
             name,
             key,
             networks: Store::default(),
-            chat: Store::default(),
+            emotes: Theater::new(&chat),
+            chat,
             prefs,
-            emotes: Theater::default(),
             toasts: vec![toasts.downgrade()],
             go: Rc::default(),
         }

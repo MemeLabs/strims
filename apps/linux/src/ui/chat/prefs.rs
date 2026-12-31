@@ -12,11 +12,15 @@ use gtk::glib;
 use strims_proto::chat::v1::SetUiConfigRequest;
 use strims_proto::chat::v1::UiConfig;
 use strims_proto::chat::v1::chat_frontend_methods::SetUiConfig;
+use strims_proto::chat::v1::ui_config::AnimateEmotes;
 
 use crate::ui::Ctx;
 
 type Get = fn(&UiConfig) -> bool;
 type Set = fn(&mut UiConfig, bool);
+
+/// Comes right after how emotes are animated.
+const LOOP: &str = "Loop animated emotes";
 
 const GROUPS: &[(&str, &[(&str, Get, Set)])] = &[
     (
@@ -72,11 +76,7 @@ const GROUPS: &[(&str, &[(&str, Get, Set)])] = &[
                 |c| c.emote_modifiers,
                 |c, v| c.emote_modifiers = v,
             ),
-            (
-                "Loop animated emotes",
-                |c| c.animate_forever,
-                |c, v| c.animate_forever = v,
-            ),
+            (LOOP, |c| c.animate_forever, |c, v| c.animate_forever = v),
             (
                 "Combos",
                 |c| c.formatter_combo,
@@ -149,11 +149,45 @@ pub fn save(ctx: &Ctx, change: impl FnOnce(&mut UiConfig)) {
     });
 }
 
+type Save = Rc<dyn Fn(&dyn Fn(&mut UiConfig))>;
+
+fn animate(ctx: &Ctx, following: &Rc<Cell<bool>>, save: &Save) -> adw::ComboRow {
+    const CHOICES: [(&str, AnimateEmotes); 3] = [
+        ("Follow system", AnimateEmotes::System),
+        ("Always", AnimateEmotes::Always),
+        ("Never", AnimateEmotes::Never),
+    ];
+    let row = adw::ComboRow::builder()
+        .title("Animate emotes")
+        .model(&gtk::StringList::new(&CHOICES.map(|(label, _)| label)))
+        .build();
+    ctx.chat.watch(&row, {
+        let (row, following) = (row.downgrade(), following.clone());
+        move |s| {
+            let setting = s.config.animate_emotes();
+            let at = (0..).zip(CHOICES).find(|(_, (_, c))| *c == setting);
+            if let (Some(row), Some((at, _))) = (row.upgrade(), at) {
+                let was = following.replace(true);
+                row.set_selected(at);
+                following.set(was);
+            }
+        }
+    });
+    let save = save.clone();
+    row.connect_selected_notify(move |row| {
+        let choice = (0..).zip(CHOICES).find(|(at, _)| *at == row.selected());
+        if let Some((_, (_, choice))) = choice {
+            save(&|c| c.set_animate_emotes(choice));
+        }
+    });
+    row
+}
+
 pub fn build(ctx: &Ctx) -> gtk::Widget {
     let page = adw::PreferencesPage::new();
     // Rows follow the config without saving it again.
     let following = Rc::new(Cell::new(false));
-    let save: Rc<dyn Fn(&dyn Fn(&mut UiConfig))> = Rc::new({
+    let save: Save = Rc::new({
         let (ctx, following) = (ctx.clone(), following.clone());
         move |change| {
             if following.get() {
@@ -167,6 +201,9 @@ pub fn build(ctx: &Ctx) -> gtk::Widget {
     for (title, rows) in GROUPS {
         let group = adw::PreferencesGroup::builder().title(*title).build();
         for &(label, get, set) in *rows {
+            if label == LOOP {
+                group.add(&animate(ctx, &following, &save));
+            }
             let row = adw::SwitchRow::builder().title(label).build();
             ctx.chat.watch(&row, {
                 let (row, following) = (row.downgrade(), following.clone());

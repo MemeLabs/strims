@@ -6,15 +6,16 @@ use std::collections::BTreeMap;
 use gtk::{gdk, gsk};
 use strims_base::time::Duration as Span;
 use strims_emote::{Painter, Textures, flatten};
-use strims_emote_stage::{Limits, Piece, Stage};
+use strims_emote_stage::{Limits, Piece, Show, Stage};
 use strims_linux::chat::Assets;
 use strims_linux::store::Store;
 use strims_linux::stories::fixtures::{self, World, message};
 use strims_linux::stories::styled;
 use strims_linux::ui::chat::view::ChatView;
-use strims_linux::ui::emotes::{draw, show};
+use strims_linux::ui::emotes::draw;
 use strims_linux::ui::{Ctx, emotes::Theater};
 use strims_proto::chat::v1::emote_effect::{CustomCss, Effect};
+use strims_proto::chat::v1::ui_config::AnimateEmotes;
 use strims_proto::chat::v1::{AssetBundle, EmoteEffect, EmoteScale, StyleSheet};
 
 use super::chat::click_at;
@@ -201,6 +202,12 @@ fn is_green(p: &[u8]) -> bool {
 
 /// The renderer's own way to flatten layers is the one compared with
 /// Chromium.
+const LOOPING: Show = Show {
+    animate_forever: true,
+    modifiers: true,
+    motion: true,
+};
+
 fn gtk_draws_emotes_like_cpu(_: &adw::Application) {
     let bundle = styled::assets();
     let mut looks: Vec<(String, Piece)> = bundle
@@ -234,7 +241,7 @@ fn gtk_draws_emotes_like_cpu(_: &adw::Application) {
         let room = stage.open_room();
         stage.apply(room, bundle.clone());
         for (name, piece) in &looks {
-            let line = stage.show(Span::ZERO, room, std::slice::from_ref(piece), show(true));
+            let line = stage.show(Span::ZERO, room, std::slice::from_ref(piece), LOOPING);
             let view = line.views[0].unwrap();
             for ms in [0, 1330, 2710] {
                 let now = Span::from_millis(ms);
@@ -451,23 +458,55 @@ fn the_pointer_plays_an_emote(app: &adw::Application) {
     chat.window.destroy();
 }
 
-/// GNOME reports animations off on a desktop without a GPU.
+/// GNOME reports animations off on a desktop without a GPU. What's changed
+/// shows in a chat that's open.
 fn emotes_move_as_the_user_chose(app: &adw::Application) {
     let reported = gtk::Settings::default().unwrap();
-    let chosen = gtk::gio::Settings::new("org.gnome.desktop.interface");
+    let on = gtk::gio::Settings::new("org.gnome.desktop.interface");
+    let reduced = gtk::gio::Settings::new("org.gnome.desktop.a11y.interface");
+    let chat = Chat::new(app, styled::assets(), &["PEPE:jam PEPE:spin PEPE:slide"]);
     let moves = || {
-        let chat = Chat::new(app, styled::assets(), &["PEPE:jam PEPE:spin"]);
-        settle(300);
+        chat.settled();
         let frames = chat.theater().frames();
-        settle(400);
-        let moved = chat.theater().frames() - frames > 8;
-        chat.window.destroy();
-        moved
+        settle(300);
+        chat.theater().frames() - frames > 8
+    };
+    let all = || {
+        [
+            AnimateEmotes::System,
+            AnimateEmotes::Always,
+            AnimateEmotes::Never,
+        ]
+        .map(|setting| {
+            let set = |s: &mut strims_linux::chat::Settings| s.config.set_animate_emotes(setting);
+            chat.ctx.chat.update(set);
+            moves()
+        })
     };
     reported.set_gtk_enable_animations(false);
-    assert!(moves(), "only the report is off");
-    chosen.set_boolean("enable-animations", false).unwrap();
-    assert!(!moves(), "the user has them off");
-    chosen.reset("enable-animations");
+    assert_eq!(all(), [true, true, false], "only the report is off");
+    on.set_boolean("enable-animations", false).unwrap();
+    assert_eq!(all(), [false, true, false], "the user has them off");
+    on.reset("enable-animations");
+    reduced.set_string("reduced-motion", "reduce").unwrap();
+    assert_eq!(all(), [false, true, false], "the user wants less motion");
+
+    chat.ctx
+        .chat
+        .update(|s| s.config.set_animate_emotes(AnimateEmotes::System));
+    assert!(!moves());
+    reduced.reset("reduced-motion");
+    assert!(moves(), "the desktop's setting is followed as it changes");
+    reduced.set_string("reduced-motion", "reduce").unwrap();
+    assert!(!moves());
+    let pixels = chat.pixels();
+    for place in chat.places() {
+        assert!(
+            pixels.count(place, is_green) > 200,
+            "a still shows the emote"
+        );
+    }
+    reduced.reset("reduced-motion");
     reported.set_gtk_enable_animations(true);
+    chat.window.destroy();
 }

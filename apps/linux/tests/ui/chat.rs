@@ -50,6 +50,7 @@ pub const TESTS: &[Test] = &[
     ("mini_chats_have_one_size", mini_chats_have_one_size),
     ("a_closed_chat_is_left", a_closed_chat_is_left),
     ("whispers_follow_the_peer", whispers_follow_the_peer),
+    ("emotes_can_be_held_still", emotes_can_be_held_still),
     (
         "chat_settings_keep_each_other",
         chat_settings_keep_each_other,
@@ -1084,6 +1085,29 @@ fn pick_tone(menu: &gtk::Popover, tone: &str) {
         b.tooltip_text().as_deref() == Some(tone)
     })
     .emit_clicked();
+}
+
+fn emotes_can_be_held_still(app: &adw::Application) {
+    use strims_proto::chat::v1::SetUiConfigRequest;
+    use strims_proto::chat::v1::ui_config::AnimateEmotes;
+    let (window, _shell, calls) = session(app, 1372, 900);
+    let stack = get::<adw::ViewStack>(&window, "the menu's pages", |s| {
+        s.child_by_name("settings").is_some()
+    });
+    stack.set_visible_child_name("settings");
+    let row = get::<adw::ComboRow>(&window, "the setting", |r| r.title() == "Animate emotes");
+    settle(100);
+    assert_eq!(row.selected(), 0, "it follows the system");
+    row.set_selected(2);
+    let saved = until("it is saved", || {
+        called::<SetUiConfigRequest>(&calls, "SetUIConfig").pop()
+    });
+    let config = saved.ui_config.unwrap();
+    assert_eq!(config.animate_emotes(), AnimateEmotes::Never);
+    assert!(config.animate_forever, "the rest stays");
+    settle(100);
+    assert_eq!(called::<SetUiConfigRequest>(&calls, "SetUIConfig").len(), 1);
+    window.destroy();
 }
 
 fn chat_settings_keep_each_other(app: &adw::Application) {

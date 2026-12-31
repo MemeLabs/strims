@@ -21,7 +21,8 @@ use super::user_menu;
 use crate::chat::{Assets, Change, Messages, Settings, can_combo, combo};
 use crate::format::{self, Content, Span};
 use crate::store::Store;
-use crate::ui::emotes::{self, Room};
+use crate::ui::emotes::Room;
+use crate::ui::still;
 use crate::ui::{self, Ctx};
 
 /// How near the end counts as reading the newest message, in pixels.
@@ -150,7 +151,7 @@ impl ChatView {
         view.connect_input();
         view.connect_emotes(&scroll.vadjustment());
         let inner = &view.0;
-        for watch in [0, 1] {
+        for watch in [0, 1, 2] {
             let weak = Rc::downgrade(inner);
             let redraw = move || {
                 if let Some(inner) = weak.upgrade() {
@@ -159,6 +160,8 @@ impl ChatView {
             };
             if watch == 0 {
                 inner.assets.watch(&inner.root, move |_| redraw());
+            } else if watch == 1 {
+                still::watch(&inner.root, redraw);
             } else {
                 inner.ctx.chat.watch(&inner.root, move |_| redraw());
             }
@@ -470,7 +473,7 @@ impl ChatView {
 
     fn draw_body(&self, spans: &[Span], m: &Message, forever: bool) {
         let (pieces, each) = pieces(spans);
-        let show = emotes::show(forever);
+        let show = self.0.ctx.emotes.show(forever);
         let sizes = if each.iter().any(Option::is_some) {
             self.0.emotes.measure(&pieces, show)
         } else {

@@ -224,6 +224,7 @@ mod tests {
         let options = Options {
             animate_forever: false,
             hover: false,
+            still: false,
             redraw_interval: Duration::ZERO,
         };
         let none = Neighbors {
