@@ -1,7 +1,8 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The node in a mobile app's process.
+//! The node in a mobile app's process, and the emotes on its screen
+//! ([`EmoteStage`]).
 //!
 //! A [`Node`] runs the headless service ([`strims_svc::Svc`]) on a thread
 //! of its own. The app calls the node's frontend RPC over
@@ -15,6 +16,7 @@
 //! WebRTC listens on loopback, which no peer reaches, until the app gives the
 //! device's addresses to `WebRTCFrontend.SetListen`.
 
+mod emotes;
 mod log;
 
 use std::convert::Infallible;
@@ -27,6 +29,10 @@ use strims_svc::{Config, Db, ServerConfig, Service, Svc};
 use tokio::sync::{Mutex, mpsc};
 use tokio::task::{LocalSet, spawn_local};
 
+pub use crate::emotes::{
+    EmoteFrame, EmoteFrames, EmoteGlyph, EmoteHost, EmoteLayer, EmoteLine, EmoteLineMetrics,
+    EmotePiece, EmoteShow, EmoteSize, EmoteStage, EmoteTexture,
+};
 pub use crate::log::{LogLevel, Logger, set_logger};
 
 uniffi::setup_scaffolding!();

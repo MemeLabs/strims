@@ -1,6 +1,6 @@
 [package]
 name = "strims-mobile"
-description = "The node in the mobile apps' processes: a uniffi binding of the headless service"
+description = "What the mobile apps run of the crates, as a uniffi binding: the headless service and the chat's emotes"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -18,6 +18,11 @@ required-features = ["bindgen"]
 bindgen = ["uniffi/cli"]
 
 [dependencies]
+prost.workspace = true
+strims-base.workspace = true
+strims-emote.workspace = true
+strims-emote-stage = { workspace = true, features = ["decoders"] }
+strims-proto.workspace = true
 strims-svc.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
@@ -27,6 +32,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["s
 uniffi = { version = "0.33", default-features = false, features = ["macro-scaffolding"] }
 
 [dev-dependencies]
+png = "0.18"
 strims-proto = { workspace = true, features = ["services"] }
 strims-rpc.workspace = true
 tokio = { workspace = true, features = ["time"] }

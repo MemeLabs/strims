@@ -9,10 +9,17 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+# A reader of GIFs and SVGs, for apps without one of their own.
+decoders = ["dep:gif", "dep:resvg", "dep:tracing"]
+
 [dependencies]
+gif = { version = "0.14", default-features = false, features = ["std"], optional = true }
+resvg = { version = "0.51", default-features = false, optional = true }
 strims-base.workspace = true
 strims-emote.workspace = true
 strims-proto.workspace = true
+tracing = { workspace = true, optional = true }
 
 [dev-dependencies]
 prost.workspace = true

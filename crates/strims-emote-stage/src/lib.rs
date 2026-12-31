@@ -32,12 +32,16 @@
 //! # }
 //! ```
 
+#[cfg(feature = "decoders")]
+mod decoders;
 mod room;
 mod stage;
 #[cfg(test)]
 mod testing;
 mod worker;
 
+#[cfg(feature = "decoders")]
+pub use decoders::Decoders;
 pub use room::{MAX_ROOM_BYTES, Problem, Room};
 pub use stage::{Frame, Limits, Line, LineId, Piece, RoomId, Show, Stage, ViewId};
 pub use worker::Worker;

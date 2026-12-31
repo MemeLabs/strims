@@ -715,8 +715,42 @@ internal open class UniffiForeignFutureResultVoid(
 internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
     fun callback(`callbackData`: Long,`result`: UniffiForeignFutureResultVoid.UniffiByValue,)
 }
+internal interface UniffiCallbackInterfaceEmoteHostMethod0 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceEmoteHostMethod1 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`text`: RustBuffer.ByValue,`size`: Float,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceEmoteHostMethod2 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`size`: Float,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
+}
 internal interface UniffiCallbackInterfaceLoggerMethod0 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`level`: RustBuffer.ByValue,`line`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "wake", "glyph", "line")
+internal open class UniffiVTableCallbackInterfaceEmoteHost(
+    @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+    @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+    @JvmField internal var `wake`: UniffiCallbackInterfaceEmoteHostMethod0? = null,
+    @JvmField internal var `glyph`: UniffiCallbackInterfaceEmoteHostMethod1? = null,
+    @JvmField internal var `line`: UniffiCallbackInterfaceEmoteHostMethod2? = null,
+) : Structure() {
+    class UniffiByValue(
+        `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+        `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+        `wake`: UniffiCallbackInterfaceEmoteHostMethod0? = null,
+        `glyph`: UniffiCallbackInterfaceEmoteHostMethod1? = null,
+        `line`: UniffiCallbackInterfaceEmoteHostMethod2? = null,
+    ): UniffiVTableCallbackInterfaceEmoteHost(`uniffiFree`,`uniffiClone`,`wake`,`glyph`,`line`,), Structure.ByValue
+
+   internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceEmoteHost) {
+        `uniffiFree` = other.`uniffiFree`
+        `uniffiClone` = other.`uniffiClone`
+        `wake` = other.`wake`
+        `glyph` = other.`glyph`
+        `line` = other.`line`
+    }
+
 }
 @Structure.FieldOrder("uniffiFree", "uniffiClone", "log")
 internal open class UniffiVTableCallbackInterfaceLogger(
@@ -774,9 +808,33 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_strims_mobile_checksum_method_nodeconnection_send(
     ): Int
+    external fun uniffi_strims_mobile_checksum_method_emotehost_wake(
+    ): Int
+    external fun uniffi_strims_mobile_checksum_method_emotehost_glyph(
+    ): Int
+    external fun uniffi_strims_mobile_checksum_method_emotehost_line(
+    ): Int
+    external fun uniffi_strims_mobile_checksum_method_emotestage_apply(
+    ): Int
+    external fun uniffi_strims_mobile_checksum_method_emotestage_close_room(
+    ): Int
+    external fun uniffi_strims_mobile_checksum_method_emotestage_frame(
+    ): Int
+    external fun uniffi_strims_mobile_checksum_method_emotestage_hide(
+    ): Int
+    external fun uniffi_strims_mobile_checksum_method_emotestage_open_room(
+    ): Int
+    external fun uniffi_strims_mobile_checksum_method_emotestage_show(
+    ): Int
+    external fun uniffi_strims_mobile_checksum_method_emotestage_size(
+    ): Int
+    external fun uniffi_strims_mobile_checksum_method_emotestage_sizes(
+    ): Int
     external fun uniffi_strims_mobile_checksum_method_logger_log(
     ): Int
     external fun uniffi_strims_mobile_checksum_constructor_node_start(
+    ): Int
+    external fun uniffi_strims_mobile_checksum_constructor_emotestage_new(
     ): Int
     external fun ffi_strims_mobile_uniffi_contract_version(
     ): Int
@@ -795,6 +853,7 @@ internal object UniffiLib {
     init {
         Native.register(UniffiLib::class.java, findLibraryName(componentName = "strims_mobile"))
         uniffiEnsureInitialized()
+        uniffiCallbackInterfaceEmoteHost.register(this)
         uniffiCallbackInterfaceLogger.register(this)
         
     }
@@ -820,6 +879,40 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_strims_mobile_fn_method_nodeconnection_send(`ptr`: Long,`bytes`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_strims_mobile_fn_clone_emotehost(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_strims_mobile_fn_free_emotehost(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_strims_mobile_fn_init_callback_vtable_emotehost(`vtable`: UniffiVTableCallbackInterfaceEmoteHost,
+    ): Unit
+    external fun uniffi_strims_mobile_fn_method_emotehost_wake(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_strims_mobile_fn_method_emotehost_glyph(`ptr`: Long,`text`: RustBuffer.ByValue,`size`: Float,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_strims_mobile_fn_method_emotehost_line(`ptr`: Long,`size`: Float,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_strims_mobile_fn_clone_emotestage(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_strims_mobile_fn_free_emotestage(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_strims_mobile_fn_constructor_emotestage_new(`host`: Long,`drawRate`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_strims_mobile_fn_method_emotestage_apply(`ptr`: Long,`room`: Long,`bundle`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_strims_mobile_fn_method_emotestage_close_room(`ptr`: Long,`room`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_strims_mobile_fn_method_emotestage_frame(`ptr`: Long,`now`: Long,`scale`: Float,`views`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_strims_mobile_fn_method_emotestage_hide(`ptr`: Long,`line`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_strims_mobile_fn_method_emotestage_open_room(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_strims_mobile_fn_method_emotestage_show(`ptr`: Long,`now`: Long,`room`: Long,`pieces`: RustBuffer.ByValue,`show`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_strims_mobile_fn_method_emotestage_size(`ptr`: Long,`view`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_strims_mobile_fn_method_emotestage_sizes(`ptr`: Long,`room`: Long,`names`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_strims_mobile_fn_clone_logger(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_strims_mobile_fn_free_logger(`handle`: Long,uniffi_out_err: Pointer, 
@@ -967,10 +1060,46 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_strims_mobile_checksum_method_nodeconnection_send() and 0xFFFF) != 62621) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_strims_mobile_checksum_method_emotehost_wake() and 0xFFFF) != 16811) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_strims_mobile_checksum_method_emotehost_glyph() and 0xFFFF) != 10492) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_strims_mobile_checksum_method_emotehost_line() and 0xFFFF) != 46227) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_strims_mobile_checksum_method_emotestage_apply() and 0xFFFF) != 8934) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_strims_mobile_checksum_method_emotestage_close_room() and 0xFFFF) != 20835) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_strims_mobile_checksum_method_emotestage_frame() and 0xFFFF) != 58751) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_strims_mobile_checksum_method_emotestage_hide() and 0xFFFF) != 28047) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_strims_mobile_checksum_method_emotestage_open_room() and 0xFFFF) != 42749) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_strims_mobile_checksum_method_emotestage_show() and 0xFFFF) != 59522) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_strims_mobile_checksum_method_emotestage_size() and 0xFFFF) != 7645) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_strims_mobile_checksum_method_emotestage_sizes() and 0xFFFF) != 31738) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_strims_mobile_checksum_method_logger_log() and 0xFFFF) != 73) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_strims_mobile_checksum_constructor_node_start() and 0xFFFF) != 328) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_strims_mobile_checksum_constructor_emotestage_new() and 0xFFFF) != 42884) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -1208,6 +1337,29 @@ private class JavaLangRefCleanable(
 /**
  * @suppress
  */
+public object FfiConverterUInt: FfiConverter<UInt, Int> {
+    override fun lift(value: Int): UInt {
+        return value.toUInt()
+    }
+
+    override fun read(buf: ByteBuffer): UInt {
+        return lift(buf.getInt())
+    }
+
+    override fun lower(value: UInt): Int {
+        return value.toInt()
+    }
+
+    override fun allocationSize(value: UInt) = 4UL
+
+    override fun write(value: UInt, buf: ByteBuffer) {
+        buf.putInt(value.toInt())
+    }
+}
+
+/**
+ * @suppress
+ */
 public object FfiConverterULong: FfiConverter<ULong, Long> {
     override fun lift(value: Long): ULong {
         return value.toULong()
@@ -1225,6 +1377,52 @@ public object FfiConverterULong: FfiConverter<ULong, Long> {
 
     override fun write(value: ULong, buf: ByteBuffer) {
         buf.putLong(value.toLong())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterLong: FfiConverter<Long, Long> {
+    override fun lift(value: Long): Long {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Long {
+        return buf.getLong()
+    }
+
+    override fun lower(value: Long): Long {
+        return value
+    }
+
+    override fun allocationSize(value: Long) = 8UL
+
+    override fun write(value: Long, buf: ByteBuffer) {
+        buf.putLong(value)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterFloat: FfiConverter<Float, Float> {
+    override fun lift(value: Float): Float {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Float {
+        return buf.getFloat()
+    }
+
+    override fun lower(value: Float): Float {
+        return value
+    }
+
+    override fun allocationSize(value: Float) = 4UL
+
+    override fun write(value: Float, buf: ByteBuffer) {
+        buf.putFloat(value)
     }
 }
 
@@ -1324,6 +1522,846 @@ public object FfiConverterByteArray: FfiConverterRustBuffer<ByteArray> {
     override fun write(value: ByteArray, buf: ByteBuffer) {
         buf.putInt(value.size)
         buf.put(value)
+    }
+}
+
+
+// This template implements a class for working with a Rust struct via a handle
+// to the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque handle to the underlying Rust struct.
+//     Method calls need to read this handle from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its handle should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the handle, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the handle, but is interrupted
+//      before it can pass the handle over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read handle value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
+
+
+/**
+ * What the emotes need of the app.
+ */
+public interface EmoteHost {
+    
+    /**
+     * There are pictures the next frame will show. Called on the drawing
+     * thread, and mustn't call back.
+     */
+    fun `wake`()
+    
+    /**
+     * `text` at a font size of `size` px, none if it can't be drawn. This and
+     * `line` are called within [`EmoteStage::frame`], and mustn't call back.
+     */
+    fun `glyph`(`text`: kotlin.String, `size`: kotlin.Float): EmoteGlyph?
+    
+    /**
+     * The font's extents at a size of `size` px.
+     */
+    fun `line`(`size`: kotlin.Float): EmoteLineMetrics
+    
+    companion object
+}
+
+/**
+ * What the emotes need of the app.
+ */
+open class EmoteHostImpl: Disposable, AutoCloseable, EmoteHost
+{
+
+    @Suppress("UNUSED_PARAMETER")
+    /**
+     * @suppress
+     */
+    constructor(withHandle: UniffiWithHandle, handle: Long) {
+        this.handle = handle
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(handle))
+    }
+
+    /**
+     * @suppress
+     *
+     * This constructor can be used to instantiate a fake object. Only used for tests. Any
+     * attempt to actually use an object constructed this way will fail as there is no
+     * connected Rust object.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noHandle: NoHandle) {
+        this.handle = 0
+        this.cleanable = null
+    }
+
+    protected val handle: Long
+    protected val cleanable: UniffiCleaner.Cleanable?
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
+    override fun destroy() {
+        // Only allow a single call to this method.
+        // TODO: maybe we should log a warning if called more than once?
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithHandle(block: (handle: Long) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the handle being freed concurrently.
+        try {
+            return block(this.uniffiCloneHandle())
+        } finally {
+            // This decrement always matches the increment we performed above.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
+    private class UniffiCleanAction(private val handle: Long) : Runnable {
+        override fun run() {
+            if (handle == 0.toLong()) {
+                // Fake object created with `NoHandle`, don't try to free.
+                return;
+            }
+            uniffiRustCall { status ->
+                UniffiLib.uniffi_strims_mobile_fn_free_emotehost(handle, status)
+            }
+        }
+    }
+
+    /**
+     * @suppress
+     */
+    fun uniffiCloneHandle(): Long {
+        if (handle == 0.toLong()) {
+            throw InternalException("uniffiCloneHandle() called on NoHandle object");
+        }
+        return uniffiRustCall() { status ->
+            UniffiLib.uniffi_strims_mobile_fn_clone_emotehost(handle, status).also {
+                // Use a reachability fence to ensure this object isn't finalized while `handle` is
+                // "in-flight" to the Rust side of things.  Otherwise, it's possible that the GC could
+                // finalize this object and free the handle before Rust can clone it.
+                java.lang.ref.Reference.reachabilityFence(this)
+            }
+        }
+    }
+
+    
+    /**
+     * There are pictures the next frame will show. Called on the drawing
+     * thread, and mustn't call back.
+     */override fun `wake`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_strims_mobile_fn_method_emotehost_wake(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    
+    /**
+     * `text` at a font size of `size` px, none if it can't be drawn. This and
+     * `line` are called within [`EmoteStage::frame`], and mustn't call back.
+     */override fun `glyph`(`text`: kotlin.String, `size`: kotlin.Float): EmoteGlyph? {
+            return FfiConverterOptionalTypeEmoteGlyph.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_strims_mobile_fn_method_emotehost_glyph(
+        it,
+        
+        FfiConverterString.lower(`text`),
+        FfiConverterFloat.lower(`size`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The font's extents at a size of `size` px.
+     */override fun `line`(`size`: kotlin.Float): EmoteLineMetrics {
+            return FfiConverterTypeEmoteLineMetrics.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_strims_mobile_fn_method_emotehost_line(
+        it,
+        
+        FfiConverterFloat.lower(`size`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+
+    
+
+
+    
+    
+    /**
+     * @suppress
+     */
+    companion object
+    
+}
+
+
+
+// Put the implementation in an object so we don't pollute the top-level namespace
+internal object uniffiCallbackInterfaceEmoteHost {
+    internal object `wake`: UniffiCallbackInterfaceEmoteHostMethod0 {
+        override fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeEmoteHost.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`wake`(
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `glyph`: UniffiCallbackInterfaceEmoteHostMethod1 {
+        override fun callback(`uniffiHandle`: Long,`text`: RustBuffer.ByValue,`size`: Float,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeEmoteHost.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`glyph`(
+                    FfiConverterString.lift(`text`),
+                    FfiConverterFloat.lift(`size`),
+                )
+            }
+            val writeReturn = { value: EmoteGlyph? -> uniffiOutReturn.setValue(FfiConverterOptionalTypeEmoteGlyph.lower(value)) }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `line`: UniffiCallbackInterfaceEmoteHostMethod2 {
+        override fun callback(`uniffiHandle`: Long,`size`: Float,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeEmoteHost.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`line`(
+                    FfiConverterFloat.lift(`size`),
+                )
+            }
+            val writeReturn = { value: EmoteLineMetrics -> uniffiOutReturn.setValue(FfiConverterTypeEmoteLineMetrics.lower(value)) }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+
+    internal object uniffiFree: UniffiCallbackInterfaceFree {
+        override fun callback(handle: Long) {
+            FfiConverterTypeEmoteHost.handleMap.remove(handle)
+        }
+    }
+
+    internal object uniffiClone: UniffiCallbackInterfaceClone {
+        override fun callback(handle: Long): Long {
+            return FfiConverterTypeEmoteHost.handleMap.clone(handle)
+        }
+    }
+
+    internal var vtable = UniffiVTableCallbackInterfaceEmoteHost.UniffiByValue(
+        uniffiFree,
+        uniffiClone,
+        `wake`,
+        `glyph`,
+        `line`,
+    )
+
+    // Registers the foreign callback with the Rust side.
+    // This method is generated for each callback interface.
+    internal fun register(lib: UniffiLib) {
+        lib.uniffi_strims_mobile_fn_init_callback_vtable_emotehost(vtable)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeEmoteHost: FfiConverter<EmoteHost, Long> {
+    internal val handleMap = UniffiHandleMap<EmoteHost>()
+
+    override fun lower(value: EmoteHost): Long {
+        if (value is EmoteHostImpl) {
+             // Rust-implemented object.  Clone the handle and return it
+            return value.uniffiCloneHandle()
+         } else {
+            // Kotlin object, generate a new vtable handle and return that.
+            return handleMap.insert(value)
+         }
+    }
+
+    override fun lift(value: Long): EmoteHost {
+        if ((value and 1.toLong()) == 0.toLong()) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return EmoteHostImpl(UniffiWithHandle, value)
+        } else {
+            // Kotlin-generated handle, get the object from the handle map
+            return handleMap.remove(value)
+        }
+    }
+
+    override fun read(buf: ByteBuffer): EmoteHost {
+        return lift(buf.getLong())
+    }
+
+    override fun allocationSize(value: EmoteHost) = 8UL
+
+    override fun write(value: EmoteHost, buf: ByteBuffer) {
+        buf.putLong(lower(value))
+    }
+}
+
+
+// This template implements a class for working with a Rust struct via a handle
+// to the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque handle to the underlying Rust struct.
+//     Method calls need to read this handle from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its handle should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the handle, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the handle, but is interrupted
+//      before it can pass the handle over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read handle value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
+
+
+/**
+ * The emotes on the app's screen. Times are ns of any clock that only goes
+ * on.
+ */
+public interface EmoteStageInterface {
+    
+    /**
+     * Gives a room its next `chat.v1.AssetBundle`. Returns whether emotes
+     * that show take up another size for it, or none.
+     */
+    fun `apply`(`room`: kotlin.ULong, `bundle`: kotlin.ByteArray): kotlin.Boolean
+    
+    /**
+     * Closes a room and hides its lines.
+     */
+    fun `closeRoom`(`room`: kotlin.ULong)
+    
+    /**
+     * What `views` show, at `scale` px to a dp: every one on the screen, as
+     * nothing is drawn for the others.
+     */
+    fun `frame`(`now`: kotlin.Long, `scale`: kotlin.Float, `views`: List<kotlin.ULong>): EmoteFrames
+    
+    fun `hide`(`line`: kotlin.ULong)
+    
+    fun `openRoom`(): kotlin.ULong
+    
+    /**
+     * Shows the emotes among a line's elements, whose animations start `now`.
+     */
+    fun `show`(`now`: kotlin.Long, `room`: kotlin.ULong, `pieces`: List<EmotePiece>, `show`: EmoteShow): EmoteLine
+    
+    /**
+     * None if the view's room has no such emote: it shows as typed.
+     */
+    fun `size`(`view`: kotlin.ULong): EmoteSize?
+    
+    /**
+     * What [`EmoteStage::size`] would be of each of a room's emotes by itself.
+     */
+    fun `sizes`(`room`: kotlin.ULong, `names`: List<kotlin.String>): List<EmoteSize?>
+    
+    companion object
+}
+
+/**
+ * The emotes on the app's screen. Times are ns of any clock that only goes
+ * on.
+ */
+open class EmoteStage: Disposable, AutoCloseable, EmoteStageInterface
+{
+
+    @Suppress("UNUSED_PARAMETER")
+    /**
+     * @suppress
+     */
+    constructor(withHandle: UniffiWithHandle, handle: Long) {
+        this.handle = handle
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(handle))
+    }
+
+    /**
+     * @suppress
+     *
+     * This constructor can be used to instantiate a fake object. Only used for tests. Any
+     * attempt to actually use an object constructed this way will fail as there is no
+     * connected Rust object.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noHandle: NoHandle) {
+        this.handle = 0
+        this.cleanable = null
+    }
+    /**
+     * `draw_rate` is [`Limits::draw_rate`], none for its default.
+     */
+    constructor(`host`: EmoteHost, `drawRate`: kotlin.ULong?) :
+        this(UniffiWithHandle, 
+    uniffiRustCallWithError(NodeException) { _status ->
+    UniffiLib.uniffi_strims_mobile_fn_constructor_emotestage_new(
+    
+        
+        FfiConverterTypeEmoteHost.lower(`host`),
+        FfiConverterOptionalULong.lower(`drawRate`),_status)
+}
+    )
+
+    protected val handle: Long
+    protected val cleanable: UniffiCleaner.Cleanable?
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
+    override fun destroy() {
+        // Only allow a single call to this method.
+        // TODO: maybe we should log a warning if called more than once?
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithHandle(block: (handle: Long) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the handle being freed concurrently.
+        try {
+            return block(this.uniffiCloneHandle())
+        } finally {
+            // This decrement always matches the increment we performed above.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
+    private class UniffiCleanAction(private val handle: Long) : Runnable {
+        override fun run() {
+            if (handle == 0.toLong()) {
+                // Fake object created with `NoHandle`, don't try to free.
+                return;
+            }
+            uniffiRustCall { status ->
+                UniffiLib.uniffi_strims_mobile_fn_free_emotestage(handle, status)
+            }
+        }
+    }
+
+    /**
+     * @suppress
+     */
+    fun uniffiCloneHandle(): Long {
+        if (handle == 0.toLong()) {
+            throw InternalException("uniffiCloneHandle() called on NoHandle object");
+        }
+        return uniffiRustCall() { status ->
+            UniffiLib.uniffi_strims_mobile_fn_clone_emotestage(handle, status).also {
+                // Use a reachability fence to ensure this object isn't finalized while `handle` is
+                // "in-flight" to the Rust side of things.  Otherwise, it's possible that the GC could
+                // finalize this object and free the handle before Rust can clone it.
+                java.lang.ref.Reference.reachabilityFence(this)
+            }
+        }
+    }
+
+    
+    /**
+     * Gives a room its next `chat.v1.AssetBundle`. Returns whether emotes
+     * that show take up another size for it, or none.
+     */override fun `apply`(`room`: kotlin.ULong, `bundle`: kotlin.ByteArray): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_strims_mobile_fn_method_emotestage_apply(
+        it,
+        
+        FfiConverterULong.lower(`room`),
+        FfiConverterByteArray.lower(`bundle`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Closes a room and hides its lines.
+     */override fun `closeRoom`(`room`: kotlin.ULong)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_strims_mobile_fn_method_emotestage_close_room(
+        it,
+        
+        FfiConverterULong.lower(`room`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * What `views` show, at `scale` px to a dp: every one on the screen, as
+     * nothing is drawn for the others.
+     */override fun `frame`(`now`: kotlin.Long, `scale`: kotlin.Float, `views`: List<kotlin.ULong>): EmoteFrames {
+            return FfiConverterTypeEmoteFrames.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_strims_mobile_fn_method_emotestage_frame(
+        it,
+        
+        FfiConverterLong.lower(`now`),
+        FfiConverterFloat.lower(`scale`),
+        FfiConverterSequenceULong.lower(`views`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `hide`(`line`: kotlin.ULong)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_strims_mobile_fn_method_emotestage_hide(
+        it,
+        
+        FfiConverterULong.lower(`line`),_status)
+}
+    }
+    
+    
+
+    override fun `openRoom`(): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_strims_mobile_fn_method_emotestage_open_room(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Shows the emotes among a line's elements, whose animations start `now`.
+     */override fun `show`(`now`: kotlin.Long, `room`: kotlin.ULong, `pieces`: List<EmotePiece>, `show`: EmoteShow): EmoteLine {
+            return FfiConverterTypeEmoteLine.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_strims_mobile_fn_method_emotestage_show(
+        it,
+        
+        FfiConverterLong.lower(`now`),
+        FfiConverterULong.lower(`room`),
+        FfiConverterSequenceTypeEmotePiece.lower(`pieces`),
+        FfiConverterTypeEmoteShow.lower(`show`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * None if the view's room has no such emote: it shows as typed.
+     */override fun `size`(`view`: kotlin.ULong): EmoteSize? {
+            return FfiConverterOptionalTypeEmoteSize.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_strims_mobile_fn_method_emotestage_size(
+        it,
+        
+        FfiConverterULong.lower(`view`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * What [`EmoteStage::size`] would be of each of a room's emotes by itself.
+     */override fun `sizes`(`room`: kotlin.ULong, `names`: List<kotlin.String>): List<EmoteSize?> {
+            return FfiConverterSequenceOptionalTypeEmoteSize.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_strims_mobile_fn_method_emotestage_sizes(
+        it,
+        
+        FfiConverterULong.lower(`room`),
+        FfiConverterSequenceString.lower(`names`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+
+    
+
+
+    
+    
+    /**
+     * @suppress
+     */
+    companion object
+    
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeEmoteStage: FfiConverter<EmoteStage, Long> {
+    override fun lower(value: EmoteStage): Long {
+        return value.uniffiCloneHandle()
+    }
+
+    override fun lift(value: Long): EmoteStage {
+        return EmoteStage(UniffiWithHandle, value)
+    }
+
+    override fun read(buf: ByteBuffer): EmoteStage {
+        return lift(buf.getLong())
+    }
+
+    override fun allocationSize(value: EmoteStage) = 8UL
+
+    override fun write(value: EmoteStage, buf: ByteBuffer) {
+        buf.putLong(lower(value))
     }
 }
 
@@ -2292,6 +3330,583 @@ public object FfiConverterTypeNodeConnection: FfiConverter<NodeConnection, Long>
 
 
 
+data class EmoteFrame (
+    var `view`: kotlin.ULong
+    , 
+    /**
+     * Bottom first.
+     */
+    var `layers`: List<EmoteLayer>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeEmoteFrame: FfiConverterRustBuffer<EmoteFrame> {
+    override fun read(buf: ByteBuffer): EmoteFrame {
+        return EmoteFrame(
+            FfiConverterULong.read(buf),
+            FfiConverterSequenceTypeEmoteLayer.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: EmoteFrame) = (
+            FfiConverterULong.allocationSize(value.`view`) +
+            FfiConverterSequenceTypeEmoteLayer.allocationSize(value.`layers`)
+    )
+
+    override fun write(value: EmoteFrame, buf: ByteBuffer) {
+            FfiConverterULong.write(value.`view`, buf)
+            FfiConverterSequenceTypeEmoteLayer.write(value.`layers`, buf)
+    }
+}
+
+
+
+data class EmoteFrames (
+    var `frames`: List<EmoteFrame>
+    , 
+    /**
+     * Those of the layers' that weren't in earlier frames.
+     */
+    var `textures`: List<EmoteTexture>
+    , 
+    /**
+     * The textures that no frame will have again.
+     */
+    var `freed`: List<kotlin.ULong>
+    , 
+    /**
+     * When the views next change by themselves, in ns.
+     */
+    var `next`: kotlin.Long?
+    , 
+    /**
+     * Whether pictures are still missing.
+     */
+    var `late`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeEmoteFrames: FfiConverterRustBuffer<EmoteFrames> {
+    override fun read(buf: ByteBuffer): EmoteFrames {
+        return EmoteFrames(
+            FfiConverterSequenceTypeEmoteFrame.read(buf),
+            FfiConverterSequenceTypeEmoteTexture.read(buf),
+            FfiConverterSequenceULong.read(buf),
+            FfiConverterOptionalLong.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: EmoteFrames) = (
+            FfiConverterSequenceTypeEmoteFrame.allocationSize(value.`frames`) +
+            FfiConverterSequenceTypeEmoteTexture.allocationSize(value.`textures`) +
+            FfiConverterSequenceULong.allocationSize(value.`freed`) +
+            FfiConverterOptionalLong.allocationSize(value.`next`) +
+            FfiConverterBoolean.allocationSize(value.`late`)
+    )
+
+    override fun write(value: EmoteFrames, buf: ByteBuffer) {
+            FfiConverterSequenceTypeEmoteFrame.write(value.`frames`, buf)
+            FfiConverterSequenceTypeEmoteTexture.write(value.`textures`, buf)
+            FfiConverterSequenceULong.write(value.`freed`, buf)
+            FfiConverterOptionalLong.write(value.`next`, buf)
+            FfiConverterBoolean.write(value.`late`, buf)
+    }
+}
+
+
+
+/**
+ * Text drawn, in px from where its baseline starts.
+ */
+data class EmoteGlyph (
+    var `width`: kotlin.UInt
+    , 
+    var `height`: kotlin.UInt
+    , 
+    /**
+     * 8-bit premultiplied RGBA.
+     */
+    var `pixels`: kotlin.ByteArray
+    , 
+    /**
+     * Its left edge, rightwards.
+     */
+    var `left`: kotlin.Float
+    , 
+    /**
+     * Its top edge, upwards.
+     */
+    var `top`: kotlin.Float
+    , 
+    var `advance`: kotlin.Float
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeEmoteGlyph: FfiConverterRustBuffer<EmoteGlyph> {
+    override fun read(buf: ByteBuffer): EmoteGlyph {
+        return EmoteGlyph(
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterByteArray.read(buf),
+            FfiConverterFloat.read(buf),
+            FfiConverterFloat.read(buf),
+            FfiConverterFloat.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: EmoteGlyph) = (
+            FfiConverterUInt.allocationSize(value.`width`) +
+            FfiConverterUInt.allocationSize(value.`height`) +
+            FfiConverterByteArray.allocationSize(value.`pixels`) +
+            FfiConverterFloat.allocationSize(value.`left`) +
+            FfiConverterFloat.allocationSize(value.`top`) +
+            FfiConverterFloat.allocationSize(value.`advance`)
+    )
+
+    override fun write(value: EmoteGlyph, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`width`, buf)
+            FfiConverterUInt.write(value.`height`, buf)
+            FfiConverterByteArray.write(value.`pixels`, buf)
+            FfiConverterFloat.write(value.`left`, buf)
+            FfiConverterFloat.write(value.`top`, buf)
+            FfiConverterFloat.write(value.`advance`, buf)
+    }
+}
+
+
+
+data class EmoteLayer (
+    var `texture`: kotlin.ULong
+    , 
+    /**
+     * From the texture's pixels to px from the view's corner: x is
+     * `a * x + c * y + e` and y is `b * x + d * y + f`.
+     */
+    var `a`: kotlin.Float
+    , 
+    var `b`: kotlin.Float
+    , 
+    var `c`: kotlin.Float
+    , 
+    var `d`: kotlin.Float
+    , 
+    var `e`: kotlin.Float
+    , 
+    var `f`: kotlin.Float
+    , 
+    var `opacity`: kotlin.Float
+    , 
+    /**
+     * The convex polygon it shows within, each corner's x and y in turn;
+     * everywhere if none.
+     */
+    var `clip`: List<kotlin.Float>?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeEmoteLayer: FfiConverterRustBuffer<EmoteLayer> {
+    override fun read(buf: ByteBuffer): EmoteLayer {
+        return EmoteLayer(
+            FfiConverterULong.read(buf),
+            FfiConverterFloat.read(buf),
+            FfiConverterFloat.read(buf),
+            FfiConverterFloat.read(buf),
+            FfiConverterFloat.read(buf),
+            FfiConverterFloat.read(buf),
+            FfiConverterFloat.read(buf),
+            FfiConverterFloat.read(buf),
+            FfiConverterOptionalSequenceFloat.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: EmoteLayer) = (
+            FfiConverterULong.allocationSize(value.`texture`) +
+            FfiConverterFloat.allocationSize(value.`a`) +
+            FfiConverterFloat.allocationSize(value.`b`) +
+            FfiConverterFloat.allocationSize(value.`c`) +
+            FfiConverterFloat.allocationSize(value.`d`) +
+            FfiConverterFloat.allocationSize(value.`e`) +
+            FfiConverterFloat.allocationSize(value.`f`) +
+            FfiConverterFloat.allocationSize(value.`opacity`) +
+            FfiConverterOptionalSequenceFloat.allocationSize(value.`clip`)
+    )
+
+    override fun write(value: EmoteLayer, buf: ByteBuffer) {
+            FfiConverterULong.write(value.`texture`, buf)
+            FfiConverterFloat.write(value.`a`, buf)
+            FfiConverterFloat.write(value.`b`, buf)
+            FfiConverterFloat.write(value.`c`, buf)
+            FfiConverterFloat.write(value.`d`, buf)
+            FfiConverterFloat.write(value.`e`, buf)
+            FfiConverterFloat.write(value.`f`, buf)
+            FfiConverterFloat.write(value.`opacity`, buf)
+            FfiConverterOptionalSequenceFloat.write(value.`clip`, buf)
+    }
+}
+
+
+
+data class EmoteLine (
+    var `id`: kotlin.ULong
+    , 
+    /**
+     * For each piece, if it's an emote.
+     */
+    var `views`: List<kotlin.ULong?>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeEmoteLine: FfiConverterRustBuffer<EmoteLine> {
+    override fun read(buf: ByteBuffer): EmoteLine {
+        return EmoteLine(
+            FfiConverterULong.read(buf),
+            FfiConverterSequenceOptionalULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: EmoteLine) = (
+            FfiConverterULong.allocationSize(value.`id`) +
+            FfiConverterSequenceOptionalULong.allocationSize(value.`views`)
+    )
+
+    override fun write(value: EmoteLine, buf: ByteBuffer) {
+            FfiConverterULong.write(value.`id`, buf)
+            FfiConverterSequenceOptionalULong.write(value.`views`, buf)
+    }
+}
+
+
+
+data class EmoteLineMetrics (
+    /**
+     * Both from the baseline, and positive.
+     */
+    var `ascent`: kotlin.Float
+    , 
+    var `descent`: kotlin.Float
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeEmoteLineMetrics: FfiConverterRustBuffer<EmoteLineMetrics> {
+    override fun read(buf: ByteBuffer): EmoteLineMetrics {
+        return EmoteLineMetrics(
+            FfiConverterFloat.read(buf),
+            FfiConverterFloat.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: EmoteLineMetrics) = (
+            FfiConverterFloat.allocationSize(value.`ascent`) +
+            FfiConverterFloat.allocationSize(value.`descent`)
+    )
+
+    override fun write(value: EmoteLineMetrics, buf: ByteBuffer) {
+            FfiConverterFloat.write(value.`ascent`, buf)
+            FfiConverterFloat.write(value.`descent`, buf)
+    }
+}
+
+
+
+data class EmoteShow (
+    var `animateForever`: kotlin.Boolean
+    , 
+    /**
+     * Whether typed modifiers count.
+     */
+    var `modifiers`: kotlin.Boolean
+    , 
+    /**
+     * Without it, emotes stay as they are when they appear.
+     */
+    var `motion`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeEmoteShow: FfiConverterRustBuffer<EmoteShow> {
+    override fun read(buf: ByteBuffer): EmoteShow {
+        return EmoteShow(
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: EmoteShow) = (
+            FfiConverterBoolean.allocationSize(value.`animateForever`) +
+            FfiConverterBoolean.allocationSize(value.`modifiers`) +
+            FfiConverterBoolean.allocationSize(value.`motion`)
+    )
+
+    override fun write(value: EmoteShow, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`animateForever`, buf)
+            FfiConverterBoolean.write(value.`modifiers`, buf)
+            FfiConverterBoolean.write(value.`motion`, buf)
+    }
+}
+
+
+
+/**
+ * The room an emote takes up in its line with its margins, in dp.
+ */
+data class EmoteSize (
+    var `width`: kotlin.Float
+    , 
+    var `height`: kotlin.Float
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeEmoteSize: FfiConverterRustBuffer<EmoteSize> {
+    override fun read(buf: ByteBuffer): EmoteSize {
+        return EmoteSize(
+            FfiConverterFloat.read(buf),
+            FfiConverterFloat.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: EmoteSize) = (
+            FfiConverterFloat.allocationSize(value.`width`) +
+            FfiConverterFloat.allocationSize(value.`height`)
+    )
+
+    override fun write(value: EmoteSize, buf: ByteBuffer) {
+            FfiConverterFloat.write(value.`width`, buf)
+            FfiConverterFloat.write(value.`height`, buf)
+    }
+}
+
+
+
+/**
+ * Premultiplied 8-bit RGBA, rows top to bottom without padding.
+ */
+data class EmoteTexture (
+    var `id`: kotlin.ULong
+    , 
+    var `width`: kotlin.UInt
+    , 
+    var `height`: kotlin.UInt
+    , 
+    /**
+     * Where its pixels are until the next [`EmoteStage::frame`] or the
+     * stage's end.
+     */
+    var `address`: kotlin.ULong
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeEmoteTexture: FfiConverterRustBuffer<EmoteTexture> {
+    override fun read(buf: ByteBuffer): EmoteTexture {
+        return EmoteTexture(
+            FfiConverterULong.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: EmoteTexture) = (
+            FfiConverterULong.allocationSize(value.`id`) +
+            FfiConverterUInt.allocationSize(value.`width`) +
+            FfiConverterUInt.allocationSize(value.`height`) +
+            FfiConverterULong.allocationSize(value.`address`)
+    )
+
+    override fun write(value: EmoteTexture, buf: ByteBuffer) {
+            FfiConverterULong.write(value.`id`, buf)
+            FfiConverterUInt.write(value.`width`, buf)
+            FfiConverterUInt.write(value.`height`, buf)
+            FfiConverterULong.write(value.`address`, buf)
+    }
+}
+
+
+
+/**
+ * One of the elements beside each other in a line; text isn't told of.
+ */
+sealed class EmotePiece {
+    
+    data class Emote(
+        val `name`: kotlin.String, 
+        val `modifiers`: List<kotlin.String>) : EmotePiece()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * By its classes on the web.
+     */
+    data class Element(
+        val `classes`: List<kotlin.String>) : EmotePiece()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeEmotePiece : FfiConverterRustBuffer<EmotePiece>{
+    override fun read(buf: ByteBuffer): EmotePiece {
+        return when(buf.getInt()) {
+            1 -> EmotePiece.Emote(
+                FfiConverterString.read(buf),
+                FfiConverterSequenceString.read(buf),
+                )
+            2 -> EmotePiece.Element(
+                FfiConverterSequenceString.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: EmotePiece): ULong = when(value) {
+        is EmotePiece.Emote -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`name`)
+                + FfiConverterSequenceString.allocationSize(value.`modifiers`)
+            )
+        }
+        is EmotePiece.Element -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterSequenceString.allocationSize(value.`classes`)
+            )
+        }
+    }
+
+    override fun write(value: EmotePiece, buf: ByteBuffer) {
+        when(value) {
+            is EmotePiece.Emote -> {
+                buf.putInt(1)
+                FfiConverterString.write(value.`name`, buf)
+                FfiConverterSequenceString.write(value.`modifiers`, buf)
+                Unit
+            }
+            is EmotePiece.Element -> {
+                buf.putInt(2)
+                FfiConverterSequenceString.write(value.`classes`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
 
 enum class LogLevel {
     
@@ -2428,6 +4043,38 @@ public object FfiConverterOptionalULong: FfiConverterRustBuffer<kotlin.ULong?> {
 /**
  * @suppress
  */
+public object FfiConverterOptionalLong: FfiConverterRustBuffer<kotlin.Long?> {
+    override fun read(buf: ByteBuffer): kotlin.Long? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterLong.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.Long?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterLong.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.Long?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterLong.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalByteArray: FfiConverterRustBuffer<kotlin.ByteArray?> {
     override fun read(buf: ByteBuffer): kotlin.ByteArray? {
         if (buf.get().toInt() == 0) {
@@ -2450,6 +4097,354 @@ public object FfiConverterOptionalByteArray: FfiConverterRustBuffer<kotlin.ByteA
         } else {
             buf.put(1)
             FfiConverterByteArray.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeEmoteGlyph: FfiConverterRustBuffer<EmoteGlyph?> {
+    override fun read(buf: ByteBuffer): EmoteGlyph? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeEmoteGlyph.read(buf)
+    }
+
+    override fun allocationSize(value: EmoteGlyph?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeEmoteGlyph.allocationSize(value)
+        }
+    }
+
+    override fun write(value: EmoteGlyph?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeEmoteGlyph.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeEmoteSize: FfiConverterRustBuffer<EmoteSize?> {
+    override fun read(buf: ByteBuffer): EmoteSize? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeEmoteSize.read(buf)
+    }
+
+    override fun allocationSize(value: EmoteSize?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeEmoteSize.allocationSize(value)
+        }
+    }
+
+    override fun write(value: EmoteSize?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeEmoteSize.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalSequenceFloat: FfiConverterRustBuffer<List<kotlin.Float>?> {
+    override fun read(buf: ByteBuffer): List<kotlin.Float>? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterSequenceFloat.read(buf)
+    }
+
+    override fun allocationSize(value: List<kotlin.Float>?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterSequenceFloat.allocationSize(value)
+        }
+    }
+
+    override fun write(value: List<kotlin.Float>?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterSequenceFloat.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceULong: FfiConverterRustBuffer<List<kotlin.ULong>> {
+    override fun read(buf: ByteBuffer): List<kotlin.ULong> {
+        val len = buf.getInt()
+        return List<kotlin.ULong>(len) {
+            FfiConverterULong.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<kotlin.ULong>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterULong.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<kotlin.ULong>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterULong.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceFloat: FfiConverterRustBuffer<List<kotlin.Float>> {
+    override fun read(buf: ByteBuffer): List<kotlin.Float> {
+        val len = buf.getInt()
+        return List<kotlin.Float>(len) {
+            FfiConverterFloat.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<kotlin.Float>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterFloat.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<kotlin.Float>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterFloat.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.String>> {
+    override fun read(buf: ByteBuffer): List<kotlin.String> {
+        val len = buf.getInt()
+        return List<kotlin.String>(len) {
+            FfiConverterString.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<kotlin.String>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterString.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<kotlin.String>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterString.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeEmoteFrame: FfiConverterRustBuffer<List<EmoteFrame>> {
+    override fun read(buf: ByteBuffer): List<EmoteFrame> {
+        val len = buf.getInt()
+        return List<EmoteFrame>(len) {
+            FfiConverterTypeEmoteFrame.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<EmoteFrame>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeEmoteFrame.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<EmoteFrame>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeEmoteFrame.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeEmoteLayer: FfiConverterRustBuffer<List<EmoteLayer>> {
+    override fun read(buf: ByteBuffer): List<EmoteLayer> {
+        val len = buf.getInt()
+        return List<EmoteLayer>(len) {
+            FfiConverterTypeEmoteLayer.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<EmoteLayer>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeEmoteLayer.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<EmoteLayer>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeEmoteLayer.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeEmoteTexture: FfiConverterRustBuffer<List<EmoteTexture>> {
+    override fun read(buf: ByteBuffer): List<EmoteTexture> {
+        val len = buf.getInt()
+        return List<EmoteTexture>(len) {
+            FfiConverterTypeEmoteTexture.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<EmoteTexture>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeEmoteTexture.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<EmoteTexture>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeEmoteTexture.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeEmotePiece: FfiConverterRustBuffer<List<EmotePiece>> {
+    override fun read(buf: ByteBuffer): List<EmotePiece> {
+        val len = buf.getInt()
+        return List<EmotePiece>(len) {
+            FfiConverterTypeEmotePiece.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<EmotePiece>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeEmotePiece.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<EmotePiece>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeEmotePiece.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceOptionalULong: FfiConverterRustBuffer<List<kotlin.ULong?>> {
+    override fun read(buf: ByteBuffer): List<kotlin.ULong?> {
+        val len = buf.getInt()
+        return List<kotlin.ULong?>(len) {
+            FfiConverterOptionalULong.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<kotlin.ULong?>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterOptionalULong.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<kotlin.ULong?>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterOptionalULong.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceOptionalTypeEmoteSize: FfiConverterRustBuffer<List<EmoteSize?>> {
+    override fun read(buf: ByteBuffer): List<EmoteSize?> {
+        val len = buf.getInt()
+        return List<EmoteSize?>(len) {
+            FfiConverterOptionalTypeEmoteSize.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<EmoteSize?>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterOptionalTypeEmoteSize.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<EmoteSize?>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterOptionalTypeEmoteSize.write(it, buf)
         }
     }
 }
