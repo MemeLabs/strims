@@ -91,7 +91,8 @@ pub struct Show {
     pub animate_forever: bool,
     /// Whether typed modifiers count; an emote's own always do.
     pub modifiers: bool,
-    /// Without it, each emote stays as it is when it appears.
+    /// Without it, emotes show as their styles have them without animations,
+    /// under the pointer too.
     pub motion: bool,
 }
 
@@ -131,6 +132,7 @@ struct Look {
     modifiers: Vec<u64>,
     animate_forever: bool,
     hover: bool,
+    still: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -168,7 +170,6 @@ struct Script {
 struct View {
     line: LineId,
     since: Duration,
-    motion: bool,
     /// None if its room has no such emote.
     key: Option<Key>,
     spots: Spots,
@@ -347,7 +348,6 @@ impl Stage {
             let state = View {
                 line: id,
                 since: now,
-                motion: show.motion,
                 key: None,
                 spots: Spots::default(),
                 spent: self.turn,
@@ -527,7 +527,7 @@ impl Stage {
     /// being drawn come on top, whenever they're done.
     pub fn next_change(&self, now: Duration) -> Option<Duration> {
         let views = self.shown.iter().filter_map(|id| self.views.get(id));
-        let changes = views.filter(|v| v.motion).filter_map(|view| {
+        let changes = views.filter_map(|view| {
             let shared = self.emotes.get(view.key.as_ref()?)?;
             let next = shared.emote.next_change(view.time(now))?;
             Some(view.since + next)
@@ -658,10 +658,7 @@ impl Stage {
 impl View {
     /// How long it has been showing.
     fn time(&self, now: Duration) -> Duration {
-        match self.motion {
-            true => (now - self.since).max(Duration::ZERO),
-            false => Duration::ZERO,
-        }
+        (now - self.since).max(Duration::ZERO)
     }
 }
 
@@ -698,7 +695,8 @@ impl Actor {
                 emote: found.stamp,
                 modifiers: found.stamps,
                 animate_forever: script.show.animate_forever,
-                hover: view.is_some() && view == script.hovered,
+                hover: script.show.motion && view.is_some() && view == script.hovered,
+                still: !script.show.motion,
             },
             name: found.name.to_owned(),
             images: found.images.to_vec(),
@@ -740,6 +738,7 @@ impl Lead {
         Options {
             animate_forever: self.look.animate_forever,
             hover: self.look.hover,
+            still: self.look.still,
             redraw_interval,
         }
     }

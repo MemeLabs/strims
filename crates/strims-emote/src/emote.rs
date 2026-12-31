@@ -144,6 +144,9 @@ pub struct Options {
     pub animate_forever: bool,
     /// Whether the pointer is over it.
     pub hover: bool,
+    /// Whether nothing moves: it shows as its styles have it without their
+    /// animations, and its images' first frames.
+    pub still: bool,
     /// The least time between two versions of a picture whose pixels change,
     /// which costs far more than moving it.
     pub redraw_interval: Duration,
@@ -285,6 +288,7 @@ pub struct Emote {
     /// Outermost first; the last is the emote.
     nodes: Vec<Styled>,
     layout: Layout,
+    still: bool,
     redraw_interval: Duration,
     cache: Cache,
 }
@@ -460,7 +464,13 @@ impl Emote {
             );
             let before = compute(&sheets, n, Part::Before, Some(&own), &[]);
             let after = compute(&sheets, n, Part::After, Some(&own), &[]);
-            nodes.push(Styled { own, before, after });
+            let mut node = Styled { own, before, after };
+            if options.still {
+                for part in [&mut node.own, &mut node.before, &mut node.after] {
+                    part.animations.clear();
+                }
+            }
+            nodes.push(node);
         }
 
         let placed = layout(nodes.iter().map(|n| &n.own.style));
@@ -484,6 +494,7 @@ impl Emote {
             id: crate::image::next_id(),
             nodes,
             layout,
+            still: options.still,
             redraw_interval: options.redraw_interval,
             cache: Cache::default(),
         })
@@ -551,7 +562,7 @@ impl Emote {
         if !(0.05..=16.0).contains(&scale) {
             return None;
         }
-        let t = ms(time);
+        let t = if self.still { 0.0 } else { ms(time) };
         let coarse = self.coarse(t);
         let nodes: Vec<Node> = self
             .nodes
@@ -608,6 +619,9 @@ impl Emote {
     /// When the layers may next differ from those at `time`: `time` itself if
     /// they change all the time, none if they never will.
     pub fn next_change(&self, time: Duration) -> Option<Duration> {
+        if self.still {
+            return None;
+        }
         let (t, coarse) = (ms(time), self.coarse(ms(time)));
         let every = ms(self.redraw_interval);
         let next = |c: &Computed| {

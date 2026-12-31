@@ -113,7 +113,13 @@ const SPRITE: Sprite = Sprite {
 const FOREVER: Options = Options {
     animate_forever: true,
     hover: false,
+    still: false,
     redraw_interval: Duration::from_nanos(0),
+};
+
+const STILL: Options = Options {
+    still: true,
+    ..FOREVER
 };
 
 fn still(modifiers: &str, options: Options) -> Emote {
@@ -561,6 +567,50 @@ fn a_finished_emote_rests() {
         shot(sprite("", Options::default()), 5000).data(),
         shot(sprite("", FOREVER), 110).data()
     );
+}
+
+#[test]
+fn a_still_emote_shows_and_never_changes() {
+    let shot = |emote: &mut Emote, t| flatten(&at(emote, t), 0.0, 0.0, 200, 80).unwrap();
+    for name in SHEETS.iter().map(|s| s.name.as_str()).chain([""]) {
+        for mut emote in [still(name, STILL), sprite(name, STILL)] {
+            assert_eq!(emote.next_change(Duration::ZERO), None, "{name}");
+            let first = shot(&mut emote, 0);
+            let seen = first.data().as_chunks::<4>().0.iter();
+            assert!(seen.filter(|p| p[3] > 0).count() > 100, "{name}");
+            assert_eq!(shot(&mut emote, 1234).data(), first.data(), "{name}");
+        }
+    }
+    // As its styles have it, a sprite resting on the frame it names.
+    let plain = shot(&mut still("", STILL), 0);
+    assert_eq!(shot(&mut still("spin", STILL), 0).data(), plain.data());
+    assert_eq!(
+        shot(&mut sprite("", STILL), 0).data(),
+        shot(&mut sprite("", Options::default()), 5000).data()
+    );
+}
+
+#[test]
+fn an_animated_image_rests_on_its_first_frame() {
+    let color = |c: u8| Image::from_rgba(1, 1, vec![c, 0, 0, 255]).unwrap();
+    let frame = Duration::from_millis(100);
+    let moving = Image::animated(&[(color(200), frame), (color(90), frame)], None).unwrap();
+    let source = Source {
+        name: "Gif",
+        images: vec![(moving, 1.0)],
+        sprite: None,
+    };
+    let mut emote = Emote::new(source, &[], STILL, Neighbors::default()).unwrap();
+    assert_eq!(emote.next_change(Duration::ZERO), None);
+    let shot = flatten(&at(&mut emote, 150), 0.0, 0.0, 10, 4).unwrap();
+    assert!(
+        shot.data()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| p[0] == 200 || p[3] == 0)
+    );
+    assert!(shot.data().contains(&200));
 }
 
 #[test]
