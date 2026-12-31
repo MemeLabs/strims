@@ -9,28 +9,24 @@
 //! Ctrl+Enter sends.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::BTreeMap;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use adw::prelude::*;
 use gtk::{gdk, glib};
-use strims_proto::chat::v1::emote_effect::Effect;
-use strims_proto::chat::v1::{Emote, EmoteScale};
+use strims_proto::chat::v1::Emote;
 
 use super::emoji::{self, Emoji, TONES};
 use super::prefs;
 use crate::chat::Assets;
 use crate::store::Store;
-use crate::ui::emotes::Emotes;
+use crate::ui::emotes::{EmotePicture, Room};
 use crate::ui::{self, Ctx};
 
 const SIZE: (i32, i32) = (350, 420);
 /// How soon the second click of a double click comes.
 const DOUBLE_CLICK: Duration = Duration::from_millis(200);
-/// How long pictures are drawn at a time, in microseconds, and the pause after.
-const DRAWING: i64 = 20_000;
-const PAUSE: Duration = Duration::from_millis(4);
 /// The rows' width, and the heights of each kind.
 const WIDTH: i32 = 288;
 const HEADING: i32 = 30;
@@ -94,11 +90,15 @@ struct Section {
     row: usize,
 }
 
+fn owned((assets, room): (&Store<Assets>, &Room)) -> (Store<Assets>, Room) {
+    (assets.clone(), room.clone())
+}
+
 /// A button that opens the menu: a room's emotes, if it is for a room, and
 /// the emoji.
 pub fn button(
     ctx: &Ctx,
-    room: Option<&Store<Assets>>,
+    room: Option<(&Store<Assets>, &Room)>,
     pick: impl Fn(Pick) + 'static,
 ) -> gtk::MenuButton {
     // The button is at the pane's edge.
@@ -122,11 +122,16 @@ pub fn button(
     let menu = Rc::new(RefCell::new(None::<Menu>));
     let pick: Rc<dyn Fn(Pick)> = Rc::new(pick);
     button.set_create_popup_func({
-        let (ctx, room, menu) = (ctx.clone(), room.cloned(), menu.clone());
+        let (ctx, room, menu) = (ctx.clone(), room.map(owned), menu.clone());
         let popover = popover.downgrade();
         move |_| {
             if let Some(popover) = popover.upgrade() {
-                let new = Menu::new(&ctx, room.as_ref(), &popover, pick.clone());
+                let new = Menu::new(
+                    &ctx,
+                    room.as_ref().map(|(a, r)| (a, r)),
+                    &popover,
+                    pick.clone(),
+                );
                 menu.replace(Some(new));
             }
         }
@@ -153,14 +158,9 @@ struct Menu(Rc<Inner>);
 
 struct Inner {
     ctx: Ctx,
-    room: Option<Store<Assets>>,
+    room: Option<(Store<Assets>, Room)>,
     pick: Rc<dyn Fn(Pick)>,
     popover: glib::WeakRef<gtk::Popover>,
-    emotes: Emotes,
-    /// The emotes whose pictures `emotes` has, and the places of others.
-    decoded: RefCell<BTreeSet<u64>>,
-    undrawn: RefCell<VecDeque<(glib::WeakRef<adw::Bin>, Rc<Emote>)>>,
-    drawing: Cell<bool>,
     search: gtk::SearchEntry,
     tone_button: gtk::ToggleButton,
     tone_label: gtk::Label,
@@ -184,7 +184,7 @@ struct Inner {
 impl Menu {
     fn new(
         ctx: &Ctx,
-        room: Option<&Store<Assets>>,
+        room: Option<(&Store<Assets>, &Room)>,
         popover: &gtk::Popover,
         pick: Rc<dyn Fn(Pick)>,
     ) -> Menu {
@@ -246,13 +246,9 @@ impl Menu {
 
         let menu = Menu(Rc::new(Inner {
             ctx: ctx.clone(),
-            room: room.cloned(),
+            room: room.map(owned),
             pick,
             popover: popover.downgrade(),
-            emotes: Emotes::default(),
-            decoded: RefCell::default(),
-            undrawn: RefCell::default(),
-            drawing: Cell::new(false),
             search,
             tone_button,
             tone_label,
@@ -343,12 +339,8 @@ impl Menu {
         adjustment.connect_value_changed(move |_| place());
 
         // A room's new emotes, or a tone, picked here or on another device.
-        if let Some(room) = &inner.room {
-            let refill = self.with(|m| {
-                m.0.emotes.clear();
-                m.0.decoded.take();
-                m.fill();
-            });
+        if let Some((room, _)) = &inner.room {
+            let refill = self.with(Menu::fill);
             let refill = Rc::new(refill);
             let first = Cell::new(true);
             room.watch(content, move |_| {
@@ -494,7 +486,7 @@ impl Menu {
             y += height;
             rows.len() - 1
         };
-        if let Some(room) = &inner.room {
+        if let Some((room, _)) = &inner.room {
             let assets = room.get();
             let emotes: Vec<(Item, i32)> = assets
                 .sorted()
@@ -545,37 +537,10 @@ impl Menu {
 
     /// An emote's width in its row: its picture's, `EMOJI` high at most.
     fn emote_width(&self, e: &Emote) -> i32 {
-        let scale = |s: EmoteScale| match s {
-            EmoteScale::EmoteScale1x => 1,
-            EmoteScale::EmoteScale2x => 2,
-            EmoteScale::EmoteScale4x => 4,
-        };
-        let frames = e.effects.iter().find_map(|e| match &e.effect {
-            Some(Effect::SpriteAnimation(a)) => Some(a.frame_count.max(1)),
-            _ => None,
-        });
-        let said = e
-            .images
-            .iter()
-            .max_by_key(|i| scale(i.scale()))
-            .filter(|i| i.width > 0 && i.height > 0)
-            .map(|i| {
-                let (w, h) = (i.width / frames.unwrap_or(1), i.height);
-                (w / scale(i.scale()), h / scale(i.scale()))
-            });
-        let (w, h) = match said {
-            Some((w, h)) => (f64::from(w), f64::from(h)),
-            // Some don't say.
-            None => self.0.emotes.get(e, true).map_or((64.0, 16.0), |s| {
-                (
-                    f64::from(s.intrinsic_width()),
-                    f64::from(s.intrinsic_height()),
-                )
-            }),
-        };
-        let shrink = (f64::from(EMOJI) / h.max(1.0)).min(1.0);
-        #[allow(clippy::cast_possible_truncation)]
-        let w = (w * shrink).ceil().min(f64::from(WIDTH - PADDING)) as i32;
+        let room = self.0.room.as_ref();
+        let fit = room.and_then(|(_, room)| EmotePicture::fit(room, &e.name, EMOJI));
+        // One without a picture is its name.
+        let w = fit.map_or(64, |((w, _), _)| w).min(WIDTH - PADDING);
         w.max(EMOJI - PADDING) + PADDING
     }
 
@@ -706,17 +671,12 @@ impl Menu {
     fn face(&self, item: &Item) -> gtk::Widget {
         match item {
             Item::Emote(e) => {
-                let face = adw::Bin::new();
-                if self.0.decoded.borrow().contains(&e.id) {
-                    self.draw_emote(&face, e);
-                } else {
-                    self.0
-                        .undrawn
-                        .borrow_mut()
-                        .push_back((face.downgrade(), e.clone()));
-                    self.queue_draw();
+                let room = self.0.room.as_ref();
+                let picture = room.and_then(|(_, r)| EmotePicture::new(r, &e.name, EMOJI));
+                match picture {
+                    Some(picture) => picture.upcast(),
+                    None => ui::line(&e.name, &[]).upcast(),
                 }
-                face.upcast()
             }
             Item::Emoji(e) => gtk::Label::builder()
                 .label(e.in_tone(&self.0.tone.borrow()))
@@ -724,52 +684,6 @@ impl Menu {
                 .build()
                 .upcast(),
         }
-    }
-
-    fn draw_emote(&self, face: &adw::Bin, e: &Emote) {
-        self.0.decoded.borrow_mut().insert(e.id);
-        let Some(sprite) = self.0.emotes.get(e, true) else {
-            return face.set_child(Some(&ui::line(&e.name, &[])));
-        };
-        sprite.play();
-        let height = sprite.intrinsic_height().min(EMOJI);
-        let picture = gtk::Picture::builder()
-            .paintable(&sprite)
-            .height_request(height)
-            .halign(gtk::Align::Center)
-            .valign(gtk::Align::Center)
-            .build();
-        face.set_child(Some(&picture));
-    }
-
-    /// Decodes a few pictures at a time, with room for a frame between: a view
-    /// of them takes a second.
-    fn queue_draw(&self) {
-        if self.0.drawing.replace(true) {
-            return;
-        }
-        let weak = self.weak();
-        glib::spawn_future_local(async move {
-            loop {
-                // An idle callback would wait for the animations to end.
-                glib::timeout_future(PAUSE).await;
-                let Some(menu) = weak.upgrade().map(Menu) else {
-                    return;
-                };
-                let end = glib::monotonic_time() + DRAWING;
-                while glib::monotonic_time() < end {
-                    let next = menu.0.undrawn.borrow_mut().pop_front();
-                    let Some((face, e)) = next else {
-                        menu.0.drawing.set(false);
-                        return;
-                    };
-                    // Those that left the view are passed over.
-                    if let Some(face) = face.upgrade() {
-                        menu.draw_emote(&face, &e);
-                    }
-                }
-            }
-        });
     }
 
     /// Shows an item in the footer.

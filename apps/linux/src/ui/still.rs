@@ -10,6 +10,17 @@ use gtk::glib;
 
 thread_local! {
     static HELD: Cell<Option<i64>> = const { Cell::new(None) };
+    static BUSY: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Says whether pictures on the screen are still being drawn.
+pub fn set_busy(busy: bool) {
+    BUSY.set(busy);
+}
+
+/// Whether pictures on the screen are still being drawn.
+pub fn is_busy() -> bool {
+    BUSY.get()
 }
 
 /// Holds the views built from here on still, at a time in Unix seconds.

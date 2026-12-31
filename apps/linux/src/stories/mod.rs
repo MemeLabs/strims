@@ -12,6 +12,7 @@ mod monitor;
 mod people;
 mod player;
 mod settings;
+pub mod styled;
 
 use std::cell::Cell;
 

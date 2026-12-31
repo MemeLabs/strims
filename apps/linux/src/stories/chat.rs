@@ -8,6 +8,9 @@ use strims_proto::chat::v1 as chat_proto;
 use super::*;
 use crate::ui::chat::Topic;
 
+/// The pane, on a high window.
+const TALL: (i32, i32) = (PANE.0, 900);
+
 pub const STORIES: &[Story] = &[
     story("Chat/Room", PANE, |w, p| {
         let (_, panel) = chat(w, p, World::Full);
@@ -93,6 +96,33 @@ pub const STORIES: &[Story] = &[
     story("Chat/Emotes Found", PANE, |w, p| {
         emote_menu(w, p, Topic::Room(ROOM_KEY.to_vec()), "an")
     }),
+    story("Chat/Modifiers", TALL, |w, p| {
+        let (_, panel) = chat(w, p, World::Styled);
+        panel.open_room(fixtures::network_key(1), ROOM_KEY.to_vec(), "test");
+        nothing()
+    }),
+    story("Chat/Modifiers Spoiler Open", TALL, |w, p| {
+        let (_, panel) = chat(w, p, World::Styled);
+        panel.open_room(fixtures::network_key(1), ROOM_KEY.to_vec(), "test");
+        let w = w.clone();
+        Box::new(move || open_spoilers(&w))
+    }),
+    story("Chat/Modifiers Off", TALL, |w, p| {
+        let (ctx, panel) = chat(w, p, World::Styled);
+        panel.open_room(fixtures::network_key(1), ROOM_KEY.to_vec(), "test");
+        Box::new(move || ctx.chat.update(|s| s.config.emote_modifiers = false))
+    }),
+    story("Chat/Emotes Styled", PANE, |w, p| {
+        let (_, panel) = chat(w, p, World::Styled);
+        panel.open_room(fixtures::network_key(1), ROOM_KEY.to_vec(), "test");
+        let w = w.clone();
+        Box::new(move || {
+            let menu = find::<gtk::MenuButton>(&w, &|b| b.is_mapped());
+            if let Some(menu) = menu {
+                menu.popup();
+            }
+        })
+    }),
     story("Chat/Emoji", PANE, |w, p| {
         emote_menu(w, p, Topic::Whisper(fixtures::peer_key("jbpratt")), "hand")
     }),
@@ -154,6 +184,14 @@ fn when_placed(w: &adw::ToastOverlay, f: impl FnOnce() + 'static) -> After {
             .is_some_and(|v| v.iter_location(&v.buffer().end_iter()).y() > 100)
     };
     once(ready, f)
+}
+
+/// Opens the spoilers.
+fn open_spoilers(w: &adw::ToastOverlay) {
+    if let Some(text) = find::<gtk::TextView>(w, &|t| t.is_mapped()) {
+        let (start, end) = text.buffer().bounds();
+        text.buffer().remove_tag_by_name("spoiler", &start, &end);
+    }
 }
 
 /// A thread's emote menu, searched, with an item's details.

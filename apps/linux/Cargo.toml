@@ -32,6 +32,8 @@ harness = false
 [dependencies]
 strims-base = { path = "../../crates/strims-base" }
 strims-directory = { path = "../../crates/strims-directory" }
+strims-emote = { path = "../../crates/strims-emote" }
+strims-emote-stage = { path = "../../crates/strims-emote-stage" }
 strims-player = { path = "../../crates/strims-player" }
 strims-proto = { path = "../../crates/strims-proto", features = ["services", "descriptors"] }
 strims-rpc = { path = "../../crates/strims-rpc" }
@@ -48,12 +50,14 @@ async-channel = "2"
 data-encoding = "2"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.4"
+gif = "0.14"
 grass = { version = "0.13", default-features = false }
 pangocairo = "0.22"
 prost = "0.14"
 prost-reflect = "0.16"
 qrcodegen = "1.8"
 rqrr = { version = "0.11", default-features = false }
+serde_json = "1"
 thiserror = "2"
 tokio = { version = "1", features = ["rt", "macros", "time", "sync"] }
 tracing = "0.1"
@@ -63,7 +67,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["s
 strims-chunkstream = { path = "../../crates/strims-chunkstream" }
 
 [lints.rust]
-# `deny`, for GObject subclassing's macros (src/ui/sprite.rs)
+# `deny`, for GObject subclassing's macros (src/ui/emotes/picture.rs)
 unsafe_code = "deny"
 unused_must_use = "deny"
 

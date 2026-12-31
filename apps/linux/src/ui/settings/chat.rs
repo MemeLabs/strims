@@ -4,7 +4,7 @@
 //! The profile's chat servers, and their emotes, modifiers and tags.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -26,9 +26,8 @@ use super::form::{List, Nav, Page, delete, required};
 use super::style::{self, Style};
 use crate::api::ApiError;
 use crate::ui::Ctx;
-use crate::ui::emotes::Emotes;
+use crate::ui::emotes::{self, EmotePicture};
 use crate::ui::images::Takes;
-use crate::ui::sprite::Sprite;
 
 /// The largest extra wrapper count new here: each is an element drawn.
 const MAX_WRAPS: u32 = 10;
@@ -270,7 +269,17 @@ struct EmoteRow {
     text: Vec<String>,
     row: adw::ActionRow,
     check: gtk::CheckButton,
-    picture: gtk::Image,
+    picture: adw::Bin,
+}
+
+/// How high the listed emotes' pictures are.
+const PICTURE: i32 = 32;
+
+impl EmoteRow {
+    fn show(&self, room: &emotes::Room, name: &str) {
+        let picture = EmotePicture::new(room, name, PICTURE);
+        self.picture.set_child(picture.as_ref());
+    }
 }
 
 /// The emotes listed, which of them the search finds, and those picked.
@@ -281,7 +290,8 @@ struct EmoteList {
     actions: gtk::Box,
     rows: RefCell<Vec<EmoteRow>>,
     picked: RefCell<BTreeSet<u64>>,
-    pictures: RefCell<BTreeMap<u64, Sprite>>,
+    /// Has those whose pictures are here.
+    room: emotes::Room,
     /// Counts the loads, as a later one ends the pictures' of the one before.
     loads: Cell<u64>,
     /// The checks are set by the list, not the user.
@@ -368,7 +378,6 @@ impl EmoteList {
 /// don't fit a response.
 async fn load_pictures(ctx: Ctx, emotes: Rc<EmoteList>, load: u64) {
     let ids: Vec<u64> = emotes.rows.borrow().iter().map(|r| r.id).collect();
-    let pictures = Emotes::default();
     for id in ids {
         let res = ctx
             .api
@@ -381,13 +390,15 @@ async fn load_pictures(ctx: Ctx, emotes: Rc<EmoteList>, load: u64) {
         let Some(emote) = res.ok().and_then(|r| r.emote) else {
             continue;
         };
-        let Some(picture) = pictures.get(&emote, true) else {
-            continue;
-        };
+        let name = emote.name.clone();
+        emotes.room.apply(pb::AssetBundle {
+            is_delta: true,
+            emotes: vec![emote],
+            ..Default::default()
+        });
         if let Some(row) = emotes.rows.borrow().iter().find(|r| r.id == id) {
-            row.picture.set_paintable(Some(&picture));
+            row.show(&emotes.room, &name);
         }
-        emotes.pictures.borrow_mut().insert(id, picture);
     }
 }
 
@@ -422,7 +433,7 @@ fn emotes(nav: &Nav, server_id: u64) -> Page {
         actions: actions.clone(),
         rows: RefCell::default(),
         picked: RefCell::default(),
-        pictures: RefCell::default(),
+        room: nav.ctx.emotes.open_room(),
         loads: Cell::new(0),
         setting: Cell::new(false),
     });
@@ -503,10 +514,7 @@ fn emote_row(
         let nav = nav.clone();
         move || nav.push(&emote(&nav, server_id, Some(id)))
     });
-    let picture = gtk::Image::builder().pixel_size(32).build();
-    if let Some(old) = emotes.pictures.borrow().get(&id) {
-        picture.set_paintable(Some(old));
-    }
+    let picture = adw::Bin::builder().width_request(PICTURE).build();
     row.add_prefix(&picture);
     let check = gtk::CheckButton::builder()
         .active(emotes.picked.borrow().contains(&id))
@@ -535,7 +543,7 @@ fn emote_row(
         reload,
         pb::DeleteEmoteRequest { server_id, id },
     );
-    EmoteRow {
+    let row = EmoteRow {
         id,
         text: std::iter::once(&e.name)
             .chain(&e.labels)
@@ -544,7 +552,10 @@ fn emote_row(
         row,
         check,
         picture,
-    }
+    };
+    // From an earlier load.
+    row.show(&emotes.room, &e.name);
+    row
 }
 
 /// Suggests the labels the server's emotes have.

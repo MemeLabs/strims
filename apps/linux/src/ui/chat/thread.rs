@@ -14,10 +14,10 @@ use strims_proto::chat::v1::chat_frontend_methods::{
     OpenClient, Tag, Unhighlight, Unignore, Untag, Whisper,
 };
 use strims_proto::chat::v1::{
-    ClientMuteRequest, ClientSendMessageRequest, ClientUnmuteRequest, HighlightRequest,
-    IgnoreRequest, ListWhispersRequest, MarkWhispersReadRequest, Message, OpenClientRequest,
-    TagRequest, UiConfig, UnhighlightRequest, UnignoreRequest, UntagRequest, WhisperRequest,
-    open_client_response, server_event, watch_whispers_response,
+    AssetBundle, ClientMuteRequest, ClientSendMessageRequest, ClientUnmuteRequest,
+    HighlightRequest, IgnoreRequest, ListWhispersRequest, MarkWhispersReadRequest, Message,
+    OpenClientRequest, TagRequest, UiConfig, UnhighlightRequest, UnignoreRequest, UntagRequest,
+    WhisperRequest, open_client_response, server_event, watch_whispers_response,
 };
 use strims_proto::network::v1::directory::directory_frontend_methods::{
     GetUsers, Join, Part, WatchListingUsers,
@@ -68,6 +68,19 @@ pub enum Event {
     Exit,
 }
 
+/// A bundle for all but drawing its emotes, which the stage has its own of.
+fn without_pictures(bundle: &AssetBundle) -> AssetBundle {
+    let mut slim = bundle.clone();
+    for emote in &mut slim.emotes {
+        emote.images.clear();
+        emote.effects.clear();
+    }
+    for modifier in &mut slim.modifiers {
+        modifier.style_sheet = None;
+    }
+    slim
+}
+
 /// An open thread. Clones share it.
 #[derive(Clone)]
 pub struct Thread(Rc<Inner>);
@@ -105,7 +118,12 @@ impl Thread {
         let assets = Store::<Assets>::default();
         let nicks = Store::<Vec<String>>::default();
         let view = ChatView::new(ctx, &assets);
-        let composer = Composer::new(ctx, &assets, &nicks, matches!(topic, Topic::Room(_)));
+        let composer = Composer::new(
+            ctx,
+            &assets,
+            &nicks,
+            matches!(topic, Topic::Room(_)).then(|| view.emotes()),
+        );
         let notice_text = gtk::Label::builder()
             .css_classes(["muted"])
             .wrap(true)
@@ -277,8 +295,9 @@ impl Thread {
                 }
             }
             Some(Body::AssetBundle(bundle)) => {
-                self.0.view.emotes().clear();
-                self.0.assets.update(|a| a.apply(bundle));
+                let slim = without_pictures(&bundle);
+                self.0.view.emotes().apply(bundle);
+                self.0.assets.update(|a| a.apply(slim));
                 let assets = self.0.assets.get();
                 if !assets.name.is_empty() {
                     self.0.label.replace(assets.name.clone());

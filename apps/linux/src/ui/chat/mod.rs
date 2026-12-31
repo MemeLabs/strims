@@ -4,6 +4,7 @@
 //! The chat pane: the open threads' tabs, the menu they are opened from,
 //! and the current thread.
 
+mod cast;
 mod composer;
 mod emoji;
 mod emote_menu;
@@ -13,7 +14,7 @@ mod prefs;
 mod thread;
 mod topics;
 mod user_menu;
-mod view;
+pub mod view;
 
 pub use thread::{Thread, Topic};
 pub use view::ChatView;

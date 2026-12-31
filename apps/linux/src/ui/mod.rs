@@ -18,7 +18,6 @@ pub mod scan;
 pub mod search;
 pub mod settings;
 pub mod shell;
-pub mod sprite;
 pub mod still;
 pub mod window;
 
@@ -36,6 +35,7 @@ use crate::chat::Settings;
 use crate::networks::Networks;
 use crate::prefs::Prefs;
 use crate::store::Store;
+use emotes::Theater;
 
 /// The placeholder for a missing thumbnail or logo.
 const MONKEY: &[u8] = include_bytes!("../../../../assets/directory/monkey.png");
@@ -69,6 +69,7 @@ pub struct Ctx {
     pub networks: Store<Networks>,
     pub chat: Store<Settings>,
     pub prefs: Store<Prefs>,
+    pub emotes: Theater,
     /// The window's and those over it, from the lowest. Weak, as the views
     /// in the overlay hold this.
     toasts: Vec<glib::WeakRef<adw::ToastOverlay>>,
@@ -90,6 +91,7 @@ impl Ctx {
             networks: Store::default(),
             chat: Store::default(),
             prefs,
+            emotes: Theater::default(),
             toasts: vec![toasts.downgrade()],
             go: Rc::default(),
         }

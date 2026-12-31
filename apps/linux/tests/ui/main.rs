@@ -48,6 +48,7 @@ const STEP: Duration = Duration::from_secs(20);
 
 mod chat;
 mod directory;
+mod emotes;
 mod layout;
 mod monitor;
 mod people;
@@ -73,6 +74,7 @@ fn main() {
     let tests = [
         layout::TESTS,
         chat::TESTS,
+        emotes::TESTS,
         directory::TESTS,
         people::TESTS,
         player::TESTS,

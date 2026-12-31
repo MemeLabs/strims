@@ -34,6 +34,7 @@ use strims_proto::r#type::{Certificate, CertificateBody, Image, ImageType};
 use strims_proto::video::v1 as video;
 use strims_proto::vnic::v1 as vnic;
 
+use super::styled;
 use crate::api::{Api, ApiError, Reply};
 
 /// The stories' time: 2026-06-01 20:00 UTC, in ms.
@@ -193,10 +194,13 @@ pub fn message(nick: &str, at_secs: i64, body: &str) -> Message {
             end: start + chars(word),
         });
         let name = word.trim_start_matches('@');
-        if EMOTES.iter().any(|(n, ..)| *n == word) {
+        let mut code = word.split(':');
+        let emote = code.next().unwrap_or_default();
+        if EMOTES.iter().any(|(n, ..)| *n == emote) || styled::EMOTES.contains(&emote) {
             e.emotes.push(EmoteEntity {
                 bounds,
-                name: word.into(),
+                name: emote.into(),
+                modifiers: code.map(str::to_owned).collect(),
                 ..Default::default()
             });
         } else if NICKS.contains(&name) || name == "slug" {
@@ -661,6 +665,8 @@ pub enum World {
     New,
     /// Where every change fails.
     Broken,
+    /// Whose rooms have the web's modifiers.
+    Styled,
 }
 
 /// The mock's API: enough of a node's answers for every view.
@@ -799,7 +805,11 @@ pub fn answer(world: World, method: &str) -> Reply {
         "chat.v1.ChatFrontend.OpenClient" => {
             use chat::open_client_response::{Body, Open, ServerEvents};
             let response = |body| chat::OpenClientResponse { body: Some(body) }.encode_to_vec();
-            let events = conversation()
+            let (assets, messages) = match world {
+                World::Styled => (styled::assets(), styled::conversation()),
+                _ => (assets(), conversation()),
+            };
+            let events = messages
                 .into_iter()
                 .map(|m| chat::ServerEvent {
                     body: Some(chat::server_event::Body::Message(m)),
@@ -807,7 +817,7 @@ pub fn answer(world: World, method: &str) -> Reply {
                 .collect();
             Reply::Values(vec![
                 response(Body::Open(Open::default())),
-                response(Body::AssetBundle(assets())),
+                response(Body::AssetBundle(assets)),
                 response(Body::ServerEvents(ServerEvents { events })),
             ])
         }

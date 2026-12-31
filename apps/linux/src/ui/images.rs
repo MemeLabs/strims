@@ -38,6 +38,40 @@ pub fn pixbuf(data: &[u8]) -> Option<Pixbuf> {
     loader.pixbuf()
 }
 
+/// A picture's size and its pixels, RGBA with the colours apart from alpha:
+/// `width` by `height` for an SVG, which has no size of its own.
+pub fn rgba(data: &[u8], width: u32, height: u32) -> Option<(u32, u32, Vec<u8>)> {
+    let picture = if image_kind(data) == Some(ImageType::Svg) {
+        let side = |v: u32| i32::try_from(v).ok();
+        let (w, h) = (side(width)?, side(height)?);
+        if i64::from(w) * i64::from(h) > MAX_PIXELS {
+            return None;
+        }
+        let loader = PixbufLoader::new();
+        loader.connect_size_prepared(move |loader, _, _| loader.set_size(w, h));
+        let written = loader.write(data);
+        let closed = loader.close();
+        written.ok()?;
+        closed.ok()?;
+        loader.pixbuf()?
+    } else {
+        pixbuf(data)?
+    };
+    let picture = if picture.has_alpha() {
+        picture
+    } else {
+        picture.add_alpha(false, 0, 0, 0).ok()?
+    };
+    let side = |v: i32| usize::try_from(v).ok();
+    let (row, stride) = (side(picture.width())? * 4, side(picture.rowstride())?);
+    let bytes = picture.read_pixel_bytes();
+    let rows = bytes.chunks(stride).take(side(picture.height())?);
+    let pixels = rows.filter_map(|r| r.get(..row)).flatten().copied();
+    let pixels = pixels.collect();
+    let side = |v: i32| v.unsigned_abs();
+    Some((side(picture.width()), side(picture.height()), pixels))
+}
+
 pub fn texture(data: &[u8]) -> Option<gdk::Texture> {
     pixbuf(data).map(|p| gdk::Texture::for_pixbuf(&p))
 }

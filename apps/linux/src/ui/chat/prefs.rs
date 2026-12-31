@@ -68,6 +68,11 @@ const GROUPS: &[(&str, &[(&str, Get, Set)])] = &[
                 |c, v| c.formatter_emote = v,
             ),
             (
+                "Show emote modifiers",
+                |c| c.emote_modifiers,
+                |c, v| c.emote_modifiers = v,
+            ),
+            (
                 "Loop animated emotes",
                 |c| c.animate_forever,
                 |c, v| c.animate_forever = v,

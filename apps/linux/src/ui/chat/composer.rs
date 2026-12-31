@@ -13,6 +13,7 @@ use gtk::{gdk, glib};
 use super::emote_menu::{self, Pick};
 use crate::chat::{Assets, Completion, complete};
 use crate::store::Store;
+use crate::ui::emotes::Room;
 use crate::ui::{self, Ctx};
 
 const MAX_COMPLETIONS: usize = 8;
@@ -46,7 +47,7 @@ impl Composer {
         ctx: &Ctx,
         assets: &Store<Assets>,
         nicks: &Store<Vec<String>>,
-        room: bool,
+        room: Option<&Room>,
     ) -> Composer {
         let entry = gtk::Entry::builder()
             .placeholder_text("Write a message…")
@@ -79,7 +80,7 @@ impl Composer {
             ctx: ctx.clone(),
             assets: assets.clone(),
             nicks: nicks.clone(),
-            room,
+            room: room.is_some(),
             root,
             entry,
             popover,
@@ -91,7 +92,7 @@ impl Composer {
             send: RefCell::default(),
         }));
         let weak = Rc::downgrade(&composer.0);
-        let button = emote_menu::button(ctx, room.then_some(assets), move |pick| {
+        let button = emote_menu::button(ctx, room.map(|room| (assets, room)), move |pick| {
             if let Some(inner) = weak.upgrade() {
                 Composer(inner).picked(pick);
             }

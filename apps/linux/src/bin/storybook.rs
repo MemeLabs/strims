@@ -29,6 +29,8 @@ const SETTLE: Duration = Duration::from_millis(700);
 /// How far apart a story's pictures are, and how many it has to match two.
 const AGAIN: Duration = Duration::from_millis(100);
 const PICTURES: usize = 10;
+/// How many times as long its emotes may take to be drawn.
+const DRAWN: usize = 50;
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
@@ -181,6 +183,12 @@ async fn shoot(
     if story.name.starts_with("Settings/") {
         // The rows it opens.
         glib::timeout_future(SETTLE * 2).await;
+    }
+    for _ in 0..DRAWN {
+        if !still::is_busy() {
+            break;
+        }
+        glib::timeout_future(AGAIN).await;
     }
     let mut stable = Ok(false);
     let mut last = None;

@@ -7,6 +7,7 @@ use strims_linux::stories::fixtures::{self, ROOM_KEY, World, network_key, peer_k
 use strims_linux::stories::{open_user_menu, press, type_key};
 use strims_linux::ui::Ctx;
 use strims_linux::ui::chat::Topic;
+use strims_linux::ui::emotes::EmotePicture;
 use strims_linux::ui::shell::Shell;
 use strims_proto::chat::v1::WhisperRequest;
 
@@ -797,7 +798,7 @@ fn a_press_beside_the_emotes_closes_them(app: &adw::Application) {
 }
 
 /// A real click, on a window at the display's corner.
-fn click_at(x: f32, y: f32) {
+pub fn click_at(x: f32, y: f32) {
     let (x, y) = (x.round().to_string(), y.round().to_string());
     xdo(&["mousemove", &x, &y]);
     xdo(&["click", "1"]);
@@ -1161,26 +1162,30 @@ fn the_stream_card_opens_it(app: &adw::Application) {
     window.destroy();
 }
 
-/// Decoding every emote in view first would hold up the window.
+/// Its emotes are drawn as they come: decoding all in view first would hold up
+/// the window.
 fn emotes_draw_after_the_menu(app: &adw::Application) {
     let (window, shell, _) = session(app, 1372, 900);
     shell
         .chat()
         .open_room(network_key(1), ROOM_KEY.to_vec(), "test");
     settle(300);
-    let button = get::<gtk::MenuButton>(&window, "the button", |b| {
-        b.tooltip_text().as_deref() == Some("Emotes")
+    let (_, menu) = open_emotes(&window, "Emotes");
+    let pictures: Vec<EmotePicture> = cells(&menu)
+        .iter()
+        .filter_map(|c| c.child().and_downcast())
+        .collect();
+    assert_eq!(pictures.len(), 16);
+    until("they are drawn", || {
+        pictures.iter().all(EmotePicture::is_drawn).then_some(())
     });
-    button.popup();
-    let menu = button.popover().unwrap();
-    let drawn = |c: &gtk::Button| {
-        c.child()
-            .and_downcast::<adw::Bin>()
-            .is_none_or(|b| b.child().is_some())
-    };
-    let cells = cells(&menu);
-    assert!(cells.iter().any(|c| !drawn(c)));
-    until("they are drawn", || cells.iter().all(drawn).then_some(()));
+    // Closed, it leaves the stage.
+    let weak: Vec<_> = pictures.iter().map(|p| p.downgrade()).collect();
+    drop(pictures);
+    menu.popdown();
+    until("they are gone", || {
+        weak.iter().all(|p| p.upgrade().is_none()).then_some(())
+    });
     window.destroy();
 }
 
