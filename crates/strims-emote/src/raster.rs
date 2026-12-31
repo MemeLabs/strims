@@ -13,7 +13,7 @@ use tiny_skia::{
 
 use crate::Layer;
 use crate::geom::{Matrix, Polygon, Rect};
-use crate::image::{Image, Texture, Textures};
+use crate::image::{Image, Part, Texture, Textures};
 use crate::scene::{Fill, Group, Item, Kind, Mask, Paint, Shadow, tiles};
 use crate::value::{Filter, Gradient, Len, Rgba, Stop};
 
@@ -37,7 +37,7 @@ const FINE_BLUR: f32 = 4.0;
 
 /// How a group is laid on a texture's pixels: `x px = x * sx + dx`.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Grid {
+pub(crate) struct Grid {
     sx: f32,
     sy: f32,
     dx: f32,
@@ -47,14 +47,30 @@ struct Grid {
 }
 
 /// The textures an emote's groups were drawn into, latest used last.
-#[derive(Default)]
 pub struct Cache {
     kept: Vec<(Group, Grid, Arc<Texture>)>,
     bytes: usize,
     drawn: u64,
+    /// How many are kept at most, and their bytes.
+    most: (usize, usize),
+}
+
+impl Default for Cache {
+    fn default() -> Cache {
+        Cache::new(MAX_KEPT, MAX_KEPT_BYTES)
+    }
 }
 
 impl Cache {
+    pub fn new(most: usize, most_bytes: usize) -> Cache {
+        Cache {
+            kept: Vec::new(),
+            bytes: 0,
+            drawn: 0,
+            most: (most, most_bytes),
+        }
+    }
+
     /// Textures drawn so far.
     pub fn drawn(&self) -> u64 {
         self.drawn
@@ -64,7 +80,7 @@ impl Cache {
         self.bytes
     }
 
-    fn find(&mut self, group: &Group, grid: &Grid) -> Option<Arc<Texture>> {
+    pub(crate) fn find(&mut self, group: &Group, grid: &Grid) -> Option<Arc<Texture>> {
         let at = self
             .kept
             .iter()
@@ -75,11 +91,12 @@ impl Cache {
         Some(texture)
     }
 
-    fn keep(&mut self, group: &Group, grid: Grid, texture: &Arc<Texture>) {
+    pub(crate) fn keep(&mut self, group: &Group, grid: Grid, texture: &Arc<Texture>) {
         self.drawn += 1;
         self.bytes += texture.data().len();
         self.kept.push((group.clone(), grid, texture.clone()));
-        while self.kept.len() > MAX_KEPT || (self.bytes > MAX_KEPT_BYTES && self.kept.len() > 1) {
+        let (most, most_bytes) = self.most;
+        while self.kept.len() > most || (self.bytes > most_bytes && self.kept.len() > 1) {
             self.bytes -= self.kept.remove(0).2.data().len();
         }
     }
@@ -93,25 +110,27 @@ pub struct Rasterizer<'a> {
 }
 
 /// Where an item's parent is drawn.
-struct Onto<'a> {
+pub(crate) struct Onto<'a> {
     matrix: Matrix,
     clip: &'a Polygon,
     opacity: f32,
     moving: bool,
 }
 
-impl<'a> Rasterizer<'a> {
-    /// For one frame.
-    pub fn new(textures: &'a mut Textures, cache: &'a mut Cache) -> Rasterizer<'a> {
-        Rasterizer {
-            textures,
-            cache,
-            left: MAX_COST,
-        }
-    }
+/// Where the pictures in layers come from.
+pub(crate) trait Shelf {
+    /// A part of an image. In its place there may be the whole of an earlier
+    /// layer, or nothing.
+    fn part(&mut self, image: &Image, part: Part) -> Option<Cut>;
+
+    /// A group drawn on a grid, or as it was on an earlier one.
+    fn drawn(&mut self, group: &Group, grid: Grid) -> Option<(Arc<Texture>, Grid)>;
+
+    /// Told of the layer that shows the part last asked for.
+    fn shown(&mut self, _: &Layer) {}
 
     /// `group`'s layers, `matrix` onto the output and seen only in `clip`.
-    pub fn layers(&mut self, group: &Group, matrix: Matrix, clip: &Polygon) -> Vec<Layer> {
+    fn layers(&mut self, group: &Group, matrix: Matrix, clip: &Polygon) -> Vec<Layer> {
         let mut out = Vec::new();
         self.group(
             group,
@@ -167,10 +186,20 @@ impl<'a> Rasterizer<'a> {
                 push(texture, matrix, &onto, item.blend, out);
             }
             Kind::Image(image, rect) => {
-                let Some((texture, matrix)) = self.image(image, *rect, &onto) else {
+                let Some((part, matrix)) = cut(image, *rect, &onto) else {
                     return;
                 };
-                push(texture, matrix, &onto, item.blend, out);
+                match self.part(image, part) {
+                    Some(Cut::Now(texture)) => {
+                        let before = out.len();
+                        push(texture, matrix, &onto, item.blend, out);
+                        if let Some(layer) = out.get(before) {
+                            self.shown(layer);
+                        }
+                    }
+                    Some(Cut::Before(layer)) => out.push(layer),
+                    None => {}
+                }
             }
             Kind::Fills(_) | Kind::Shadow(_) => {
                 let plain = Item {
@@ -190,67 +219,6 @@ impl<'a> Rasterizer<'a> {
                 push(texture, matrix, &onto, item.blend, out);
             }
         }
-    }
-
-    /// The part of `image` that shows, halved while it's twice the size it
-    /// shows at, and that part's matrix.
-    fn image(
-        &mut self,
-        image: &Image,
-        rect: Rect,
-        onto: &Onto<'_>,
-    ) -> Option<(Arc<Texture>, Matrix)> {
-        if rect.is_empty() {
-            return None;
-        }
-        let full = onto
-            .matrix
-            .of(Matrix::translate(rect.x, rect.y))
-            .of(Matrix::scale(
-                rect.width / image.width() as f32,
-                rect.height / image.height() as f32,
-            ));
-        let (sx, sy) = full.stretch();
-        // Never below the size shown, either way; as Chromium picks them.
-        let shrink = -sx.max(sy).log2();
-        let deepest = image.width().min(image.height()).ilog2();
-        // A NaN casts to zero.
-        let level = ((shrink + 1e-3).floor().max(0.0) as u32).min(deepest);
-        let (w, h) = (
-            (image.width() >> level).max(1),
-            (image.height() >> level).max(1),
-        );
-        let matrix = full.of(Matrix::scale(
-            image.width() as f32 / w as f32,
-            image.height() as f32 / h as f32,
-        ));
-        let shown = onto
-            .clip
-            .map(matrix.invert()?)
-            .bounds()
-            .meet(Rect::sized(w as f32, h as f32));
-        if shown.is_empty() {
-            return None;
-        }
-        // Rounding error in the matrix mustn't show another column.
-        let (left, top) = ((shown.x + 0.01).floor(), (shown.y + 0.01).floor());
-        let (right, bottom) = (
-            (shown.right() - 0.01).ceil().min(w as f32),
-            (shown.bottom() - 0.01).ceil().min(h as f32),
-        );
-        let (part_w, part_h) = ((right - left).max(1.0), (bottom - top).max(1.0));
-        if part_w * part_h * 2.0 > (w as f32) * (h as f32) {
-            return Some((self.textures.halved(image, level), matrix));
-        }
-        let texture = self.textures.part(
-            image,
-            level,
-            left as u32,
-            top as u32,
-            part_w as u32,
-            part_h as u32,
-        );
-        Some((texture, matrix.of(Matrix::translate(left, top))))
     }
 
     /// `group` drawn into a texture, and the texture's matrix.
@@ -298,14 +266,7 @@ impl<'a> Rasterizer<'a> {
             width: (right - left) as u32,
             height: (bottom - top) as u32,
         };
-        let texture = match self.cache.find(group, &grid) {
-            Some(texture) => texture,
-            None => {
-                let texture = Arc::new(self.draw(group, grid)?);
-                self.cache.keep(group, grid, &texture);
-                texture
-            }
-        };
+        let (texture, Grid { sx, sy, dx, dy, .. }) = self.drawn(group, grid)?;
         Some((
             texture,
             m.of(Matrix {
@@ -317,8 +278,102 @@ impl<'a> Rasterizer<'a> {
             }),
         ))
     }
+}
 
-    fn draw(&mut self, group: &Group, grid: Grid) -> Option<Texture> {
+/// A part of an image to show.
+pub(crate) enum Cut {
+    Now(Arc<Texture>),
+    Before(Layer),
+}
+
+/// The part of `image` that shows, halved while it's twice the size it
+/// shows at, and that part's matrix.
+fn cut(image: &Image, rect: Rect, onto: &Onto<'_>) -> Option<(Part, Matrix)> {
+    if rect.is_empty() {
+        return None;
+    }
+    let full = onto
+        .matrix
+        .of(Matrix::translate(rect.x, rect.y))
+        .of(Matrix::scale(
+            rect.width / image.width() as f32,
+            rect.height / image.height() as f32,
+        ));
+    let (sx, sy) = full.stretch();
+    // Never below the size shown, either way; as Chromium picks them.
+    let shrink = -sx.max(sy).log2();
+    let deepest = image.width().min(image.height()).ilog2();
+    // A NaN casts to zero.
+    let level = ((shrink + 1e-3).floor().max(0.0) as u32).min(deepest);
+    let (w, h) = (
+        (image.width() >> level).max(1),
+        (image.height() >> level).max(1),
+    );
+    let matrix = full.of(Matrix::scale(
+        image.width() as f32 / w as f32,
+        image.height() as f32 / h as f32,
+    ));
+    let shown = onto
+        .clip
+        .map(matrix.invert()?)
+        .bounds()
+        .meet(Rect::sized(w as f32, h as f32));
+    if shown.is_empty() {
+        return None;
+    }
+    // Rounding error in the matrix mustn't show another column.
+    let (left, top) = ((shown.x + 0.01).floor(), (shown.y + 0.01).floor());
+    let (right, bottom) = (
+        (shown.right() - 0.01).ceil().min(w as f32),
+        (shown.bottom() - 0.01).ceil().min(h as f32),
+    );
+    let (part_w, part_h) = ((right - left).max(1.0), (bottom - top).max(1.0));
+    if part_w * part_h * 2.0 > (w as f32) * (h as f32) {
+        return Some((Part::whole(image, level), matrix));
+    }
+    let part = Part {
+        level,
+        x: left as u32,
+        y: top as u32,
+        width: part_w as u32,
+        height: part_h as u32,
+    };
+    Some((part, matrix.of(Matrix::translate(left, top))))
+}
+
+/// Draws what isn't kept yet.
+impl Shelf for Rasterizer<'_> {
+    fn part(&mut self, image: &Image, part: Part) -> Option<Cut> {
+        self.textures.part(image, part).map(Cut::Now)
+    }
+
+    fn drawn(&mut self, group: &Group, grid: Grid) -> Option<(Arc<Texture>, Grid)> {
+        if let Some(texture) = self.cache.find(group, &grid) {
+            return Some((texture, grid));
+        }
+        let texture = Arc::new(self.draw(group, grid)?);
+        self.cache.keep(group, grid, &texture);
+        Some((texture, grid))
+    }
+}
+
+impl<'a> Rasterizer<'a> {
+    /// For one frame, or one job.
+    pub fn new(textures: &'a mut Textures, cache: &'a mut Cache) -> Rasterizer<'a> {
+        Rasterizer {
+            textures,
+            cache,
+            left: MAX_COST,
+        }
+    }
+
+    /// What it has drawn so far cost.
+    pub fn spent(&self) -> u64 {
+        MAX_COST - self.left
+    }
+
+    /// Draws `group`, and none that costs too much.
+    pub fn draw(&mut self, group: &Group, grid: Grid) -> Option<Texture> {
         let fills = |f: &[Fill]| f.len() as u64;
         let steps = group
             .items
@@ -459,7 +514,8 @@ impl<'a> Rasterizer<'a> {
                         opacity: 1.0,
                         moving: false,
                     };
-                    if let Some((texture, matrix)) = self.image(image, tile, &at)
+                    if let Some((part, matrix)) = cut(image, tile, &at)
+                        && let Some(texture) = self.textures.part(image, part)
                         && let Some(pixels) =
                             PixmapRef::from_bytes(texture.data(), texture.width(), texture.height())
                     {

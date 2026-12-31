@@ -13,8 +13,9 @@ use crate::anim::Ms;
 use crate::css::{Element, Family, Part, Sheet, SheetError, Specificity, Tok};
 use crate::geom::{Matrix, Polygon, Rect};
 use crate::image::{Image, ImageSet, Texture, Textures};
-use crate::raster::{Cache, Rasterizer, paint};
-use crate::scene::{Boxed, Node, Painter, View, layout};
+use crate::job::{Job, Pictures, Placer, Spots};
+use crate::raster::{Cache, Rasterizer, Shelf, paint};
+use crate::scene::{Boxed, Group, Node, Painter, View, layout};
 use crate::style::{Computed, Sheets, compute, custom};
 use crate::value::Decl;
 
@@ -275,6 +276,7 @@ struct Styled {
 /// An emote with its modifiers applied. One serves every place that shows it
 /// with the same options, each at its own time.
 pub struct Emote {
+    id: u64,
     /// Outermost first; the last is the emote.
     nodes: Vec<Styled>,
     layout: Layout,
@@ -474,6 +476,7 @@ impl Emote {
             picture,
         };
         Ok(Emote {
+            id: crate::image::next_id(),
             nodes,
             layout,
             redraw_interval: options.redraw_interval,
@@ -499,8 +502,49 @@ impl Emote {
         textures: &mut Textures,
         glyphs: &mut dyn Glyphs,
     ) -> Vec<Layer> {
-        if !(0.05..=16.0).contains(&scale) {
+        let Some((scene, clip)) = self.scene(time, scale, glyphs) else {
             return Vec::new();
+        };
+        Rasterizer::new(textures, &mut self.cache).layers(
+            &scene,
+            Matrix::scale(scale, scale),
+            &clip,
+        )
+    }
+
+    /// What tells it from every other emote made.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// As [`Emote::layers`], with only the pictures there are. For each that
+    /// is missing there's a job, and until that's done the place shows what
+    /// it last did. `spots` belongs to one showing of the emote.
+    pub fn place(
+        &self,
+        time: Duration,
+        scale: f32,
+        pictures: &mut Pictures,
+        spots: &mut Spots,
+        glyphs: &mut dyn Glyphs,
+    ) -> (Vec<Layer>, Vec<Job>) {
+        let Some((scene, clip)) = self.scene(time, scale, glyphs) else {
+            return (Vec::new(), Vec::new());
+        };
+        let mut placer = Placer::new(pictures, spots, self.id, scale);
+        let layers = placer.layers(&scene, Matrix::scale(scale, scale), &clip);
+        (layers, placer.finish())
+    }
+
+    /// What shows at `time`, and within what of the output's pixels.
+    fn scene(
+        &self,
+        time: Duration,
+        scale: f32,
+        glyphs: &mut dyn Glyphs,
+    ) -> Option<(Group, Polygon)> {
+        if !(0.05..=16.0).contains(&scale) {
+            return None;
         }
         let t = ms(time);
         let coarse = self.coarse(t);
@@ -543,11 +587,7 @@ impl Emote {
             width: width * scale,
             height: height * scale,
         };
-        Rasterizer::new(textures, &mut self.cache).layers(
-            &scene,
-            Matrix::scale(scale, scale),
-            &clip.into(),
-        )
+        Some((scene, clip.into()))
     }
 
     /// The time that pictures whose pixels change are drawn at.

@@ -16,6 +16,7 @@ mod css;
 mod emote;
 mod geom;
 mod image;
+mod job;
 mod raster;
 mod scene;
 mod style;
@@ -29,8 +30,10 @@ pub use emote::{
 };
 pub use geom::{Matrix, Point, Polygon, Rect};
 pub use image::{
-    BadImage, Image, MAX_FRAMES, MAX_IMAGE_SIDE, MAX_PNG_BYTES, PngError, Texture, Textures,
+    BadImage, Decoder, Image, MAX_FRAMES, MAX_IMAGE_SIDE, MAX_PNG_BYTES, PngError, Texture,
+    Textures,
 };
+pub use job::{Drawn, Job, Painter, Pictures, Spots};
 pub use style::PROPERTIES;
 
 #[cfg(test)]

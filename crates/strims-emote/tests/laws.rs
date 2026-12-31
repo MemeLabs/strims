@@ -12,8 +12,8 @@ use std::sync::{Arc, LazyLock};
 use proptest::prelude::*;
 use strims_base::time::Duration;
 use strims_emote::{
-    Emote, Image, Modifier, ModifierSource, Neighbors, NoGlyphs, Options, Source, Sprite, Textures,
-    flatten,
+    Emote, Image, Modifier, ModifierSource, Neighbors, NoGlyphs, Options, Painter, Pictures,
+    Source, Spots, Sprite, Textures, flatten,
 };
 
 const SIDE: u32 = 24;
@@ -308,6 +308,42 @@ proptest! {
             let fresh = draw(&mut stack.emote(None), ms, 1);
             prop_assert_eq!(most(&draw(&mut kept, ms, 1), &fresh), 0, "at {}", ms);
         }
+    }
+
+    #[test]
+    fn late_and_lost_drawings_end_up_the_same(
+        stack in stack(),
+        times in prop::collection::vec((0u64..6000, any::<u32>()), 1..6),
+        last in 0u64..6000,
+    ) {
+        let emote = stack.emote(None);
+        let (mut pictures, mut spots) = (Pictures::new(8 << 20), Spots::default());
+        let mut painter = Painter::default();
+        let mut place = |ms: u64, pictures: &mut Pictures| {
+            let time = Duration::from_millis(ms as i64);
+            emote.place(time, 1.0, pictures, &mut spots, &mut NoGlyphs)
+        };
+        let mut late = Vec::new();
+        for (ms, luck) in times {
+            let (_, jobs) = place(ms, &mut pictures);
+            for (i, job) in jobs.into_iter().enumerate() {
+                match luck >> (2 * (i % 16)) & 3 {
+                    0 => {}
+                    1 => late.push(painter.draw(job)),
+                    _ => pictures.keep(&painter.draw(job)),
+                }
+            }
+        }
+        late.iter().rev().for_each(|drawn| pictures.keep(drawn));
+        for job in place(last, &mut pictures).1 {
+            pictures.keep(&painter.draw(job));
+        }
+        let (layers, jobs) = place(last, &mut pictures);
+        prop_assert_eq!(jobs.len(), 0);
+        let side = SIDE * 3;
+        let edge = -(SIDE as f32);
+        let ours = flatten(&layers, edge, edge, side, side).unwrap();
+        prop_assert_eq!(most(ours.data(), &draw(&mut stack.emote(None), last, 1)), 0);
     }
 
     #[test]

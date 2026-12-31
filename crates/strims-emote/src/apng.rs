@@ -23,14 +23,24 @@ impl From<DecodingError> for PngError {
 /// none for no end.
 pub type Frames = (Vec<(Texture, Ms)>, Option<u32>);
 
-pub fn read(file: &[u8]) -> Result<Frames, PngError> {
-    let mut decoder = png::Decoder::new(Cursor::new(file));
-    decoder.set_transformations(Transformations::normalize_to_color8() | Transformations::ALPHA);
+/// The width and height a file gives itself.
+pub fn size_of(file: &[u8]) -> Result<(u32, u32), PngError> {
+    header(&mut png::Decoder::new(Cursor::new(file)))
+}
+
+fn header(decoder: &mut png::Decoder<Cursor<&[u8]>>) -> Result<(u32, u32), PngError> {
     let info = decoder.read_header_info()?;
     let (width, height) = (info.width, info.height);
     if width.max(height) > MAX_IMAGE_SIDE || size(width, height) > MAX_PNG_BYTES {
         return Err(PngError::TooLarge);
     }
+    Ok((width, height))
+}
+
+pub fn read(file: &[u8]) -> Result<Frames, PngError> {
+    let mut decoder = png::Decoder::new(Cursor::new(file));
+    decoder.set_transformations(Transformations::normalize_to_color8() | Transformations::ALPHA);
+    let (width, height) = header(&mut decoder)?;
     let mut reader = decoder.read_info()?;
     // png panics on a palette with part of a colour, or more than there can be.
     if let Some(palette) = &reader.info().palette

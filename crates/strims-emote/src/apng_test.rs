@@ -99,7 +99,10 @@ fn frames_show_for_their_time() {
     let red = |image: &Image, t: Ms| {
         let shown = image.at(t);
         assert!(!shown.is_animated());
-        crate::Textures::new().halved(&shown, 0).data()[0]
+        crate::Textures::new()
+            .part(&shown, crate::image::Part::whole(&shown, 0))
+            .unwrap()
+            .data()[0]
     };
     let (a, b, c) = (
         red(&forever, 0.0),
