@@ -677,7 +677,8 @@ fn a_closed_window_frees_its_views(app: &adw::Application) {
         };
         watch(find::<adw::ToastOverlay>(&window, &|_| true).map(Cast::upcast));
         watch(find::<gtk::TextView>(&window, &|_| true).map(Cast::upcast));
-        watch(find::<gtk::SearchEntry>(&window, &|_| true).map(Cast::upcast));
+        watch(find::<gtk::SearchEntry>(&window, &|e| e.is_mapped()).map(Cast::upcast));
+        watch(find::<adw::ComboRow>(&window, &|_| true).map(Cast::upcast));
         watch(find::<adw::Dialog>(&window, &|_| true).map(Cast::upcast));
         watch(find::<adw::NavigationView>(&window, &|_| true).map(Cast::upcast));
         window.destroy();

@@ -29,7 +29,7 @@ fn search(root: &adw::ToastOverlay, shell: &Shell, query: &'static str) -> After
     let (root, shell) = (root.clone(), shell.clone());
     Box::new(move || {
         shell.focus_search();
-        if let Some(entry) = find::<gtk::SearchEntry>(&root, &|_| true) {
+        if let Some(entry) = find::<gtk::SearchEntry>(&root, &|e| e.is_mapped()) {
             entry.set_text(query);
             entry.set_position(-1);
         }
