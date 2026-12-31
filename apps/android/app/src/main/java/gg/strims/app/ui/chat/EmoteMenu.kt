@@ -70,7 +70,6 @@ import gg.strims.app.ui.Text
 import gg.strims.app.ui.describedAs
 import gg.strims.app.ui.textStyle
 import gg.strims.app.ui.tr
-import gg.strims.ppspp.proto.Emote
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -121,13 +120,16 @@ class EmoteMenuState {
   internal val list = LazyListState()
 }
 
-private class Category(val key: String, val name: String, val emotes: List<Emote>, val emoji: List<Emoji>)
+/** An emote's name and the room it takes up, with its margins. */
+private class Sized(val name: String, val size: DpSize)
+
+private class Category(val key: String, val name: String, val emotes: List<Sized>, val emoji: List<Emoji>)
 
 /** What the menu lists, each a line of it. */
 private sealed interface Line {
   data class Heading(val category: Category) : Line
 
-  data class Emotes(val emotes: List<Emote>, val last: Boolean) : Line
+  data class Emotes(val emotes: List<Sized>, val last: Boolean) : Line
 
   data class Emojis(val emoji: List<Emoji>, val columns: Int) : Line
 }
@@ -154,10 +156,16 @@ fun EmoteMenu(
   val shape = RoundedCornerShape(3.2.dp)
   val groups = emojiGroups()
   val emotesTitle = tr(R.string.chat_drawers_emotes)
+  val room = LocalEmoteRoom.current
+  val all =
+    remember(assets, room, room?.version) {
+      val names = assets.emotes.keys.toList()
+      names.zip(room?.sizes(names).orEmpty()) { name, size -> size?.let { Sized(name, it) } }.filterNotNull()
+    }
   val categories =
-    remember(assets, groups, state.query, config.ui.hidden_emotes, emotesTitle) {
+    remember(all, groups, state.query, config.ui.hidden_emotes, emotesTitle) {
       val query = state.query.trim()
-      val emotes = assets.emotes.values.filter { it.name.contains(query, true) && it.name !in config.ui.hidden_emotes }
+      val emotes = all.filter { it.name.contains(query, true) && it.name !in config.ui.hidden_emotes }
       buildList {
           add(Category("emotes", emotesTitle, emotes, emptyList()))
           groups.mapTo(this) { g -> Category(g.key, g.name, emptyList(), g.emoji.filter { it.matches(query) }) }
@@ -183,12 +191,11 @@ fun EmoteMenu(
       }
     }
     BoxWithConstraints(Modifier.weight(1f)) {
-      val density = LocalDensity.current.density
       val width = maxWidth - 60.dp
       val lines =
-        remember(categories, width, density) {
+        remember(categories, width) {
           categories.flatMap { category ->
-            val rows = rowsOf(category.emotes, width, GAP) { it.displaySize(density).width }
+            val rows = rowsOf(category.emotes, width, 0.dp) { it.size.width }
             val columns = ((width + GAP) / (EMOJI_CELL + GAP)).toInt().coerceAtLeast(1)
             listOf(Line.Heading(category)) +
               rows.map { Line.Emotes(it, last = it === rows.last()) } +
@@ -197,13 +204,15 @@ fun EmoteMenu(
         }
       Row(Modifier.fillMaxSize()) {
         Nav(categories, lines, state.list)
-        LazyColumn(Modifier.fillMaxSize().padding(start = 8.dp, end = 12.dp), state.list) {
-          items(lines) { line ->
-            when (line) {
-              is Line.Heading ->
-                Text(line.category.name.uppercase(), Modifier.padding(top = 12.dp, bottom = 4.dp), 12.8.sp)
-              is Line.Emotes -> EmoteRow(line, config, onSelect)
-              is Line.Emojis -> EmojiRow(line, config.ui.emoji_skin_tone, onSelect)
+        EmoteSurface(Modifier.fillMaxSize()) {
+          LazyColumn(Modifier.fillMaxSize().padding(start = 8.dp, end = 12.dp), state.list) {
+            items(lines) { line ->
+              when (line) {
+                is Line.Heading ->
+                  Text(line.category.name.uppercase(), Modifier.padding(top = 12.dp, bottom = 4.dp), 12.8.sp)
+                is Line.Emotes -> EmoteRow(line, config, onSelect)
+                is Line.Emojis -> EmojiRow(line, config.ui.emoji_skin_tone, onSelect)
+              }
             }
           }
         }
@@ -305,15 +314,12 @@ private fun Nav(categories: List<Category>, lines: List<Line>, list: LazyListSta
 private fun EmoteRow(row: Line.Emotes, config: ChatConfig, onSelect: (String) -> Unit) =
   Row(
     Modifier.fillMaxWidth().padding(bottom = GAP),
-    if (row.last) Arrangement.spacedBy(GAP) else Arrangement.SpaceBetween,
+    if (row.last) Arrangement.Start else Arrangement.SpaceBetween,
     Alignment.CenterVertically,
   ) {
+    val ui = remember(config.ui) { config.ui.copy(animate_forever = true) }
     for (emote in row.emotes) {
-      EmoteView(
-        emote,
-        config.ui.animate_forever,
-        Modifier.clickable(role = Role.Button) { onSelect(emote.name) },
-      )
+      EmoteView(emote.name, ui, Modifier.clickable(role = Role.Button) { onSelect(emote.name) })
     }
   }
 

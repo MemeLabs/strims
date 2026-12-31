@@ -6,6 +6,8 @@
 #
 #   hack/android/node.sh lib DIR    builds it for phones, as DIR/<abi>/; the
 #                                   app's Gradle build runs this
+#   hack/android/node.sh host DIR   builds it for this machine, for the app's
+#                                   tests, into DIR
 #   hack/android/node.sh bindings   writes its Kotlin side into the app, after
 #                                   a change to what the crate exports
 #
@@ -36,6 +38,13 @@ lib() {
   cp "${CARGO_TARGET_DIR:-target}/$target/release-mobile/libstrims_mobile.so" "$out/$abi/"
 }
 
+host() {
+  cd "$root"
+  cargo build -p strims-mobile --lib
+  mkdir -p "$1"
+  cp "${CARGO_TARGET_DIR:-target}/debug/libstrims_mobile.so" "$1/"
+}
+
 bindings() {
   cd "$root"
   cargo build -p strims-mobile --lib
@@ -46,9 +55,10 @@ bindings() {
 
 case "${1-}" in
 lib) lib "${2:?usage: node.sh lib DIR}" ;;
+host) host "$(realpath -m "${2:?usage: node.sh host DIR}")" ;;
 bindings) bindings ;;
 *)
-  sed -n '5,13s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" >&2
+  sed -n '5,15s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" >&2
   exit 2
   ;;
 esac

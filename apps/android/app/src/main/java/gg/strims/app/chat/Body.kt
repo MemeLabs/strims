@@ -3,9 +3,11 @@
 
 package gg.strims.app.chat
 
+import gg.strims.app.node.EmotePiece
 import gg.strims.ppspp.proto.Message
 import gg.strims.ppspp.proto.Message.Entities
 import gg.strims.ppspp.proto.UIConfig
+import java.util.IdentityHashMap
 
 /** A message's body as text and the entities in it, each around its own nodes. */
 sealed interface BodyNode {
@@ -90,6 +92,52 @@ fun Message.formatBody(config: UIConfig): List<BodyNode> {
     return f.nodes.filter { it is BodyNode.Entity && it.kind == BodyNode.Kind.Self }.ifEmpty { f.nodes }
   }
   return f.nodes
+}
+
+/**
+ * The elements the web makes of a body, those in one element a group: an emote's style can depend on what is right
+ * beside it. Only groups with an emote are kept.
+ */
+class BodyPieces(nodes: List<BodyNode>, hiddenEmotes: Collection<String>) {
+  val groups = mutableListOf<List<EmotePiece>>()
+  private val placed = IdentityHashMap<BodyNode.Entity, Pair<Int, Int>>()
+
+  /** The group of each emote shown, and its place in it. */
+  val places: Map<BodyNode.Entity, Pair<Int, Int>>
+    get() = placed
+
+  init {
+    add(nodes, hiddenEmotes.toSet())
+  }
+
+  private fun add(nodes: List<BodyNode>, hidden: Set<String>) {
+    val siblings = nodes.filterIsInstance<BodyNode.Entity>()
+    val pieces = siblings.map { it.kind.piece(hidden) }
+    if (pieces.any { it is EmotePiece.Emote }) {
+      siblings.forEachIndexed { i, node -> if (pieces[i] is EmotePiece.Emote) placed[node] = groups.size to i }
+      groups += pieces
+    }
+    for (node in siblings) if (node.kind !is BodyNode.Kind.Emote) add(node.children, hidden)
+  }
+}
+
+private fun BodyNode.Kind.piece(hidden: Set<String>): EmotePiece {
+  val name =
+    when (this) {
+      is BodyNode.Kind.Emote -> {
+        if (entity.name !in hidden) return EmotePiece.Emote(entity.name, entity.modifiers)
+        "chat__hidden_emote"
+      }
+      is BodyNode.Kind.Link -> "chat__message__link"
+      is BodyNode.Kind.Nick -> "chat__message__nick"
+      BodyNode.Kind.Emoji -> "chat__emoji"
+      BodyNode.Kind.Tag -> "chat__message__tag"
+      BodyNode.Kind.Code -> "chat__message__code"
+      BodyNode.Kind.Spoiler -> "chat__message__spoiler"
+      BodyNode.Kind.GreenText -> "chat__message__greentext"
+      BodyNode.Kind.Self -> "chat__message__self"
+    }
+  return EmotePiece.Element(listOf(name))
 }
 
 /** The nodes less the [mark]s and spaces around them that a spoiler's or code's syntax takes. */

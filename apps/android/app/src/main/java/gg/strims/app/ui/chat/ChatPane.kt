@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -132,6 +133,7 @@ fun ChatPane(
   var panels by remember { mutableStateOf(initialPanels) }
   val drafts = remember { mutableStateMapOf<Topic, TextFieldValue>() }
   val emotes = remember { EmoteMenuState() }
+  val pictures = rememberEmotes()
   val carousel = remember { CarouselPlace() }
   val keyboard = LocalSoftwareKeyboardController.current
   val thread = state.activeThread
@@ -140,63 +142,67 @@ fun ChatPane(
   SideEffect { outside.onTouch = { panels = ChatPanels() } }
   LaunchedEffect(drawer.open) { if (!drawer.open) panels = ChatPanels() }
 
-  // The emote menu may be larger than the chat, and lies over what is beside it.
-  BoxWithConstraints(modifier.zIndex(1f).fillMaxSize().background(Colors.layoutChat).imePadding()) {
-    val chat = DpSize(maxWidth, maxHeight)
-    val closeEmotes = Modifier.afterTouch({ panels.emotes }) { panels = panels.copy(emotes = false) }
-    Box(Modifier.fillMaxSize().then(closeEmotes)) {
-      Column(Modifier.fillMaxSize()) {
-        if (!drawer.open || layout.width / layout.height < SHORT_RATIO) {
-          Header(state, actions, carousel, drawer) { panels = panels.copy(rooms = true) }
-        }
-        if (thread != null) {
-          key(thread.topic) {
-            Thread(
-              state,
-              thread,
-              actions,
-              drafts[thread.topic] ?: TextFieldValue(),
-              onDraft = { drafts[thread.topic] = it },
-              onEmotes = {
-                if (!panels.emotes) keyboard?.hide()
-                panels = panels.copy(emotes = !panels.emotes)
-              },
-              onOpen = { ref, found -> onOpen(ref.item(found, rooms)) },
-              Modifier.weight(1f),
-            )
+  val emoteRoom = thread?.let { rememberEmoteRoom(pictures, it.topic, it.assets) }
+  SideEffect { pictures.keep(state.topics) }
+  CompositionLocalProvider(LocalEmoteRoom provides emoteRoom) {
+    // The emote menu may be larger than the chat, and lies over what is beside it.
+    BoxWithConstraints(modifier.zIndex(1f).fillMaxSize().background(Colors.layoutChat).imePadding()) {
+      val chat = DpSize(maxWidth, maxHeight)
+      val closeEmotes = Modifier.afterTouch({ panels.emotes }) { panels = panels.copy(emotes = false) }
+      Box(Modifier.fillMaxSize().then(closeEmotes)) {
+        Column(Modifier.fillMaxSize()) {
+          if (!drawer.open || layout.width / layout.height < SHORT_RATIO) {
+            Header(state, actions, carousel, drawer) { panels = panels.copy(rooms = true) }
+          }
+          if (thread != null) {
+            key(thread.topic) {
+              Thread(
+                state,
+                thread,
+                actions,
+                drafts[thread.topic] ?: TextFieldValue(),
+                onDraft = { drafts[thread.topic] = it },
+                onEmotes = {
+                  if (!panels.emotes) keyboard?.hide()
+                  panels = panels.copy(emotes = !panels.emotes)
+                },
+                onOpen = { ref, found -> onOpen(ref.item(found, rooms)) },
+                Modifier.weight(1f),
+              )
+            }
           }
         }
+        // With no thread the menu is all the chat has.
+        RoomMenu(
+          open = panels.rooms || thread == null,
+          locked = thread == null,
+          state,
+          rooms,
+          actions,
+          drawer,
+          initialPanels.tab,
+          onClose = { panels = panels.copy(rooms = false) },
+        )
       }
-      // With no thread the menu is all the chat has.
-      RoomMenu(
-        open = panels.rooms || thread == null,
-        locked = thread == null,
-        state,
-        rooms,
-        actions,
-        drawer,
-        initialPanels.tab,
-        onClose = { panels = panels.copy(rooms = false) },
-      )
-    }
-    if (panels.emotes && thread != null) {
-      BackHandler(drawer.open) { panels = panels.copy(emotes = false) }
-      val place = placeEmoteMenu(layout, chat)
-      // Not the thread, which every message changes: the menu would compose anew with each.
-      val topic = thread.topic
-      val left = LocalChatOnLeft.current && layout.width / layout.height >= 2
-      EmoteMenu(
-        emotes,
-        thread.assets,
-        state.config,
-        onSelect = { drafts[topic] = (drafts[topic] ?: TextFieldValue()).insertWord(it) },
-        onSkinTone = { tone -> actions.configure { it.copy(emoji_skin_tone = tone) } },
-        onClose = { panels = panels.copy(emotes = false) },
-        Modifier.matchParentSize()
-          .wrapContentSize(if (left) Alignment.BottomStart else Alignment.BottomEnd, unbounded = true)
-          .padding(start = 10.dp, end = 10.dp, bottom = place.bottom)
-          .size(place.width, place.height),
-      )
+      if (panels.emotes && thread != null) {
+        BackHandler(drawer.open) { panels = panels.copy(emotes = false) }
+        val place = placeEmoteMenu(layout, chat)
+        // Not the thread, which every message changes: the menu would compose anew with each.
+        val topic = thread.topic
+        val left = LocalChatOnLeft.current && layout.width / layout.height >= 2
+        EmoteMenu(
+          emotes,
+          thread.assets,
+          state.config,
+          onSelect = { drafts[topic] = (drafts[topic] ?: TextFieldValue()).insertWord(it) },
+          onSkinTone = { tone -> actions.configure { it.copy(emoji_skin_tone = tone) } },
+          onClose = { panels = panels.copy(emotes = false) },
+          Modifier.matchParentSize()
+            .wrapContentSize(if (left) Alignment.BottomStart else Alignment.BottomEnd, unbounded = true)
+            .padding(start = 10.dp, end = 10.dp, bottom = place.bottom)
+            .size(place.width, place.height),
+        )
+      }
     }
   }
 }

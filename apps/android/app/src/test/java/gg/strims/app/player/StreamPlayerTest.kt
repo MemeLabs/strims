@@ -49,7 +49,6 @@ import java.io.File
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.NetworkInterface
-import java.net.Socket
 import java.nio.ByteBuffer
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -222,9 +221,6 @@ class StreamPlayerTest : SvcTest() {
 
   @Test
   fun `this device's own node plays a stream of a network it joins`() {
-    val library = System.getenv("STRIMS_MOBILE")
-    assumeNotNull(library)
-    System.setProperty("uniffi.component.strims_mobile.libraryOverride", library!!)
     connect().use { frontend ->
       val rtmp = channel(frontend)
       publisher = publish(stream(), subtitles(), rtmp)

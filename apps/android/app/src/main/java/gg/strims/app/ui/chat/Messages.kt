@@ -86,18 +86,19 @@ fun Messages(
   }
 
   Box(modifier.pointerInput(Unit) { detectTapGestures { onClearSelected() } }) {
-    LazyColumn(Modifier.fillMaxSize(), list, reverseLayout = true, verticalArrangement = Arrangement.Top) {
-      itemsIndexed(shown.asReversed(), key = { _, item -> item.id }) { i, item ->
-        ChatMessageView(
-          item,
-          continued.getOrElse(shown.lastIndex - i) { false },
-          latest = i == 0,
-          thread.assets,
-          config,
-          self,
-          dimmed = !config.focuses(item.message, thread.selected),
-          actions,
-        )
+    EmoteSurface(Modifier.fillMaxSize()) {
+      LazyColumn(Modifier.fillMaxSize(), list, reverseLayout = true, verticalArrangement = Arrangement.Top) {
+        itemsIndexed(shown.asReversed(), key = { _, item -> item.id }) { i, item ->
+          ChatMessageView(
+            item,
+            continued.getOrElse(shown.lastIndex - i) { false },
+            latest = i == 0,
+            config,
+            self,
+            dimmed = !config.focuses(item.message, thread.selected),
+            actions,
+          )
+        }
       }
     }
     if (!following) {

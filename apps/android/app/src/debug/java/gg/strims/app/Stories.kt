@@ -129,6 +129,7 @@ val stories: Map<String, @Composable () -> Unit> =
       { Main(PlayerState(), DrawerState(open = true), chat = chatStory(USER_PRESENCE_INDICATOR_ARRAY)) },
     "chat_emotes" to
       { Main(PlayerState(), DrawerState(open = true), chat = chatStory(), panels = ChatPanels(emotes = true)) },
+    "chat_modifiers" to { Main(PlayerState(), DrawerState(open = true), chat = modifierStory()) },
     *sessionStories.toList().toTypedArray(),
     *shellStories.toList().toTypedArray(),
     *roomsStories.toList().toTypedArray(),

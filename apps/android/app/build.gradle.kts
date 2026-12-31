@@ -17,14 +17,20 @@ android {
     minSdk = 28
     targetSdk = 36
     versionCode = 1
+    // What hack/android/node.sh builds for.
+    ndk.abiFilters += "arm64-v8a"
     versionName = "0.1"
   }
   buildFeatures {
     buildConfig = true
     compose = true
   }
-  // The stories' emotes, those of the web's.
-  sourceSets.getByName("debug").assets.srcDir("../../../src/devtools/mocks/chat/emotes")
+  // The stories' emotes and modifiers, those of the web's.
+  sourceSets.getByName("debug") {
+    assets.srcDir("../../../src/devtools/mocks/chat/emotes")
+    assets.srcDir("../../../assets/chat/modifiers")
+    assets.srcDir("../../../crates/strims-emote/tests/data")
+  }
   // Without the libraries' other languages, which would win over a user's second choice.
   androidResources.localeFilters += file("../../../assets/locales").list().orEmpty()
   testOptions.unitTests.isIncludeAndroidResources = true
@@ -109,6 +115,8 @@ val generateStrings =
 abstract class BuildNode @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
   @get:Internal abstract val script: RegularFileProperty
   @get:Internal abstract val sdk: DirectoryProperty
+  /** node.sh's command. */
+  @get:Input abstract val target: Property<String>
   @get:OutputDirectory abstract val libraries: DirectoryProperty
 
   init {
@@ -119,15 +127,23 @@ abstract class BuildNode @Inject constructor(private val exec: ExecOperations) :
   fun build() {
     exec.exec {
       environment("ANDROID_HOME", sdk.get().asFile.path)
-      commandLine(script.get().asFile.path, "lib", libraries.get().asFile.path)
+      commandLine(script.get().asFile.path, target.get(), libraries.get().asFile.path)
     }
   }
 }
 
-val buildNode =
-  tasks.register<BuildNode>("buildNode") {
-    script = file("../../../hack/android/node.sh")
-    sdk = androidComponents.sdkComponents.sdkDirectory
+tasks.withType<BuildNode>().configureEach {
+  script = file("../../../hack/android/node.sh")
+  sdk = androidComponents.sdkComponents.sdkDirectory
+}
+
+val buildNode = tasks.register<BuildNode>("buildNode") { target = "lib" }
+
+/** This machine's build of it, for the tests. */
+val buildHostNode =
+  tasks.register<BuildNode>("buildHostNode") {
+    target = "host"
+    libraries = layout.buildDirectory.dir("hostNode")
   }
 
 // Known to release builds alone: a new commit would make every other build's app and tests stale.
@@ -187,13 +203,13 @@ dependencies {
 // fails where a story has changed, and compareRoborazziDebug only shows it.
 roborazzi { outputDir = file("src/test/screenshots") }
 
-// The strims-svc binary the RPC tests run, and a host build of crates/strims-mobile
-// (target/debug/libstrims_mobile.so); without them their tests are skipped.
+// STRIMS_SVC is the strims-svc binary the RPC tests run; without it they are skipped.
 tasks.withType<Test>().configureEach {
-  val node = providers.environmentVariable("STRIMS_MOBILE")
-  inputs.property("node", node).optional(true)
+  val node = buildHostNode.flatMap { it.libraries.file("libstrims_mobile.so") }
+  val library = layout.buildDirectory.file("hostNode/libstrims_mobile.so").get().asFile.path
+  systemProperty("uniffi.component.strims_mobile.libraryOverride", library)
   val svc = providers.environmentVariable("STRIMS_SVC")
   inputs.property("svc", svc).optional(true)
   // What they hold too, or a pass of an earlier build would stand.
-  inputs.files(listOf(node, svc).mapNotNull { it.orNull }).withPathSensitivity(PathSensitivity.NONE).withPropertyName("nodeFiles")
+  inputs.files(node, listOfNotNull(svc.orNull)).withPathSensitivity(PathSensitivity.NONE).withPropertyName("nodeFiles")
 }

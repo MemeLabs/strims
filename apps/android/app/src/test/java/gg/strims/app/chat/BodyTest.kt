@@ -3,6 +3,7 @@
 
 package gg.strims.app.chat
 
+import gg.strims.app.node.EmotePiece
 import gg.strims.ppspp.proto.Message
 import gg.strims.ppspp.proto.Message.Entities
 import org.junit.Assert.assertEquals
@@ -56,5 +57,34 @@ class BodyTest {
     val nodes = listOf(BodyNode.Text("|| a"), BodyNode.Text("b ||"))
     assertEquals("ab", nodes.trimMarks('|').show())
     assertEquals(71, shortenLink("https://strims.gg/" + "x".repeat(90)).length)
+  }
+
+  @Test
+  fun anEmotesNeighborsAreThoseInItsElement() {
+    fun emote(start: Int, name: String, vararg modifiers: String) =
+      Entities.Emote(bounds(start, start + 1), name, modifiers.toList())
+    val entities =
+      Entities(
+        emotes = listOf(emote(0, "a", "wide"), emote(2, "b"), emote(8, "c"), emote(12, "a")),
+        tags = listOf(Entities.Tag(bounds(4, 5), "t")),
+        spoilers = listOf(Entities.Spoiler(bounds(6, 11))),
+      )
+    val nodes = Message(body = "a b t ||c|| a", entities = entities).formatBody(ChatConfig.DEFAULT_UI_CONFIG)
+    val pieces = BodyPieces(nodes, listOf("b"))
+    fun element(name: String) = EmotePiece.Element(listOf(name))
+    assertEquals(
+      listOf(
+        listOf(
+          EmotePiece.Emote("a", listOf("wide")),
+          element("chat__hidden_emote"),
+          element("chat__message__tag"),
+          element("chat__message__spoiler"),
+          EmotePiece.Emote("a", emptyList()),
+        ),
+        listOf(EmotePiece.Emote("c", emptyList())),
+      ),
+      pieces.groups,
+    )
+    assertEquals(setOf(0 to 0, 0 to 4, 1 to 0), pieces.places.values.toSet())
   }
 }

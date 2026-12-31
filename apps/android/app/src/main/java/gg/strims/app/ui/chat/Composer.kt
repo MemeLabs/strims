@@ -163,7 +163,7 @@ private fun Suggestions(
   onSelect: (Suggestion) -> Unit,
 ) {
   val shape = RoundedCornerShape(3.2.dp)
-  Column(
+  EmoteSurface(
     modifier
       .padding(start = 5.dp, end = 10.dp)
       .fillMaxWidth()
@@ -171,32 +171,33 @@ private fun Suggestions(
       .clip(shape)
       .background(Colors.input)
       .heightIn(max = 220.dp)
-      .verticalScroll(rememberScrollState())
   ) {
-    for ((type, suggestions) in completion.suggestions.groupBy { it.type }) {
-      val label =
-        when (type) {
-          Suggestion.Type.Member -> R.string.chat_composer_members
-          Suggestion.Type.Tag -> R.string.chat_composer_tags
-          Suggestion.Type.Command -> R.string.chat_composer_commands
-          Suggestion.Type.Emote -> R.string.chat_composer_emotes
-          Suggestion.Type.Modifier -> R.string.chat_composer_modifiers
-        }
-      BasicText(
-        tr(label).uppercase(),
-        Modifier.fillMaxWidth().background(Colors.chatMenu).padding(horizontal = 10.dp, vertical = 6.dp),
-        style.copy(fontWeight = FontWeight.Bold),
-      )
-      for (suggestion in suggestions) {
-        Row(
-          Modifier.fillMaxWidth().clickable { onSelect(suggestion) }.padding(horizontal = 10.dp, vertical = 8.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          val emote = assets.emotes[suggestion.value].takeIf { type == Suggestion.Type.Emote }
-          if (emote != null && config.ui.autocomplete_emote_preview) {
-            EmoteView(emote, config.ui.animate_forever, Modifier.padding(end = 10.dp))
+    Column(Modifier.verticalScroll(rememberScrollState())) {
+      for ((type, suggestions) in completion.suggestions.groupBy { it.type }) {
+        val label =
+          when (type) {
+            Suggestion.Type.Member -> R.string.chat_composer_members
+            Suggestion.Type.Tag -> R.string.chat_composer_tags
+            Suggestion.Type.Command -> R.string.chat_composer_commands
+            Suggestion.Type.Emote -> R.string.chat_composer_emotes
+            Suggestion.Type.Modifier -> R.string.chat_composer_modifiers
           }
-          BasicText(suggestion.value, style = style)
+        BasicText(
+          tr(label).uppercase(),
+          Modifier.fillMaxWidth().background(Colors.chatMenu).padding(horizontal = 10.dp, vertical = 6.dp),
+          style.copy(fontWeight = FontWeight.Bold),
+        )
+        for (suggestion in suggestions) {
+          Row(
+            Modifier.fillMaxWidth().clickable { onSelect(suggestion) }.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            val emote = assets.emotes[suggestion.value].takeIf { type == Suggestion.Type.Emote }
+            if (emote != null && config.ui.autocomplete_emote_preview) {
+              EmoteView(emote.name, config.ui, Modifier.padding(end = 7.dp))
+            }
+            BasicText(suggestion.value, style = style)
+          }
         }
       }
     }

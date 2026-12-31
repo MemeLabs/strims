@@ -9,14 +9,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.text.LinkAnnotation
 import gg.strims.app.chat.ChatConfig
 import gg.strims.app.chat.ChatMessage
-import gg.strims.app.chat.RoomAssets
 import gg.strims.app.ui.chat.ChatMessageView
 import gg.strims.app.ui.chat.MessageActions
-import gg.strims.ppspp.proto.AssetBundle
-import gg.strims.ppspp.proto.Emote
-import gg.strims.ppspp.proto.EmoteFileType
-import gg.strims.ppspp.proto.EmoteImage
-import gg.strims.ppspp.proto.EmoteScale
 import gg.strims.ppspp.proto.Message
 import gg.strims.ppspp.proto.Message.Entities
 import gg.strims.ppspp.proto.Message.Entities.Bounds
@@ -33,13 +27,12 @@ import org.robolectric.annotation.Config
 class ChatMessageViewTest {
   @get:Rule val compose = createComposeRule()
 
-  private fun show(message: Message, assets: RoomAssets = RoomAssets()) =
+  private fun show(message: Message) =
     compose.setContent {
       ChatMessageView(
         ChatMessage(1, message),
         continued = false,
         latest = true,
-        assets,
         ChatConfig(),
         null,
         dimmed = false,
@@ -60,22 +53,5 @@ class ChatMessageViewTest {
         .single()
     val urls = text.getLinkAnnotations(0, text.length).mapNotNull { (it.item as? LinkAnnotation.Url)?.url }
     assertEquals(listOf("http://a.b"), urls)
-  }
-
-  @Test
-  fun aServersOddEmotesAreHarmless() {
-    fun emote(id: Long, name: String) =
-      Emote(
-        id = id,
-        name = name,
-        images =
-          listOf(
-            EmoteImage("?".encodeUtf8(), EmoteFileType.FILE_TYPE_PNG, 1 shl 30, -1, EmoteScale.EMOTE_SCALE_1X)
-          ),
-      )
-    val assets = RoomAssets() + AssetBundle(emotes = listOf(emote(1, ""), emote(2, "Big")))
-    val emotes = listOf(Entities.Emote(Bounds(0, 2), ""), Entities.Emote(Bounds(3, 6), "Big"))
-    show(Message(body = "hi Big", nick = "a", entities = Entities(emotes = emotes)), assets)
-    compose.onNodeWithText("hi", substring = true).assertExists()
   }
 }

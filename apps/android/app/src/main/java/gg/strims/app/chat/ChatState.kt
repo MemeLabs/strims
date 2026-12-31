@@ -6,7 +6,6 @@ package gg.strims.app.chat
 import gg.strims.app.Phrase
 import gg.strims.ppspp.proto.AssetBundle
 import gg.strims.ppspp.proto.Emote
-import gg.strims.ppspp.proto.EmoteEffect
 import gg.strims.ppspp.proto.Message
 import gg.strims.ppspp.proto.MessageState
 import gg.strims.ppspp.proto.Modifier
@@ -55,6 +54,19 @@ data class RoomAssets(
   val modifiers: List<String> =
     modifiersById.values.filter { !it.internal_ }.map { it.name }.sorted()
   val tags: Map<String, Tag> = tagsById.values.associateBy { it.name }
+
+  /** What makes [old]'s emotes and modifiers these. */
+  fun since(old: RoomAssets): AssetBundle {
+    // By identity: comparing them would read all their pictures.
+    fun <T> changed(now: Map<Long, T>, then: Map<Long, T>) = now.filter { (id, it) -> then[id] !== it }.values.toList()
+    val ids = emotesById.keys + modifiersById.keys
+    return AssetBundle(
+      is_delta = true,
+      removed_ids = (old.emotesById.keys + old.modifiersById.keys - ids).toList(),
+      emotes = changed(emotesById, old.emotesById),
+      modifiers = changed(modifiersById, old.modifiersById),
+    )
+  }
 
   operator fun plus(bundle: AssetBundle): RoomAssets {
     val base = if (bundle.is_delta) this else RoomAssets()
@@ -254,23 +266,3 @@ fun List<ChatMessage>.isContinuation(i: Int): Boolean {
 
 val Message.isCombo: Boolean
   get() = (entities?.emotes?.singleOrNull()?.combo ?: 0) > 0
-
-val Emote.sprite: EmoteEffect.SpriteAnimation?
-  get() = effects.firstNotNullOfOrNull { it.sprite_animation }?.takeIf { it.frame_count > 0 }
-
-/**
- * The frame a sprite shows [elapsedMs] into its animation, and null once it
- * has ended on [restingFrame]. Only a sprite that loops forever does so for
- * [forever].
- */
-fun EmoteEffect.SpriteAnimation.frameAt(elapsedMs: Long, forever: Boolean): Int? {
-  if (duration_ms <= 0) return null
-  val total = duration_ms.toLong() * iteration_count + duration_ms.toLong() * end_on_frame / frame_count
-  if (!(forever && loop_forever) && elapsedMs >= total) return null
-  val frame = (elapsedMs % duration_ms * frame_count / duration_ms).toInt()
-  val backwards = alternate_direction && elapsedMs / duration_ms % 2 == 1L
-  return if (backwards) frame_count - 1 - frame else frame
-}
-
-val EmoteEffect.SpriteAnimation.restingFrame: Int
-  get() = (end_on_frame - 1).coerceIn(0, frame_count - 1)

@@ -8,7 +8,7 @@ import gg.strims.app.ui.chat.parseMaxLines
 import gg.strims.network.v1.directory.Listing
 import gg.strims.ppspp.proto.AssetBundle
 import gg.strims.ppspp.proto.Emote
-import gg.strims.ppspp.proto.EmoteEffect.SpriteAnimation
+import gg.strims.ppspp.proto.Modifier
 import gg.strims.ppspp.proto.Message
 import gg.strims.ppspp.proto.Message.Entities
 import gg.strims.ppspp.proto.WhisperRecord
@@ -100,16 +100,17 @@ class ChatStateTest {
   }
 
   @Test
-  fun aSpriteStepsLoopsAndRests() {
-    val sprite = SpriteAnimation(frame_count = 4, duration_ms = 400, iteration_count = 2, end_on_frame = 2)
-    assertEquals(listOf(0, 1, 3, 0), listOf(0L, 100, 399, 400).map { sprite.frameAt(it, true) })
-    assertEquals(1, sprite.frameAt(999, true))
-    assertNull(sprite.frameAt(1000, true))
-    assertEquals(1, sprite.restingFrame)
-    val loop = sprite.copy(loop_forever = true, alternate_direction = true)
-    assertEquals(3, loop.frameAt(400, true))
-    assertEquals(0, loop.frameAt(40_000, true))
-    assertNull(loop.frameAt(40_000, false))
+  fun aRoomsAssetsSayWhatChanged() {
+    val (a, b) = listOf("a", "b").mapIndexed { i, name -> Emote(id = i + 1L, name = name) }
+    val wide = Modifier(id = 3, name = "wide")
+    val old = RoomAssets() + AssetBundle(emotes = listOf(a, b), modifiers = listOf(wide))
+    assertEquals(AssetBundle(is_delta = true, emotes = listOf(a, b), modifiers = listOf(wide)), old.since(RoomAssets()))
+    assertEquals(AssetBundle(is_delta = true), old.since(old))
+    val c = b.copy(name = "c")
+    val delta = old + AssetBundle(is_delta = true, removed_ids = listOf(1), emotes = listOf(c))
+    assertEquals(AssetBundle(is_delta = true, removed_ids = listOf(1), emotes = listOf(c)), delta.since(old))
+    val new = old + AssetBundle(emotes = listOf(a))
+    assertEquals(AssetBundle(is_delta = true, removed_ids = listOf(2, 3)), new.since(old))
   }
 
   @Test

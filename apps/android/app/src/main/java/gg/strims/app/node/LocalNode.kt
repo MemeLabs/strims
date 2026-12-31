@@ -7,9 +7,6 @@ import android.content.Context
 import android.os.Build
 import android.util.Log
 import gg.strims.app.BuildConfig
-import gg.strims.app.Phrase
-import gg.strims.app.PhraseException
-import gg.strims.app.R
 import gg.strims.app.rpc.RpcClient
 import gg.strims.app.rpc.Transport
 import java.io.File
@@ -55,9 +52,6 @@ class LocalNode(private val store: File) {
           )
         } catch (e: NodeException) {
           throw IOException(e.message, e)
-        } catch (_: LinkageError) {
-          // The app has no build of the node for the device's processor.
-          throw PhraseException(Phrase(R.string.landing_noLocalNode))
         }
       }
     }

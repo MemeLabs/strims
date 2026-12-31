@@ -16,14 +16,9 @@ on it is in `CONVENTIONS.md`.
   Safari tab, in portrait and landscape, with the main panels swapped and
   not. Then set the layout's back-swipe guard from it: its band
   (`BACK_SWIPE_EDGE_PX`), or no guard.
-- Show emotes in the Android app with `strims-emote-stage`, through
-  `strims-mobile`'s uniffi, as the Linux app does (`src/ui/emotes`).
-  - Layers cross uniffi as records, and pixels are read by pointer.
-  - A `Decoder` for GIFs and SVGs, and `Glyphs` for emoji.
-  - The chat setting "Animate emotes", following the system's "Remove
-    animations", through `Show::motion`.
-  - Then measure on a phone, with `compare --bench`'s chat of 40, and set
-    `Limits::draw_rate` and `Limits::redraw_interval` from it.
+- Measure the Android app's emotes on a phone, with `compare --bench`'s
+  chat of 40, and set `Limits::draw_rate` and `Limits::redraw_interval`
+  from it.
 
 ### Chat logic shared by the apps
 One crate holds how chat behaves, and each app keeps its platform's own
@@ -115,7 +110,9 @@ checks it.
     400x300 it asks for in portrait.
 - **Chat messages and the composer**, on the Rust libraries they are to
   share with the other apps.
-  - Draw emote modifiers and emotes' style sheets, which are CSS.
+  - The chat setting "Animate emotes", following the system's "Remove
+    animations", through `Show::motion`.
+  - Give emotes a mouse's hover (`Stage::set_hover`).
   - A tap on the newest message, if it's one emote, starts a combo. Combos
     are no one's: not dimmed, tagged or highlighted; they show the time and
     the web's animations, and joining one sends its last text.
@@ -134,7 +131,6 @@ checks it.
   - Select and copy a message's text. Mark a failed whisper with an icon a
     screen reader reads.
   - An emote's details on a tap: large, its code, its contributor.
-  - Compact emote spacing keeps tall emotes from stretching the line.
   - Format the draft as it's typed, delete an emote whole, keep suggestions
     while typing, suggest emoji, send with a swipe up.
   - Flair, whispers inside rooms and banned messages, each with its

@@ -10,7 +10,9 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
@@ -52,14 +54,15 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import gg.strims.app.R
 import gg.strims.app.chat.BodyNode
 import gg.strims.app.chat.BodyNode.Kind
+import gg.strims.app.chat.BodyPieces
 import gg.strims.app.chat.ChatConfig
 import gg.strims.app.chat.ChatMessage
-import gg.strims.app.chat.RoomAssets
 import gg.strims.app.chat.chosenColor
 import gg.strims.app.chat.formatBody
 import gg.strims.app.chat.generatedColor
@@ -70,7 +73,9 @@ import gg.strims.app.chat.trimMarks
 import gg.strims.app.ui.Colors
 import gg.strims.app.ui.tr
 import gg.strims.ppspp.proto.Message
+import gg.strims.ppspp.proto.Message.Entities
 import gg.strims.ppspp.proto.MessageState
+import gg.strims.ppspp.proto.UIConfig
 import gg.strims.ppspp.proto.UIConfig.UserPresenceIndicator
 import java.util.Date
 import okio.ByteString
@@ -86,6 +91,7 @@ class MessageActions(
 )
 
 private val LINE_HEIGHT = 22.4.sp
+private const val DIMMED = 0.3f
 
 private val chatTextStyle =
   TextStyle(
@@ -106,7 +112,6 @@ fun ChatMessageView(
   item: ChatMessage,
   continued: Boolean,
   latest: Boolean,
-  assets: RoomAssets,
   config: ChatConfig,
   self: ByteString?,
   dimmed: Boolean,
@@ -127,7 +132,7 @@ fun ChatMessageView(
   val frame =
     Modifier.padding(top = if (continued) 0.dp else 2.dp)
       .fillMaxWidth()
-      .alpha(if (dimmed) 0.3f else 1f)
+      .alpha(if (dimmed) DIMMED else 1f)
       .background(background)
       .drawBehind {
         if (tag != null) drawRect(tag, size = Size(4.dp.toPx(), size.height))
@@ -139,9 +144,9 @@ fun ChatMessageView(
       }
       .padding(start = 7.dp, top = 3.dp, end = 13.dp, bottom = 3.dp)
   if (config.ui.formatter_combo && message.isCombo) {
-    Combo(message, latest, assets, config, frame, actions)
+    Combo(message, latest, config, frame, if (dimmed) DIMMED else 1f, actions)
   } else {
-    MessageText(message, continued, assets, config, frame, actions)
+    MessageText(message, continued, config, frame, if (dimmed) DIMMED else 1f, actions)
   }
 }
 
@@ -149,19 +154,23 @@ fun ChatMessageView(
 private fun MessageText(
   message: Message,
   continued: Boolean,
-  assets: RoomAssets,
   config: ChatConfig,
   modifier: Modifier,
+  alpha: Float,
   actions: MessageActions,
 ) {
   val density = LocalDensity.current
   val haptics = LocalHapticFeedback.current
   val currentActions by rememberUpdatedState(actions)
   var revealed by remember(message) { mutableStateOf(emptySet<Int>()) }
+  val nodes = remember(message, config.ui) { message.formatBody(config.ui) }
+  val emotes = rememberEmotes(nodes, config.ui)
+  // By their sizes, which change with the room's assets.
+  val places = emotes?.places()
   val rendered =
-    remember(message, continued, assets, config.ui, density, revealed) {
+    remember(message, continued, config.ui, density, revealed, places, alpha) {
       MessageRenderer(
-          message, assets, config, density, revealed,
+          message, nodes, places.orEmpty(), config, density, revealed, alpha,
           onSelect = { currentActions.onSelect(it) },
           onSpoiler = { revealed = if (it in revealed) revealed - it else revealed + it },
         )
@@ -280,12 +289,40 @@ private class RenderedMessage(
   val users: List<Pair<IntRange, ChatUser>>,
 )
 
+/** Where an emote is drawn, and the room it takes up. */
+private data class EmotePlace(val view: ULong, val size: DpSize)
+
+/** A message's emotes while they're in the composition. */
+private class MessageEmotes(private val pieces: BodyPieces, private val shown: List<ShownEmotes>) {
+  /** By their entities; those the room can't show are left out. */
+  fun places(): Map<BodyNode.Entity, EmotePlace> =
+    pieces.places
+      .mapNotNull { (node, place) ->
+        val line = shown[place.first]
+        val view = line.view(place.second)
+        view?.let(line::size)?.let { node to EmotePlace(view, it) }
+      }
+      .toMap()
+}
+
+@Composable
+private fun rememberEmotes(nodes: List<BodyNode>, ui: UIConfig): MessageEmotes? {
+  val pieces = remember(nodes, ui.hidden_emotes) { BodyPieces(nodes, ui.hidden_emotes) }
+  val room = LocalEmoteRoom.current ?: return null
+  if (pieces.groups.isEmpty()) return null
+  val show = emoteShow(ui)
+  val shown = pieces.groups.map { remember(room, it, show) { ShownEmotes(room, it, show) } }
+  return MessageEmotes(pieces, shown)
+}
+
 private class MessageRenderer(
   private val message: Message,
-  private val assets: RoomAssets,
+  private val nodes: List<BodyNode>,
+  private val emotes: Map<BodyNode.Entity, EmotePlace>,
   private val config: ChatConfig,
   private val density: Density,
   private val revealed: Set<Int>,
+  private val alpha: Float,
   private val onSelect: (List<ByteString>) -> Unit,
   private val onSpoiler: (Int) -> Unit,
 ) {
@@ -301,7 +338,6 @@ private class MessageRenderer(
         append(formatTime(message.server_time, config.ui.timestamp_format) + " ")
       }
     }
-    val nodes = message.formatBody(config.ui)
     if (message.entities?.self_message != null) {
       text.withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
         append("*")
@@ -368,12 +404,13 @@ private class MessageRenderer(
     for (node in nodes) {
       when (node) {
         is BodyNode.Text -> text.append(node.text.replace(lineBreak, " "))
-        is BodyNode.Entity -> entity(node.kind, node.children, hidden)
+        is BodyNode.Entity -> entity(node, hidden)
       }
     }
   }
 
-  private fun entity(kind: Kind, children: List<BodyNode>, hidden: Boolean) {
+  private fun entity(node: BodyNode.Entity, hidden: Boolean) {
+    val (kind, children) = node
     val content = { body(children, hidden) }
     if (hidden && kind != Kind.Spoiler && kind !is Kind.Emote) return content()
     when (kind) {
@@ -387,7 +424,7 @@ private class MessageRenderer(
           }
         }
       }
-      is Kind.Emote -> emote(kind, children, hidden)
+      is Kind.Emote -> emote(node, kind.entity, hidden)
       is Kind.Nick -> {
         val nick = kind.entity
         val label = if (config.ui.normalize_alias_case) nick.nick else children.plainText().removePrefix("@")
@@ -415,20 +452,25 @@ private class MessageRenderer(
     }
   }
 
-  private fun emote(kind: Kind.Emote, children: List<BodyNode>, hidden: Boolean) {
-    val emote = assets.emotes[kind.entity.name]
-    if (emote == null || emote.name.isEmpty() || emote.images.isEmpty()) return body(children, hidden)
+  private fun emote(node: BodyNode.Entity, emote: Entities.Emote, hidden: Boolean) {
     if (emote.name in config.ui.hidden_emotes) {
       val color = if (hidden) Color.Transparent else Colors.chatHiddenEmote
-      return text.withStyle(SpanStyle(color = color)) { body(children, hidden) }
+      return text.withStyle(SpanStyle(color = color)) { body(node.children, hidden) }
     }
-    val size = emote.displaySize(density.density)
-    val margin = if (config.ui.compact_emote_spacing) 0.dp else 3.dp
-    place(size.width + margin * 2, size.height, emote.name) {
-      if (!hidden) EmoteView(emote, config.ui.animate_forever, Modifier.padding(horizontal = margin))
+    val (view, size) = emotes[node] ?: return body(node.children, hidden)
+    val compact = config.ui.compact_emote_spacing
+    // Compact, it takes up no height, and is a little above the middle of its line.
+    val height = if (compact) 1.dp else size.height
+    val rise = if (compact) size.height * -0.1f else 0.dp
+    place(size.width, height, emote.code) {
+      if (!hidden) EmoteView(view, size, emote.code, Modifier.offset(y = rise).wrapContentSize(unbounded = true), alpha)
     }
   }
 }
+
+/** As it's typed. */
+private val Entities.Emote.code
+  get() = (listOf(name) + modifiers).joinToString(":")
 
 private val webLink = Regex("^https?://", RegexOption.IGNORE_CASE)
 private val lineBreak = Regex("[\\n\\u000B\\u000C\\r\\u0085\\u2028\\u2029]")
@@ -459,13 +501,14 @@ private val comboShadow = Shadow(Color.Black, Offset(2f, 2f), 2f)
 private fun Combo(
   message: Message,
   latest: Boolean,
-  assets: RoomAssets,
   config: ChatConfig,
   modifier: Modifier,
+  alpha: Float,
   actions: MessageActions,
 ) {
   val entity = message.entities?.emotes?.single() ?: return
-  val emote = assets.emotes[entity.name]
+  val nodes = remember(message, config.ui) { message.formatBody(config.ui) }
+  val emotes = rememberEmotes(nodes, config.ui)?.places().orEmpty()
   val size =
     when (entity.combo) {
       in 0..4 -> 19.2.sp
@@ -479,14 +522,15 @@ private fun Combo(
   Row(
     modifier.then(
       if (latest) Modifier.clickable(onClickLabel = tr(R.string.chat_joinCombo)) {
-          actions.onRepeat((listOf(entity.name) + entity.modifiers).joinToString(":"))
+          actions.onRepeat(entity.code)
         }
       else Modifier
     ),
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    if (emote != null && emote.name !in config.ui.hidden_emotes) {
-      EmoteView(emote, config.ui.animate_forever, Modifier.padding(horizontal = 3.dp))
+    val emote = emotes.values.singleOrNull()
+    if (emote != null) {
+      EmoteView(emote.view, emote.size, entity.code, alpha = alpha)
     } else {
       BasicText(entity.name, Modifier.padding(end = 3.dp), style)
     }

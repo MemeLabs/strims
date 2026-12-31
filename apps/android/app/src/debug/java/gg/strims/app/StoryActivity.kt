@@ -8,6 +8,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.CompositionLocalProvider
+import gg.strims.app.ui.chat.Emotes
+import gg.strims.app.ui.chat.LocalEmotes
 
 /**
  * Shows one screen with fixed data, as the web's storybook does:
@@ -19,6 +22,13 @@ class StoryActivity : ComponentActivity() {
     val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
     enableEdgeToEdge(bars, bars)
     val story = intent.getStringExtra("story")
-    setContent { stories.getValue(story ?: "login")() }
+    setContent {
+      CompositionLocalProvider(LocalEmotes provides emotes) { stories.getValue(story ?: "login")() }
+    }
+  }
+
+  companion object {
+    /** The emotes the stories show, in place of a chat's own. */
+    var emotes: Emotes? = null
   }
 }

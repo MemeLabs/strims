@@ -18,14 +18,20 @@ import gg.strims.app.chat.Topic
 import gg.strims.network.v1.directory.Listing
 import gg.strims.ppspp.proto.AssetBundle
 import gg.strims.ppspp.proto.Emote
+import gg.strims.ppspp.proto.EmoteEffect
 import gg.strims.ppspp.proto.EmoteFileType
 import gg.strims.ppspp.proto.EmoteImage
 import gg.strims.ppspp.proto.EmoteScale
 import gg.strims.ppspp.proto.Message
 import gg.strims.ppspp.proto.Message.Entities
+import gg.strims.ppspp.proto.Modifier
+import gg.strims.ppspp.proto.StyleSheet
 import gg.strims.ppspp.proto.UIConfig.UserPresenceIndicator
+import gg.strims.type.Image
+import gg.strims.type.ImageType
 import okio.ByteString.Companion.encodeUtf8
 import okio.ByteString.Companion.toByteString
+import org.json.JSONArray
 
 private val self = "jbpratt".encodeUtf8()
 private val room = Topic(Topic.Type.Room, "room".encodeUtf8())
@@ -89,6 +95,58 @@ fun chatStory(
   }
 }
 
+/** Emotes with each of chat-gui's modifiers, and some with several. */
+@Composable
+fun modifierStory(): ChatState {
+  val files = LocalContext.current.assets
+  return remember {
+    fun file(name: String) = files.open(name).use { it.readBytes() }.toByteString()
+    val modifiers = JSONArray(file("modifiers.json").utf8()).let { all -> List(all.length()) { all.getJSONObject(it) } }
+    val sheets =
+      modifiers.mapIndexed { i, m ->
+        val css = m.getJSONArray("css").let { css -> List(css.length()) { css.getString(it) } }
+        val sizes = m.getJSONObject("assets")
+        val assets =
+          sizes.keys().asSequence().map { name ->
+            val type = if (name.endsWith(".svg")) ImageType.IMAGE_TYPE_SVG else ImageType.IMAGE_TYPE_PNG
+            val size = sizes.getJSONArray(name)
+            StyleSheet.Asset(name, Image(type, size.getInt(1), size.getInt(0), file(name)))
+          }
+        Modifier(
+          id = 100L + i,
+          name = m.getString("name"),
+          priority = m.getInt("priority"),
+          style_sheet = StyleSheet(css = css.joinToString("\n"), assets = assets.toList()),
+          extra_wrap_count = m.getInt("extra_wraps"),
+        )
+      }
+    fun emote(id: Long, name: String, path: String, sprite: EmoteEffect.SpriteAnimation? = null): Emote {
+      val data = file(path)
+      val size = BitmapFactory.decodeByteArray(data.toByteArray(), 0, data.size)
+      val image = EmoteImage(data, EmoteFileType.FILE_TYPE_PNG, size.height, size.width, EmoteScale.EMOTE_SCALE_4X)
+      return Emote(id = id, name = name, images = listOf(image), effects = listOfNotNull(sprite).map { EmoteEffect(sprite_animation = it) })
+    }
+    val run = EmoteEffect.SpriteAnimation(6, 420, iteration_count = 12, loop_forever = true)
+    val emotes =
+      listOf(
+        emote(1, "FeelsGoodMan", "static/FeelsGoodMan.png"),
+        emote(2, "PeepoRun", "animated/PeepoRun.png", run),
+      )
+    val names = emotes.map { it.name }.toSet()
+    val codes =
+      modifiers.map { it.getString("name") }.map { "FeelsGoodMan:$it PeepoRun:$it" } +
+        listOf("FeelsGoodMan:wide:spin PeepoRun:love:wide FeelsGoodMan", "PeepoRun:angel:gold FeelsGoodMan:pride")
+    val messages =
+      codes.chunked(3).mapIndexed { i, some ->
+        ChatMessage(i.toLong(), message("widdlez", some.joinToString(" "), names))
+      }
+    val assets = RoomAssets() + AssetBundle(emotes = emotes, modifiers = sheets)
+    val thread =
+      ChatThread(room, "network".encodeUtf8(), "test server", open = true, messages = messages, assets = assets)
+    ChatState(self = self).open(thread)
+  }
+}
+
 private fun message(nick: String, body: String, emotes: Set<String>): Message {
   val words = Regex("\\S+").findAll(body).toList()
   fun MatchResult.bounds() =
@@ -102,7 +160,11 @@ private fun message(nick: String, body: String, emotes: Set<String>): Message {
     body = body,
     entities =
       Entities(
-        emotes = words.filter { it.value in emotes }.map { Entities.Emote(it.bounds(), name = it.value) },
+        emotes =
+          words
+            .map { it to it.value.split(':') }
+            .filter { (_, code) -> code[0] in emotes }
+            .map { (word, code) -> Entities.Emote(word.bounds(), code[0], code.drop(1)) },
         nicks =
           words
             .filter { w -> lines.any { it.first == w.value } }

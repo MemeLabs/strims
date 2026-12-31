@@ -11,6 +11,7 @@ import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
+import gg.strims.app.ui.chat.Emotes
 import java.util.TimeZone
 import kotlin.coroutines.EmptyCoroutineContext
 import org.junit.Rule
@@ -41,12 +42,18 @@ class StoriesTest(private val story: String, private val orientation: String) {
     }
     // Stopped, the clock lets a spinner be drawn at the same angle every time.
     compose.mainClock.autoAdvance = false
+    // Its own time too, and pictures that are drawn as soon as they're missing.
+    val emotes = Emotes({ compose.mainClock.currentTime * 1_000_000 }, EmptyCoroutineContext, ULong.MAX_VALUE / 4u)
+    StoryActivity.emotes = emotes
     val intent =
       Intent(ApplicationProvider.getApplicationContext(), StoryActivity::class.java).putExtra("story", story)
     ActivityScenario.launch<StoryActivity>(intent).use {
       compose.mainClock.advanceTimeBy(1_000)
+      compose.runOnUiThread { emotes.settle() }
       captureScreenRoboImage("${story}_$orientation.png")
     }
+    emotes.close()
+    StoryActivity.emotes = null
   }
 
   companion object {

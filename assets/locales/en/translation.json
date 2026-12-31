@@ -633,7 +633,6 @@
     "passwordRequired": "Password is required",
     "advanced": "Advanced",
     "serverAddress": "Server address",
-    "noLocalNode": "The app can't run a node on this device. Enter a server address.",
     "urlInvalid": "Invalid url",
     "urlInsecure": "This version of the app only makes secure connections. Use a wss:// address.",
     "stayLoggedIn": "Stay logged in",
