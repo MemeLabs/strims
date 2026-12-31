@@ -34,6 +34,8 @@ android {
   // Without the libraries' other languages, which would win over a user's second choice.
   androidResources.localeFilters += file("../../../assets/locales").list().orEmpty()
   testOptions.unitTests.isIncludeAndroidResources = true
+  // The node's library calls back into the copy of the app that loaded it last, and each mode has one of its own.
+  testOptions.unitTests.all { it.systemProperty("robolectric.graphicsMode", "NATIVE") }
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17

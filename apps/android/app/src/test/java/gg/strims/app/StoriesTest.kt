@@ -21,11 +21,9 @@ import org.robolectric.ParameterizedRobolectricTestRunner
 import org.robolectric.ParameterizedRobolectricTestRunner.Parameters
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.GraphicsMode
 
 /** Compares each story, upright and on its side, with its picture in src/test/screenshots. */
 @RunWith(ParameterizedRobolectricTestRunner::class)
-@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [36])
 class StoriesTest(private val story: String, private val orientation: String) {
   @get:Rule val compose = createEmptyComposeRule()

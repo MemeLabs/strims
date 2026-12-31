@@ -395,15 +395,18 @@ class MainLayoutTest {
     }
   }
 
+  private fun cancelTop() = compose.onNodeWithText("Cancel").getBoundsInRoot().top
+
   @Test
   fun `search closed and opened again at once stays open where it was`() {
     show()
     search("stream 7")
+    val rest = cancelTop()
     compose.mainClock.autoAdvance = false
     fun partWay() {
       compose.waitForIdle()
       compose.mainClock.advanceTimeBy(80)
-      assertTrue(compose.onNodeWithText("Cancel").getBoundsInRoot().top > 0.dp)
+      assertTrue(cancelTop() > rest)
     }
     repeat(3) {
       compose.onNodeWithText("Cancel").performSemanticsAction(SemanticsActions.OnClick)
@@ -415,7 +418,7 @@ class MainLayoutTest {
     compose.mainClock.autoAdvance = true
     compose.waitForIdle()
     field().assertTextContains("stream 7")
-    assertEquals(0.dp, compose.onNodeWithText("Cancel").getBoundsInRoot().top)
+    assertEquals(rest, cancelTop())
   }
 
   private fun press(key: Int, meta: Int = KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON) {
@@ -458,6 +461,7 @@ class MainLayoutTest {
   fun `search closes when its list is pulled down past its top`() {
     show()
     search("stream")
+    val rest = cancelTop()
     val drag = { from: Float, to: Float, ms: Long ->
       compose.onRoot().performTouchInput { swipe(Offset(200f, from), Offset(200f, to), ms) }
       compose.waitForIdle()
@@ -467,7 +471,7 @@ class MainLayoutTest {
     field().assertExists()
     drag(300f, 420f, 2_000)
     field().assertExists()
-    assertEquals(0.dp, compose.onNodeWithText("Cancel").getBoundsInRoot().top)
+    assertEquals(rest, cancelTop())
     drag(300f, 700f, 2_000)
     field().assertDoesNotExist()
     tap("Search")
