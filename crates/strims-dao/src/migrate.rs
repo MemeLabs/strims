@@ -34,6 +34,8 @@ pub(crate) async fn step<K: Kv>(tx: &mut WriteTx<K>, from: u32) -> Result<(), Er
             }
             Ok(())
         }
+        // Chat settings without `animate_emotes` follow the system.
+        9 => Ok(()),
         _ => Err(Error::UnsupportedStoreVersion { have: from }),
     }
 }

@@ -246,6 +246,13 @@ message UIConfig {
     USER_PRESENCE_INDICATOR_ARRAY = 3;
   }
 
+  enum AnimateEmotes {
+    // As the system each device runs prefers.
+    ANIMATE_EMOTES_SYSTEM = 0;
+    ANIMATE_EMOTES_ALWAYS = 1;
+    ANIMATE_EMOTES_NEVER = 2;
+  }
+
   message SoundFile {
     string file_type = 1;
     bytes data = 2;
@@ -272,6 +279,7 @@ message UIConfig {
   bool autocomplete_emote_preview = 21;
   bool tagged_visibility = 22;
   bool hide_nsfw = 23;
+  AnimateEmotes animate_emotes = 38;
   bool animate_forever = 24;
   bool formatter_green = 25;
   bool formatter_emote = 26;

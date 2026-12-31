@@ -283,6 +283,56 @@ func (UIConfig_UserPresenceIndicator) EnumDescriptor() ([]byte, []int) {
 	return file_chat_v1_chat_proto_rawDescGZIP(), []int{14, 1}
 }
 
+type UIConfig_AnimateEmotes int32
+
+const (
+	// As the system each device runs prefers.
+	UIConfig_ANIMATE_EMOTES_SYSTEM UIConfig_AnimateEmotes = 0
+	UIConfig_ANIMATE_EMOTES_ALWAYS UIConfig_AnimateEmotes = 1
+	UIConfig_ANIMATE_EMOTES_NEVER  UIConfig_AnimateEmotes = 2
+)
+
+// Enum value maps for UIConfig_AnimateEmotes.
+var (
+	UIConfig_AnimateEmotes_name = map[int32]string{
+		0: "ANIMATE_EMOTES_SYSTEM",
+		1: "ANIMATE_EMOTES_ALWAYS",
+		2: "ANIMATE_EMOTES_NEVER",
+	}
+	UIConfig_AnimateEmotes_value = map[string]int32{
+		"ANIMATE_EMOTES_SYSTEM": 0,
+		"ANIMATE_EMOTES_ALWAYS": 1,
+		"ANIMATE_EMOTES_NEVER":  2,
+	}
+)
+
+func (x UIConfig_AnimateEmotes) Enum() *UIConfig_AnimateEmotes {
+	p := new(UIConfig_AnimateEmotes)
+	*p = x
+	return p
+}
+
+func (x UIConfig_AnimateEmotes) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (UIConfig_AnimateEmotes) Descriptor() protoreflect.EnumDescriptor {
+	return file_chat_v1_chat_proto_enumTypes[5].Descriptor()
+}
+
+func (UIConfig_AnimateEmotes) Type() protoreflect.EnumType {
+	return &file_chat_v1_chat_proto_enumTypes[5]
+}
+
+func (x UIConfig_AnimateEmotes) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use UIConfig_AnimateEmotes.Descriptor instead.
+func (UIConfig_AnimateEmotes) EnumDescriptor() ([]byte, []int) {
+	return file_chat_v1_chat_proto_rawDescGZIP(), []int{14, 2}
+}
+
 type ListEmotesRequest_Part int32
 
 const (
@@ -316,11 +366,11 @@ func (x ListEmotesRequest_Part) String() string {
 }
 
 func (ListEmotesRequest_Part) Descriptor() protoreflect.EnumDescriptor {
-	return file_chat_v1_chat_proto_enumTypes[5].Descriptor()
+	return file_chat_v1_chat_proto_enumTypes[6].Descriptor()
 }
 
 func (ListEmotesRequest_Part) Type() protoreflect.EnumType {
-	return &file_chat_v1_chat_proto_enumTypes[5]
+	return &file_chat_v1_chat_proto_enumTypes[6]
 }
 
 func (x ListEmotesRequest_Part) Number() protoreflect.EnumNumber {
@@ -1423,6 +1473,7 @@ type UIConfig struct {
 	AutocompleteEmotePreview   bool                           `protobuf:"varint,21,opt,name=autocomplete_emote_preview,json=autocompleteEmotePreview,proto3" json:"autocomplete_emote_preview,omitempty"`
 	TaggedVisibility           bool                           `protobuf:"varint,22,opt,name=tagged_visibility,json=taggedVisibility,proto3" json:"tagged_visibility,omitempty"`
 	HideNsfw                   bool                           `protobuf:"varint,23,opt,name=hide_nsfw,json=hideNsfw,proto3" json:"hide_nsfw,omitempty"`
+	AnimateEmotes              UIConfig_AnimateEmotes         `protobuf:"varint,38,opt,name=animate_emotes,json=animateEmotes,proto3,enum=strims.chat.v1.UIConfig_AnimateEmotes" json:"animate_emotes,omitempty"`
 	AnimateForever             bool                           `protobuf:"varint,24,opt,name=animate_forever,json=animateForever,proto3" json:"animate_forever,omitempty"`
 	FormatterGreen             bool                           `protobuf:"varint,25,opt,name=formatter_green,json=formatterGreen,proto3" json:"formatter_green,omitempty"`
 	FormatterEmote             bool                           `protobuf:"varint,26,opt,name=formatter_emote,json=formatterEmote,proto3" json:"formatter_emote,omitempty"`
@@ -1615,6 +1666,13 @@ func (x *UIConfig) GetHideNsfw() bool {
 		return x.HideNsfw
 	}
 	return false
+}
+
+func (x *UIConfig) GetAnimateEmotes() UIConfig_AnimateEmotes {
+	if x != nil {
+		return x.AnimateEmotes
+	}
+	return UIConfig_ANIMATE_EMOTES_SYSTEM
 }
 
 func (x *UIConfig) GetAnimateForever() bool {
@@ -8388,7 +8446,7 @@ const file_chat_v1_chat_proto_rawDesc = "" +
 	"created_at\x18\x01 \x01(\x03R\tcreatedAt\x12#\n" +
 	"\rduration_secs\x18\x02 \x01(\rR\fdurationSecs\x12\x18\n" +
 	"\amessage\x18\x03 \x01(\tR\amessage\x12,\n" +
-	"\x12moderator_peer_key\x18\x04 \x01(\fR\x10moderatorPeerKey\"\xb1\x0f\n" +
+	"\x12moderator_peer_key\x18\x04 \x01(\fR\x10moderatorPeerKey\"\xe1\x10\n" +
 	"\bUIConfig\x126\n" +
 	"\aversion\x18$ \x01(\v2\x1c.strims.dao.v1.VersionVectorR\aversion\x12\x1b\n" +
 	"\tshow_time\x18\x01 \x01(\bR\bshowTime\x12(\n" +
@@ -8411,7 +8469,8 @@ const file_chat_v1_chat_proto_rawDesc = "" +
 	"\x13autocomplete_helper\x18\x14 \x01(\bR\x12autocompleteHelper\x12<\n" +
 	"\x1aautocomplete_emote_preview\x18\x15 \x01(\bR\x18autocompleteEmotePreview\x12+\n" +
 	"\x11tagged_visibility\x18\x16 \x01(\bR\x10taggedVisibility\x12\x1b\n" +
-	"\thide_nsfw\x18\x17 \x01(\bR\bhideNsfw\x12'\n" +
+	"\thide_nsfw\x18\x17 \x01(\bR\bhideNsfw\x12M\n" +
+	"\x0eanimate_emotes\x18& \x01(\x0e2&.strims.chat.v1.UIConfig.AnimateEmotesR\ranimateEmotes\x12'\n" +
 	"\x0fanimate_forever\x18\x18 \x01(\bR\x0eanimateForever\x12'\n" +
 	"\x0fformatter_green\x18\x19 \x01(\bR\x0eformatterGreen\x12'\n" +
 	"\x0fformatter_emote\x18\x1a \x01(\bR\x0eformatterEmote\x12'\n" +
@@ -8436,7 +8495,11 @@ const file_chat_v1_chat_proto_rawDesc = "" +
 	" USER_PRESENCE_INDICATOR_DISABLED\x10\x00\x12\x1f\n" +
 	"\x1bUSER_PRESENCE_INDICATOR_BAR\x10\x01\x12\x1f\n" +
 	"\x1bUSER_PRESENCE_INDICATOR_DOT\x10\x02\x12!\n" +
-	"\x1dUSER_PRESENCE_INDICATOR_ARRAY\x10\x03\"\x8c\x01\n" +
+	"\x1dUSER_PRESENCE_INDICATOR_ARRAY\x10\x03\"_\n" +
+	"\rAnimateEmotes\x12\x19\n" +
+	"\x15ANIMATE_EMOTES_SYSTEM\x10\x00\x12\x19\n" +
+	"\x15ANIMATE_EMOTES_ALWAYS\x10\x01\x12\x18\n" +
+	"\x14ANIMATE_EMOTES_NEVER\x10\x02\"\x8c\x01\n" +
 	"\x11UIConfigHighlight\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x126\n" +
 	"\aversion\x18\x04 \x01(\v2\x1c.strims.dao.v1.VersionVectorR\aversion\x12\x14\n" +
@@ -8863,7 +8926,7 @@ func file_chat_v1_chat_proto_rawDescGZIP() []byte {
 	return file_chat_v1_chat_proto_rawDescData
 }
 
-var file_chat_v1_chat_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
+var file_chat_v1_chat_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
 var file_chat_v1_chat_proto_msgTypes = make([]protoimpl.MessageInfo, 137)
 var file_chat_v1_chat_proto_goTypes = []any{
 	(EmoteFileType)(0),                                // 0: strims.chat.v1.EmoteFileType
@@ -8871,355 +8934,357 @@ var file_chat_v1_chat_proto_goTypes = []any{
 	(MessageState)(0),                                 // 2: strims.chat.v1.MessageState
 	(UIConfig_ShowRemoved)(0),                         // 3: strims.chat.v1.UIConfig.ShowRemoved
 	(UIConfig_UserPresenceIndicator)(0),               // 4: strims.chat.v1.UIConfig.UserPresenceIndicator
-	(ListEmotesRequest_Part)(0),                       // 5: strims.chat.v1.ListEmotesRequest.Part
-	(*ServerEvent)(nil),                               // 6: strims.chat.v1.ServerEvent
-	(*Room)(nil),                                      // 7: strims.chat.v1.Room
-	(*Server)(nil),                                    // 8: strims.chat.v1.Server
-	(*ServerIcon)(nil),                                // 9: strims.chat.v1.ServerIcon
-	(*StyleSheet)(nil),                                // 10: strims.chat.v1.StyleSheet
-	(*EmoteImage)(nil),                                // 11: strims.chat.v1.EmoteImage
-	(*EmoteEffect)(nil),                               // 12: strims.chat.v1.EmoteEffect
-	(*EmoteContributor)(nil),                          // 13: strims.chat.v1.EmoteContributor
-	(*Emote)(nil),                                     // 14: strims.chat.v1.Emote
-	(*Modifier)(nil),                                  // 15: strims.chat.v1.Modifier
-	(*Tag)(nil),                                       // 16: strims.chat.v1.Tag
-	(*AssetBundle)(nil),                               // 17: strims.chat.v1.AssetBundle
-	(*Message)(nil),                                   // 18: strims.chat.v1.Message
-	(*Profile)(nil),                                   // 19: strims.chat.v1.Profile
-	(*UIConfig)(nil),                                  // 20: strims.chat.v1.UIConfig
-	(*UIConfigHighlight)(nil),                         // 21: strims.chat.v1.UIConfigHighlight
-	(*UIConfigTag)(nil),                               // 22: strims.chat.v1.UIConfigTag
-	(*UIConfigIgnore)(nil),                            // 23: strims.chat.v1.UIConfigIgnore
-	(*CreateServerRequest)(nil),                       // 24: strims.chat.v1.CreateServerRequest
-	(*CreateServerResponse)(nil),                      // 25: strims.chat.v1.CreateServerResponse
-	(*UpdateServerRequest)(nil),                       // 26: strims.chat.v1.UpdateServerRequest
-	(*UpdateServerResponse)(nil),                      // 27: strims.chat.v1.UpdateServerResponse
-	(*DeleteServerRequest)(nil),                       // 28: strims.chat.v1.DeleteServerRequest
-	(*DeleteServerResponse)(nil),                      // 29: strims.chat.v1.DeleteServerResponse
-	(*GetServerRequest)(nil),                          // 30: strims.chat.v1.GetServerRequest
-	(*GetServerResponse)(nil),                         // 31: strims.chat.v1.GetServerResponse
-	(*ListServersRequest)(nil),                        // 32: strims.chat.v1.ListServersRequest
-	(*ListServersResponse)(nil),                       // 33: strims.chat.v1.ListServersResponse
-	(*UpdateServerIconRequest)(nil),                   // 34: strims.chat.v1.UpdateServerIconRequest
-	(*UpdateServerIconResponse)(nil),                  // 35: strims.chat.v1.UpdateServerIconResponse
-	(*GetServerIconRequest)(nil),                      // 36: strims.chat.v1.GetServerIconRequest
-	(*GetServerIconResponse)(nil),                     // 37: strims.chat.v1.GetServerIconResponse
-	(*CreateEmoteRequest)(nil),                        // 38: strims.chat.v1.CreateEmoteRequest
-	(*CreateEmoteResponse)(nil),                       // 39: strims.chat.v1.CreateEmoteResponse
-	(*UpdateEmoteRequest)(nil),                        // 40: strims.chat.v1.UpdateEmoteRequest
-	(*UpdateEmoteResponse)(nil),                       // 41: strims.chat.v1.UpdateEmoteResponse
-	(*DeleteEmoteRequest)(nil),                        // 42: strims.chat.v1.DeleteEmoteRequest
-	(*DeleteEmoteResponse)(nil),                       // 43: strims.chat.v1.DeleteEmoteResponse
-	(*GetEmoteRequest)(nil),                           // 44: strims.chat.v1.GetEmoteRequest
-	(*GetEmoteResponse)(nil),                          // 45: strims.chat.v1.GetEmoteResponse
-	(*ListEmotesRequest)(nil),                         // 46: strims.chat.v1.ListEmotesRequest
-	(*ListEmotesResponse)(nil),                        // 47: strims.chat.v1.ListEmotesResponse
-	(*UpdateEmotesRequest)(nil),                       // 48: strims.chat.v1.UpdateEmotesRequest
-	(*UpdateEmotesResponse)(nil),                      // 49: strims.chat.v1.UpdateEmotesResponse
-	(*CreateModifierRequest)(nil),                     // 50: strims.chat.v1.CreateModifierRequest
-	(*CreateModifierResponse)(nil),                    // 51: strims.chat.v1.CreateModifierResponse
-	(*UpdateModifierRequest)(nil),                     // 52: strims.chat.v1.UpdateModifierRequest
-	(*UpdateModifierResponse)(nil),                    // 53: strims.chat.v1.UpdateModifierResponse
-	(*DeleteModifierRequest)(nil),                     // 54: strims.chat.v1.DeleteModifierRequest
-	(*DeleteModifierResponse)(nil),                    // 55: strims.chat.v1.DeleteModifierResponse
-	(*GetModifierRequest)(nil),                        // 56: strims.chat.v1.GetModifierRequest
-	(*GetModifierResponse)(nil),                       // 57: strims.chat.v1.GetModifierResponse
-	(*ListModifiersRequest)(nil),                      // 58: strims.chat.v1.ListModifiersRequest
-	(*ListModifiersResponse)(nil),                     // 59: strims.chat.v1.ListModifiersResponse
-	(*CreateTagRequest)(nil),                          // 60: strims.chat.v1.CreateTagRequest
-	(*CreateTagResponse)(nil),                         // 61: strims.chat.v1.CreateTagResponse
-	(*UpdateTagRequest)(nil),                          // 62: strims.chat.v1.UpdateTagRequest
-	(*UpdateTagResponse)(nil),                         // 63: strims.chat.v1.UpdateTagResponse
-	(*DeleteTagRequest)(nil),                          // 64: strims.chat.v1.DeleteTagRequest
-	(*DeleteTagResponse)(nil),                         // 65: strims.chat.v1.DeleteTagResponse
-	(*GetTagRequest)(nil),                             // 66: strims.chat.v1.GetTagRequest
-	(*GetTagResponse)(nil),                            // 67: strims.chat.v1.GetTagResponse
-	(*ListTagsRequest)(nil),                           // 68: strims.chat.v1.ListTagsRequest
-	(*ListTagsResponse)(nil),                          // 69: strims.chat.v1.ListTagsResponse
-	(*SyncAssetsRequest)(nil),                         // 70: strims.chat.v1.SyncAssetsRequest
-	(*SyncAssetsResponse)(nil),                        // 71: strims.chat.v1.SyncAssetsResponse
-	(*ListEmoteLabelsRequest)(nil),                    // 72: strims.chat.v1.ListEmoteLabelsRequest
-	(*ListEmoteLabelsResponse)(nil),                   // 73: strims.chat.v1.ListEmoteLabelsResponse
-	(*OpenClientRequest)(nil),                         // 74: strims.chat.v1.OpenClientRequest
-	(*OpenClientResponse)(nil),                        // 75: strims.chat.v1.OpenClientResponse
-	(*ClientSendMessageRequest)(nil),                  // 76: strims.chat.v1.ClientSendMessageRequest
-	(*ClientSendMessageResponse)(nil),                 // 77: strims.chat.v1.ClientSendMessageResponse
-	(*ClientMuteRequest)(nil),                         // 78: strims.chat.v1.ClientMuteRequest
-	(*ClientMuteResponse)(nil),                        // 79: strims.chat.v1.ClientMuteResponse
-	(*ClientUnmuteRequest)(nil),                       // 80: strims.chat.v1.ClientUnmuteRequest
-	(*ClientUnmuteResponse)(nil),                      // 81: strims.chat.v1.ClientUnmuteResponse
-	(*ClientGetMuteRequest)(nil),                      // 82: strims.chat.v1.ClientGetMuteRequest
-	(*ClientGetMuteResponse)(nil),                     // 83: strims.chat.v1.ClientGetMuteResponse
-	(*WhisperRequest)(nil),                            // 84: strims.chat.v1.WhisperRequest
-	(*WhisperResponse)(nil),                           // 85: strims.chat.v1.WhisperResponse
-	(*ListWhispersRequest)(nil),                       // 86: strims.chat.v1.ListWhispersRequest
-	(*ListWhispersResponse)(nil),                      // 87: strims.chat.v1.ListWhispersResponse
-	(*WatchWhispersRequest)(nil),                      // 88: strims.chat.v1.WatchWhispersRequest
-	(*WatchWhispersResponse)(nil),                     // 89: strims.chat.v1.WatchWhispersResponse
-	(*MarkWhispersReadRequest)(nil),                   // 90: strims.chat.v1.MarkWhispersReadRequest
-	(*MarkWhispersReadResponse)(nil),                  // 91: strims.chat.v1.MarkWhispersReadResponse
-	(*DeleteWhisperThreadRequest)(nil),                // 92: strims.chat.v1.DeleteWhisperThreadRequest
-	(*DeleteWhisperThreadResponse)(nil),               // 93: strims.chat.v1.DeleteWhisperThreadResponse
-	(*SetUIConfigRequest)(nil),                        // 94: strims.chat.v1.SetUIConfigRequest
-	(*SetUIConfigResponse)(nil),                       // 95: strims.chat.v1.SetUIConfigResponse
-	(*WatchUIConfigRequest)(nil),                      // 96: strims.chat.v1.WatchUIConfigRequest
-	(*WatchUIConfigResponse)(nil),                     // 97: strims.chat.v1.WatchUIConfigResponse
-	(*IgnoreRequest)(nil),                             // 98: strims.chat.v1.IgnoreRequest
-	(*IgnoreResponse)(nil),                            // 99: strims.chat.v1.IgnoreResponse
-	(*UnignoreRequest)(nil),                           // 100: strims.chat.v1.UnignoreRequest
-	(*UnignoreResponse)(nil),                          // 101: strims.chat.v1.UnignoreResponse
-	(*HighlightRequest)(nil),                          // 102: strims.chat.v1.HighlightRequest
-	(*HighlightResponse)(nil),                         // 103: strims.chat.v1.HighlightResponse
-	(*UnhighlightRequest)(nil),                        // 104: strims.chat.v1.UnhighlightRequest
-	(*UnhighlightResponse)(nil),                       // 105: strims.chat.v1.UnhighlightResponse
-	(*TagRequest)(nil),                                // 106: strims.chat.v1.TagRequest
-	(*TagResponse)(nil),                               // 107: strims.chat.v1.TagResponse
-	(*UntagRequest)(nil),                              // 108: strims.chat.v1.UntagRequest
-	(*UntagResponse)(nil),                             // 109: strims.chat.v1.UntagResponse
-	(*SendMessageRequest)(nil),                        // 110: strims.chat.v1.SendMessageRequest
-	(*SendMessageResponse)(nil),                       // 111: strims.chat.v1.SendMessageResponse
-	(*MuteRequest)(nil),                               // 112: strims.chat.v1.MuteRequest
-	(*MuteResponse)(nil),                              // 113: strims.chat.v1.MuteResponse
-	(*UnmuteRequest)(nil),                             // 114: strims.chat.v1.UnmuteRequest
-	(*UnmuteResponse)(nil),                            // 115: strims.chat.v1.UnmuteResponse
-	(*GetMuteRequest)(nil),                            // 116: strims.chat.v1.GetMuteRequest
-	(*GetMuteResponse)(nil),                           // 117: strims.chat.v1.GetMuteResponse
-	(*WhisperThread)(nil),                             // 118: strims.chat.v1.WhisperThread
-	(*WhisperRecord)(nil),                             // 119: strims.chat.v1.WhisperRecord
-	(*WhisperSendMessageRequest)(nil),                 // 120: strims.chat.v1.WhisperSendMessageRequest
-	(*WhisperSendMessageResponse)(nil),                // 121: strims.chat.v1.WhisperSendMessageResponse
-	(*StyleSheet_Asset)(nil),                          // 122: strims.chat.v1.StyleSheet.Asset
-	(*EmoteEffect_CustomCSS)(nil),                     // 123: strims.chat.v1.EmoteEffect.CustomCSS
-	(*EmoteEffect_SpriteAnimation)(nil),               // 124: strims.chat.v1.EmoteEffect.SpriteAnimation
-	(*EmoteEffect_DefaultModifiers)(nil),              // 125: strims.chat.v1.EmoteEffect.DefaultModifiers
-	(*Message_Entities)(nil),                          // 126: strims.chat.v1.Message.Entities
-	(*Message_DirectoryRef)(nil),                      // 127: strims.chat.v1.Message.DirectoryRef
-	(*Message_Entities_Bounds)(nil),                   // 128: strims.chat.v1.Message.Entities.Bounds
-	(*Message_Entities_Link)(nil),                     // 129: strims.chat.v1.Message.Entities.Link
-	(*Message_Entities_Emote)(nil),                    // 130: strims.chat.v1.Message.Entities.Emote
-	(*Message_Entities_Emoji)(nil),                    // 131: strims.chat.v1.Message.Entities.Emoji
-	(*Message_Entities_Nick)(nil),                     // 132: strims.chat.v1.Message.Entities.Nick
-	(*Message_Entities_Tag)(nil),                      // 133: strims.chat.v1.Message.Entities.Tag
-	(*Message_Entities_CodeBlock)(nil),                // 134: strims.chat.v1.Message.Entities.CodeBlock
-	(*Message_Entities_Spoiler)(nil),                  // 135: strims.chat.v1.Message.Entities.Spoiler
-	(*Message_Entities_GenericEntity)(nil),            // 136: strims.chat.v1.Message.Entities.GenericEntity
-	(*Profile_Mute)(nil),                              // 137: strims.chat.v1.Profile.Mute
-	(*UIConfig_SoundFile)(nil),                        // 138: strims.chat.v1.UIConfig.SoundFile
-	(*OpenClientResponse_Open)(nil),                   // 139: strims.chat.v1.OpenClientResponse.Open
-	(*OpenClientResponse_ServerEvents)(nil),           // 140: strims.chat.v1.OpenClientResponse.ServerEvents
-	(*WatchWhispersResponse_WhisperThreadDelete)(nil), // 141: strims.chat.v1.WatchWhispersResponse.WhisperThreadDelete
-	(*WatchWhispersResponse_WhisperDelete)(nil),       // 142: strims.chat.v1.WatchWhispersResponse.WhisperDelete
-	(*key.Key)(nil),                                   // 143: strims.type.Key
-	(*image.Image)(nil),                               // 144: strims.type.Image
-	(*v1.VersionVector)(nil),                          // 145: strims.dao.v1.VersionVector
-	(*wrapperspb.BoolValue)(nil),                      // 146: google.protobuf.BoolValue
-	(*directory.Listing)(nil),                         // 147: strims.network.v1.directory.Listing
+	(UIConfig_AnimateEmotes)(0),                       // 5: strims.chat.v1.UIConfig.AnimateEmotes
+	(ListEmotesRequest_Part)(0),                       // 6: strims.chat.v1.ListEmotesRequest.Part
+	(*ServerEvent)(nil),                               // 7: strims.chat.v1.ServerEvent
+	(*Room)(nil),                                      // 8: strims.chat.v1.Room
+	(*Server)(nil),                                    // 9: strims.chat.v1.Server
+	(*ServerIcon)(nil),                                // 10: strims.chat.v1.ServerIcon
+	(*StyleSheet)(nil),                                // 11: strims.chat.v1.StyleSheet
+	(*EmoteImage)(nil),                                // 12: strims.chat.v1.EmoteImage
+	(*EmoteEffect)(nil),                               // 13: strims.chat.v1.EmoteEffect
+	(*EmoteContributor)(nil),                          // 14: strims.chat.v1.EmoteContributor
+	(*Emote)(nil),                                     // 15: strims.chat.v1.Emote
+	(*Modifier)(nil),                                  // 16: strims.chat.v1.Modifier
+	(*Tag)(nil),                                       // 17: strims.chat.v1.Tag
+	(*AssetBundle)(nil),                               // 18: strims.chat.v1.AssetBundle
+	(*Message)(nil),                                   // 19: strims.chat.v1.Message
+	(*Profile)(nil),                                   // 20: strims.chat.v1.Profile
+	(*UIConfig)(nil),                                  // 21: strims.chat.v1.UIConfig
+	(*UIConfigHighlight)(nil),                         // 22: strims.chat.v1.UIConfigHighlight
+	(*UIConfigTag)(nil),                               // 23: strims.chat.v1.UIConfigTag
+	(*UIConfigIgnore)(nil),                            // 24: strims.chat.v1.UIConfigIgnore
+	(*CreateServerRequest)(nil),                       // 25: strims.chat.v1.CreateServerRequest
+	(*CreateServerResponse)(nil),                      // 26: strims.chat.v1.CreateServerResponse
+	(*UpdateServerRequest)(nil),                       // 27: strims.chat.v1.UpdateServerRequest
+	(*UpdateServerResponse)(nil),                      // 28: strims.chat.v1.UpdateServerResponse
+	(*DeleteServerRequest)(nil),                       // 29: strims.chat.v1.DeleteServerRequest
+	(*DeleteServerResponse)(nil),                      // 30: strims.chat.v1.DeleteServerResponse
+	(*GetServerRequest)(nil),                          // 31: strims.chat.v1.GetServerRequest
+	(*GetServerResponse)(nil),                         // 32: strims.chat.v1.GetServerResponse
+	(*ListServersRequest)(nil),                        // 33: strims.chat.v1.ListServersRequest
+	(*ListServersResponse)(nil),                       // 34: strims.chat.v1.ListServersResponse
+	(*UpdateServerIconRequest)(nil),                   // 35: strims.chat.v1.UpdateServerIconRequest
+	(*UpdateServerIconResponse)(nil),                  // 36: strims.chat.v1.UpdateServerIconResponse
+	(*GetServerIconRequest)(nil),                      // 37: strims.chat.v1.GetServerIconRequest
+	(*GetServerIconResponse)(nil),                     // 38: strims.chat.v1.GetServerIconResponse
+	(*CreateEmoteRequest)(nil),                        // 39: strims.chat.v1.CreateEmoteRequest
+	(*CreateEmoteResponse)(nil),                       // 40: strims.chat.v1.CreateEmoteResponse
+	(*UpdateEmoteRequest)(nil),                        // 41: strims.chat.v1.UpdateEmoteRequest
+	(*UpdateEmoteResponse)(nil),                       // 42: strims.chat.v1.UpdateEmoteResponse
+	(*DeleteEmoteRequest)(nil),                        // 43: strims.chat.v1.DeleteEmoteRequest
+	(*DeleteEmoteResponse)(nil),                       // 44: strims.chat.v1.DeleteEmoteResponse
+	(*GetEmoteRequest)(nil),                           // 45: strims.chat.v1.GetEmoteRequest
+	(*GetEmoteResponse)(nil),                          // 46: strims.chat.v1.GetEmoteResponse
+	(*ListEmotesRequest)(nil),                         // 47: strims.chat.v1.ListEmotesRequest
+	(*ListEmotesResponse)(nil),                        // 48: strims.chat.v1.ListEmotesResponse
+	(*UpdateEmotesRequest)(nil),                       // 49: strims.chat.v1.UpdateEmotesRequest
+	(*UpdateEmotesResponse)(nil),                      // 50: strims.chat.v1.UpdateEmotesResponse
+	(*CreateModifierRequest)(nil),                     // 51: strims.chat.v1.CreateModifierRequest
+	(*CreateModifierResponse)(nil),                    // 52: strims.chat.v1.CreateModifierResponse
+	(*UpdateModifierRequest)(nil),                     // 53: strims.chat.v1.UpdateModifierRequest
+	(*UpdateModifierResponse)(nil),                    // 54: strims.chat.v1.UpdateModifierResponse
+	(*DeleteModifierRequest)(nil),                     // 55: strims.chat.v1.DeleteModifierRequest
+	(*DeleteModifierResponse)(nil),                    // 56: strims.chat.v1.DeleteModifierResponse
+	(*GetModifierRequest)(nil),                        // 57: strims.chat.v1.GetModifierRequest
+	(*GetModifierResponse)(nil),                       // 58: strims.chat.v1.GetModifierResponse
+	(*ListModifiersRequest)(nil),                      // 59: strims.chat.v1.ListModifiersRequest
+	(*ListModifiersResponse)(nil),                     // 60: strims.chat.v1.ListModifiersResponse
+	(*CreateTagRequest)(nil),                          // 61: strims.chat.v1.CreateTagRequest
+	(*CreateTagResponse)(nil),                         // 62: strims.chat.v1.CreateTagResponse
+	(*UpdateTagRequest)(nil),                          // 63: strims.chat.v1.UpdateTagRequest
+	(*UpdateTagResponse)(nil),                         // 64: strims.chat.v1.UpdateTagResponse
+	(*DeleteTagRequest)(nil),                          // 65: strims.chat.v1.DeleteTagRequest
+	(*DeleteTagResponse)(nil),                         // 66: strims.chat.v1.DeleteTagResponse
+	(*GetTagRequest)(nil),                             // 67: strims.chat.v1.GetTagRequest
+	(*GetTagResponse)(nil),                            // 68: strims.chat.v1.GetTagResponse
+	(*ListTagsRequest)(nil),                           // 69: strims.chat.v1.ListTagsRequest
+	(*ListTagsResponse)(nil),                          // 70: strims.chat.v1.ListTagsResponse
+	(*SyncAssetsRequest)(nil),                         // 71: strims.chat.v1.SyncAssetsRequest
+	(*SyncAssetsResponse)(nil),                        // 72: strims.chat.v1.SyncAssetsResponse
+	(*ListEmoteLabelsRequest)(nil),                    // 73: strims.chat.v1.ListEmoteLabelsRequest
+	(*ListEmoteLabelsResponse)(nil),                   // 74: strims.chat.v1.ListEmoteLabelsResponse
+	(*OpenClientRequest)(nil),                         // 75: strims.chat.v1.OpenClientRequest
+	(*OpenClientResponse)(nil),                        // 76: strims.chat.v1.OpenClientResponse
+	(*ClientSendMessageRequest)(nil),                  // 77: strims.chat.v1.ClientSendMessageRequest
+	(*ClientSendMessageResponse)(nil),                 // 78: strims.chat.v1.ClientSendMessageResponse
+	(*ClientMuteRequest)(nil),                         // 79: strims.chat.v1.ClientMuteRequest
+	(*ClientMuteResponse)(nil),                        // 80: strims.chat.v1.ClientMuteResponse
+	(*ClientUnmuteRequest)(nil),                       // 81: strims.chat.v1.ClientUnmuteRequest
+	(*ClientUnmuteResponse)(nil),                      // 82: strims.chat.v1.ClientUnmuteResponse
+	(*ClientGetMuteRequest)(nil),                      // 83: strims.chat.v1.ClientGetMuteRequest
+	(*ClientGetMuteResponse)(nil),                     // 84: strims.chat.v1.ClientGetMuteResponse
+	(*WhisperRequest)(nil),                            // 85: strims.chat.v1.WhisperRequest
+	(*WhisperResponse)(nil),                           // 86: strims.chat.v1.WhisperResponse
+	(*ListWhispersRequest)(nil),                       // 87: strims.chat.v1.ListWhispersRequest
+	(*ListWhispersResponse)(nil),                      // 88: strims.chat.v1.ListWhispersResponse
+	(*WatchWhispersRequest)(nil),                      // 89: strims.chat.v1.WatchWhispersRequest
+	(*WatchWhispersResponse)(nil),                     // 90: strims.chat.v1.WatchWhispersResponse
+	(*MarkWhispersReadRequest)(nil),                   // 91: strims.chat.v1.MarkWhispersReadRequest
+	(*MarkWhispersReadResponse)(nil),                  // 92: strims.chat.v1.MarkWhispersReadResponse
+	(*DeleteWhisperThreadRequest)(nil),                // 93: strims.chat.v1.DeleteWhisperThreadRequest
+	(*DeleteWhisperThreadResponse)(nil),               // 94: strims.chat.v1.DeleteWhisperThreadResponse
+	(*SetUIConfigRequest)(nil),                        // 95: strims.chat.v1.SetUIConfigRequest
+	(*SetUIConfigResponse)(nil),                       // 96: strims.chat.v1.SetUIConfigResponse
+	(*WatchUIConfigRequest)(nil),                      // 97: strims.chat.v1.WatchUIConfigRequest
+	(*WatchUIConfigResponse)(nil),                     // 98: strims.chat.v1.WatchUIConfigResponse
+	(*IgnoreRequest)(nil),                             // 99: strims.chat.v1.IgnoreRequest
+	(*IgnoreResponse)(nil),                            // 100: strims.chat.v1.IgnoreResponse
+	(*UnignoreRequest)(nil),                           // 101: strims.chat.v1.UnignoreRequest
+	(*UnignoreResponse)(nil),                          // 102: strims.chat.v1.UnignoreResponse
+	(*HighlightRequest)(nil),                          // 103: strims.chat.v1.HighlightRequest
+	(*HighlightResponse)(nil),                         // 104: strims.chat.v1.HighlightResponse
+	(*UnhighlightRequest)(nil),                        // 105: strims.chat.v1.UnhighlightRequest
+	(*UnhighlightResponse)(nil),                       // 106: strims.chat.v1.UnhighlightResponse
+	(*TagRequest)(nil),                                // 107: strims.chat.v1.TagRequest
+	(*TagResponse)(nil),                               // 108: strims.chat.v1.TagResponse
+	(*UntagRequest)(nil),                              // 109: strims.chat.v1.UntagRequest
+	(*UntagResponse)(nil),                             // 110: strims.chat.v1.UntagResponse
+	(*SendMessageRequest)(nil),                        // 111: strims.chat.v1.SendMessageRequest
+	(*SendMessageResponse)(nil),                       // 112: strims.chat.v1.SendMessageResponse
+	(*MuteRequest)(nil),                               // 113: strims.chat.v1.MuteRequest
+	(*MuteResponse)(nil),                              // 114: strims.chat.v1.MuteResponse
+	(*UnmuteRequest)(nil),                             // 115: strims.chat.v1.UnmuteRequest
+	(*UnmuteResponse)(nil),                            // 116: strims.chat.v1.UnmuteResponse
+	(*GetMuteRequest)(nil),                            // 117: strims.chat.v1.GetMuteRequest
+	(*GetMuteResponse)(nil),                           // 118: strims.chat.v1.GetMuteResponse
+	(*WhisperThread)(nil),                             // 119: strims.chat.v1.WhisperThread
+	(*WhisperRecord)(nil),                             // 120: strims.chat.v1.WhisperRecord
+	(*WhisperSendMessageRequest)(nil),                 // 121: strims.chat.v1.WhisperSendMessageRequest
+	(*WhisperSendMessageResponse)(nil),                // 122: strims.chat.v1.WhisperSendMessageResponse
+	(*StyleSheet_Asset)(nil),                          // 123: strims.chat.v1.StyleSheet.Asset
+	(*EmoteEffect_CustomCSS)(nil),                     // 124: strims.chat.v1.EmoteEffect.CustomCSS
+	(*EmoteEffect_SpriteAnimation)(nil),               // 125: strims.chat.v1.EmoteEffect.SpriteAnimation
+	(*EmoteEffect_DefaultModifiers)(nil),              // 126: strims.chat.v1.EmoteEffect.DefaultModifiers
+	(*Message_Entities)(nil),                          // 127: strims.chat.v1.Message.Entities
+	(*Message_DirectoryRef)(nil),                      // 128: strims.chat.v1.Message.DirectoryRef
+	(*Message_Entities_Bounds)(nil),                   // 129: strims.chat.v1.Message.Entities.Bounds
+	(*Message_Entities_Link)(nil),                     // 130: strims.chat.v1.Message.Entities.Link
+	(*Message_Entities_Emote)(nil),                    // 131: strims.chat.v1.Message.Entities.Emote
+	(*Message_Entities_Emoji)(nil),                    // 132: strims.chat.v1.Message.Entities.Emoji
+	(*Message_Entities_Nick)(nil),                     // 133: strims.chat.v1.Message.Entities.Nick
+	(*Message_Entities_Tag)(nil),                      // 134: strims.chat.v1.Message.Entities.Tag
+	(*Message_Entities_CodeBlock)(nil),                // 135: strims.chat.v1.Message.Entities.CodeBlock
+	(*Message_Entities_Spoiler)(nil),                  // 136: strims.chat.v1.Message.Entities.Spoiler
+	(*Message_Entities_GenericEntity)(nil),            // 137: strims.chat.v1.Message.Entities.GenericEntity
+	(*Profile_Mute)(nil),                              // 138: strims.chat.v1.Profile.Mute
+	(*UIConfig_SoundFile)(nil),                        // 139: strims.chat.v1.UIConfig.SoundFile
+	(*OpenClientResponse_Open)(nil),                   // 140: strims.chat.v1.OpenClientResponse.Open
+	(*OpenClientResponse_ServerEvents)(nil),           // 141: strims.chat.v1.OpenClientResponse.ServerEvents
+	(*WatchWhispersResponse_WhisperThreadDelete)(nil), // 142: strims.chat.v1.WatchWhispersResponse.WhisperThreadDelete
+	(*WatchWhispersResponse_WhisperDelete)(nil),       // 143: strims.chat.v1.WatchWhispersResponse.WhisperDelete
+	(*key.Key)(nil),                                   // 144: strims.type.Key
+	(*image.Image)(nil),                               // 145: strims.type.Image
+	(*v1.VersionVector)(nil),                          // 146: strims.dao.v1.VersionVector
+	(*wrapperspb.BoolValue)(nil),                      // 147: google.protobuf.BoolValue
+	(*directory.Listing)(nil),                         // 148: strims.network.v1.directory.Listing
 }
 var file_chat_v1_chat_proto_depIdxs = []int32{
-	18,  // 0: strims.chat.v1.ServerEvent.message:type_name -> strims.chat.v1.Message
-	143, // 1: strims.chat.v1.Server.key:type_name -> strims.type.Key
-	7,   // 2: strims.chat.v1.Server.room:type_name -> strims.chat.v1.Room
-	144, // 3: strims.chat.v1.ServerIcon.image:type_name -> strims.type.Image
-	122, // 4: strims.chat.v1.StyleSheet.assets:type_name -> strims.chat.v1.StyleSheet.Asset
+	19,  // 0: strims.chat.v1.ServerEvent.message:type_name -> strims.chat.v1.Message
+	144, // 1: strims.chat.v1.Server.key:type_name -> strims.type.Key
+	8,   // 2: strims.chat.v1.Server.room:type_name -> strims.chat.v1.Room
+	145, // 3: strims.chat.v1.ServerIcon.image:type_name -> strims.type.Image
+	123, // 4: strims.chat.v1.StyleSheet.assets:type_name -> strims.chat.v1.StyleSheet.Asset
 	0,   // 5: strims.chat.v1.EmoteImage.file_type:type_name -> strims.chat.v1.EmoteFileType
 	1,   // 6: strims.chat.v1.EmoteImage.scale:type_name -> strims.chat.v1.EmoteScale
-	123, // 7: strims.chat.v1.EmoteEffect.custom_css:type_name -> strims.chat.v1.EmoteEffect.CustomCSS
-	124, // 8: strims.chat.v1.EmoteEffect.sprite_animation:type_name -> strims.chat.v1.EmoteEffect.SpriteAnimation
-	125, // 9: strims.chat.v1.EmoteEffect.default_modifiers:type_name -> strims.chat.v1.EmoteEffect.DefaultModifiers
-	11,  // 10: strims.chat.v1.Emote.images:type_name -> strims.chat.v1.EmoteImage
-	12,  // 11: strims.chat.v1.Emote.effects:type_name -> strims.chat.v1.EmoteEffect
-	13,  // 12: strims.chat.v1.Emote.contributor:type_name -> strims.chat.v1.EmoteContributor
-	10,  // 13: strims.chat.v1.Modifier.style_sheet:type_name -> strims.chat.v1.StyleSheet
-	7,   // 14: strims.chat.v1.AssetBundle.room:type_name -> strims.chat.v1.Room
-	14,  // 15: strims.chat.v1.AssetBundle.emotes:type_name -> strims.chat.v1.Emote
-	15,  // 16: strims.chat.v1.AssetBundle.modifiers:type_name -> strims.chat.v1.Modifier
-	16,  // 17: strims.chat.v1.AssetBundle.tags:type_name -> strims.chat.v1.Tag
-	144, // 18: strims.chat.v1.AssetBundle.icon:type_name -> strims.type.Image
-	126, // 19: strims.chat.v1.Message.entities:type_name -> strims.chat.v1.Message.Entities
-	127, // 20: strims.chat.v1.Message.viewed_listing:type_name -> strims.chat.v1.Message.DirectoryRef
-	137, // 21: strims.chat.v1.Profile.mutes:type_name -> strims.chat.v1.Profile.Mute
-	145, // 22: strims.chat.v1.UIConfig.version:type_name -> strims.dao.v1.VersionVector
-	138, // 23: strims.chat.v1.UIConfig.notification_sound_file:type_name -> strims.chat.v1.UIConfig.SoundFile
+	124, // 7: strims.chat.v1.EmoteEffect.custom_css:type_name -> strims.chat.v1.EmoteEffect.CustomCSS
+	125, // 8: strims.chat.v1.EmoteEffect.sprite_animation:type_name -> strims.chat.v1.EmoteEffect.SpriteAnimation
+	126, // 9: strims.chat.v1.EmoteEffect.default_modifiers:type_name -> strims.chat.v1.EmoteEffect.DefaultModifiers
+	12,  // 10: strims.chat.v1.Emote.images:type_name -> strims.chat.v1.EmoteImage
+	13,  // 11: strims.chat.v1.Emote.effects:type_name -> strims.chat.v1.EmoteEffect
+	14,  // 12: strims.chat.v1.Emote.contributor:type_name -> strims.chat.v1.EmoteContributor
+	11,  // 13: strims.chat.v1.Modifier.style_sheet:type_name -> strims.chat.v1.StyleSheet
+	8,   // 14: strims.chat.v1.AssetBundle.room:type_name -> strims.chat.v1.Room
+	15,  // 15: strims.chat.v1.AssetBundle.emotes:type_name -> strims.chat.v1.Emote
+	16,  // 16: strims.chat.v1.AssetBundle.modifiers:type_name -> strims.chat.v1.Modifier
+	17,  // 17: strims.chat.v1.AssetBundle.tags:type_name -> strims.chat.v1.Tag
+	145, // 18: strims.chat.v1.AssetBundle.icon:type_name -> strims.type.Image
+	127, // 19: strims.chat.v1.Message.entities:type_name -> strims.chat.v1.Message.Entities
+	128, // 20: strims.chat.v1.Message.viewed_listing:type_name -> strims.chat.v1.Message.DirectoryRef
+	138, // 21: strims.chat.v1.Profile.mutes:type_name -> strims.chat.v1.Profile.Mute
+	146, // 22: strims.chat.v1.UIConfig.version:type_name -> strims.dao.v1.VersionVector
+	139, // 23: strims.chat.v1.UIConfig.notification_sound_file:type_name -> strims.chat.v1.UIConfig.SoundFile
 	3,   // 24: strims.chat.v1.UIConfig.show_removed:type_name -> strims.chat.v1.UIConfig.ShowRemoved
-	4,   // 25: strims.chat.v1.UIConfig.user_presence_indicator:type_name -> strims.chat.v1.UIConfig.UserPresenceIndicator
-	145, // 26: strims.chat.v1.UIConfigHighlight.version:type_name -> strims.dao.v1.VersionVector
-	145, // 27: strims.chat.v1.UIConfigTag.version:type_name -> strims.dao.v1.VersionVector
-	145, // 28: strims.chat.v1.UIConfigIgnore.version:type_name -> strims.dao.v1.VersionVector
-	7,   // 29: strims.chat.v1.CreateServerRequest.room:type_name -> strims.chat.v1.Room
-	8,   // 30: strims.chat.v1.CreateServerResponse.server:type_name -> strims.chat.v1.Server
-	7,   // 31: strims.chat.v1.UpdateServerRequest.room:type_name -> strims.chat.v1.Room
-	8,   // 32: strims.chat.v1.UpdateServerResponse.server:type_name -> strims.chat.v1.Server
-	8,   // 33: strims.chat.v1.GetServerResponse.server:type_name -> strims.chat.v1.Server
-	8,   // 34: strims.chat.v1.ListServersResponse.servers:type_name -> strims.chat.v1.Server
-	144, // 35: strims.chat.v1.UpdateServerIconRequest.image:type_name -> strims.type.Image
-	9,   // 36: strims.chat.v1.UpdateServerIconResponse.server_icon:type_name -> strims.chat.v1.ServerIcon
-	9,   // 37: strims.chat.v1.GetServerIconResponse.server_icon:type_name -> strims.chat.v1.ServerIcon
-	11,  // 38: strims.chat.v1.CreateEmoteRequest.images:type_name -> strims.chat.v1.EmoteImage
-	12,  // 39: strims.chat.v1.CreateEmoteRequest.effects:type_name -> strims.chat.v1.EmoteEffect
-	13,  // 40: strims.chat.v1.CreateEmoteRequest.contributor:type_name -> strims.chat.v1.EmoteContributor
-	14,  // 41: strims.chat.v1.CreateEmoteResponse.emote:type_name -> strims.chat.v1.Emote
-	11,  // 42: strims.chat.v1.UpdateEmoteRequest.images:type_name -> strims.chat.v1.EmoteImage
-	12,  // 43: strims.chat.v1.UpdateEmoteRequest.effects:type_name -> strims.chat.v1.EmoteEffect
-	13,  // 44: strims.chat.v1.UpdateEmoteRequest.contributor:type_name -> strims.chat.v1.EmoteContributor
-	14,  // 45: strims.chat.v1.UpdateEmoteResponse.emote:type_name -> strims.chat.v1.Emote
-	14,  // 46: strims.chat.v1.GetEmoteResponse.emote:type_name -> strims.chat.v1.Emote
-	5,   // 47: strims.chat.v1.ListEmotesRequest.parts:type_name -> strims.chat.v1.ListEmotesRequest.Part
-	14,  // 48: strims.chat.v1.ListEmotesResponse.emotes:type_name -> strims.chat.v1.Emote
-	146, // 49: strims.chat.v1.UpdateEmotesRequest.enable:type_name -> google.protobuf.BoolValue
-	10,  // 50: strims.chat.v1.CreateModifierRequest.style_sheet:type_name -> strims.chat.v1.StyleSheet
-	15,  // 51: strims.chat.v1.CreateModifierResponse.modifier:type_name -> strims.chat.v1.Modifier
-	10,  // 52: strims.chat.v1.UpdateModifierRequest.style_sheet:type_name -> strims.chat.v1.StyleSheet
-	15,  // 53: strims.chat.v1.UpdateModifierResponse.modifier:type_name -> strims.chat.v1.Modifier
-	15,  // 54: strims.chat.v1.GetModifierResponse.modifier:type_name -> strims.chat.v1.Modifier
-	15,  // 55: strims.chat.v1.ListModifiersResponse.modifiers:type_name -> strims.chat.v1.Modifier
-	16,  // 56: strims.chat.v1.CreateTagResponse.tag:type_name -> strims.chat.v1.Tag
-	16,  // 57: strims.chat.v1.UpdateTagResponse.tag:type_name -> strims.chat.v1.Tag
-	16,  // 58: strims.chat.v1.GetTagResponse.tag:type_name -> strims.chat.v1.Tag
-	16,  // 59: strims.chat.v1.ListTagsResponse.tags:type_name -> strims.chat.v1.Tag
-	139, // 60: strims.chat.v1.OpenClientResponse.open:type_name -> strims.chat.v1.OpenClientResponse.Open
-	140, // 61: strims.chat.v1.OpenClientResponse.server_events:type_name -> strims.chat.v1.OpenClientResponse.ServerEvents
-	17,  // 62: strims.chat.v1.OpenClientResponse.asset_bundle:type_name -> strims.chat.v1.AssetBundle
-	118, // 63: strims.chat.v1.ListWhispersResponse.thread:type_name -> strims.chat.v1.WhisperThread
-	119, // 64: strims.chat.v1.ListWhispersResponse.whispers:type_name -> strims.chat.v1.WhisperRecord
-	118, // 65: strims.chat.v1.WatchWhispersResponse.thread_update:type_name -> strims.chat.v1.WhisperThread
-	141, // 66: strims.chat.v1.WatchWhispersResponse.thread_delete:type_name -> strims.chat.v1.WatchWhispersResponse.WhisperThreadDelete
-	119, // 67: strims.chat.v1.WatchWhispersResponse.whisper_update:type_name -> strims.chat.v1.WhisperRecord
-	142, // 68: strims.chat.v1.WatchWhispersResponse.whisper_delete:type_name -> strims.chat.v1.WatchWhispersResponse.WhisperDelete
-	20,  // 69: strims.chat.v1.SetUIConfigRequest.ui_config:type_name -> strims.chat.v1.UIConfig
-	20,  // 70: strims.chat.v1.WatchUIConfigResponse.ui_config:type_name -> strims.chat.v1.UIConfig
-	21,  // 71: strims.chat.v1.WatchUIConfigResponse.ui_config_highlight:type_name -> strims.chat.v1.UIConfigHighlight
-	21,  // 72: strims.chat.v1.WatchUIConfigResponse.ui_config_highlight_delete:type_name -> strims.chat.v1.UIConfigHighlight
-	22,  // 73: strims.chat.v1.WatchUIConfigResponse.ui_config_tag:type_name -> strims.chat.v1.UIConfigTag
-	22,  // 74: strims.chat.v1.WatchUIConfigResponse.ui_config_tag_delete:type_name -> strims.chat.v1.UIConfigTag
-	23,  // 75: strims.chat.v1.WatchUIConfigResponse.ui_config_ignore:type_name -> strims.chat.v1.UIConfigIgnore
-	23,  // 76: strims.chat.v1.WatchUIConfigResponse.ui_config_ignore_delete:type_name -> strims.chat.v1.UIConfigIgnore
-	145, // 77: strims.chat.v1.WhisperThread.version:type_name -> strims.dao.v1.VersionVector
-	145, // 78: strims.chat.v1.WhisperRecord.version:type_name -> strims.dao.v1.VersionVector
-	2,   // 79: strims.chat.v1.WhisperRecord.state:type_name -> strims.chat.v1.MessageState
-	18,  // 80: strims.chat.v1.WhisperRecord.message:type_name -> strims.chat.v1.Message
-	144, // 81: strims.chat.v1.StyleSheet.Asset.image:type_name -> strims.type.Image
-	10,  // 82: strims.chat.v1.EmoteEffect.CustomCSS.style_sheet:type_name -> strims.chat.v1.StyleSheet
-	129, // 83: strims.chat.v1.Message.Entities.links:type_name -> strims.chat.v1.Message.Entities.Link
-	130, // 84: strims.chat.v1.Message.Entities.emotes:type_name -> strims.chat.v1.Message.Entities.Emote
-	131, // 85: strims.chat.v1.Message.Entities.emojis:type_name -> strims.chat.v1.Message.Entities.Emoji
-	132, // 86: strims.chat.v1.Message.Entities.nicks:type_name -> strims.chat.v1.Message.Entities.Nick
-	133, // 87: strims.chat.v1.Message.Entities.tags:type_name -> strims.chat.v1.Message.Entities.Tag
-	134, // 88: strims.chat.v1.Message.Entities.code_blocks:type_name -> strims.chat.v1.Message.Entities.CodeBlock
-	135, // 89: strims.chat.v1.Message.Entities.spoilers:type_name -> strims.chat.v1.Message.Entities.Spoiler
-	136, // 90: strims.chat.v1.Message.Entities.green_text:type_name -> strims.chat.v1.Message.Entities.GenericEntity
-	136, // 91: strims.chat.v1.Message.Entities.self_message:type_name -> strims.chat.v1.Message.Entities.GenericEntity
-	147, // 92: strims.chat.v1.Message.DirectoryRef.listing:type_name -> strims.network.v1.directory.Listing
-	128, // 93: strims.chat.v1.Message.Entities.Link.bounds:type_name -> strims.chat.v1.Message.Entities.Bounds
-	128, // 94: strims.chat.v1.Message.Entities.Emote.bounds:type_name -> strims.chat.v1.Message.Entities.Bounds
-	128, // 95: strims.chat.v1.Message.Entities.Emoji.bounds:type_name -> strims.chat.v1.Message.Entities.Bounds
-	128, // 96: strims.chat.v1.Message.Entities.Nick.bounds:type_name -> strims.chat.v1.Message.Entities.Bounds
-	127, // 97: strims.chat.v1.Message.Entities.Nick.viewed_listing:type_name -> strims.chat.v1.Message.DirectoryRef
-	128, // 98: strims.chat.v1.Message.Entities.Tag.bounds:type_name -> strims.chat.v1.Message.Entities.Bounds
-	128, // 99: strims.chat.v1.Message.Entities.CodeBlock.bounds:type_name -> strims.chat.v1.Message.Entities.Bounds
-	128, // 100: strims.chat.v1.Message.Entities.Spoiler.bounds:type_name -> strims.chat.v1.Message.Entities.Bounds
-	128, // 101: strims.chat.v1.Message.Entities.GenericEntity.bounds:type_name -> strims.chat.v1.Message.Entities.Bounds
-	6,   // 102: strims.chat.v1.OpenClientResponse.ServerEvents.events:type_name -> strims.chat.v1.ServerEvent
-	24,  // 103: strims.chat.v1.ChatServerFrontend.CreateServer:input_type -> strims.chat.v1.CreateServerRequest
-	26,  // 104: strims.chat.v1.ChatServerFrontend.UpdateServer:input_type -> strims.chat.v1.UpdateServerRequest
-	28,  // 105: strims.chat.v1.ChatServerFrontend.DeleteServer:input_type -> strims.chat.v1.DeleteServerRequest
-	30,  // 106: strims.chat.v1.ChatServerFrontend.GetServer:input_type -> strims.chat.v1.GetServerRequest
-	32,  // 107: strims.chat.v1.ChatServerFrontend.ListServers:input_type -> strims.chat.v1.ListServersRequest
-	34,  // 108: strims.chat.v1.ChatServerFrontend.UpdateServerIcon:input_type -> strims.chat.v1.UpdateServerIconRequest
-	36,  // 109: strims.chat.v1.ChatServerFrontend.GetServerIcon:input_type -> strims.chat.v1.GetServerIconRequest
-	38,  // 110: strims.chat.v1.ChatServerFrontend.CreateEmote:input_type -> strims.chat.v1.CreateEmoteRequest
-	40,  // 111: strims.chat.v1.ChatServerFrontend.UpdateEmote:input_type -> strims.chat.v1.UpdateEmoteRequest
-	42,  // 112: strims.chat.v1.ChatServerFrontend.DeleteEmote:input_type -> strims.chat.v1.DeleteEmoteRequest
-	44,  // 113: strims.chat.v1.ChatServerFrontend.GetEmote:input_type -> strims.chat.v1.GetEmoteRequest
-	46,  // 114: strims.chat.v1.ChatServerFrontend.ListEmotes:input_type -> strims.chat.v1.ListEmotesRequest
-	48,  // 115: strims.chat.v1.ChatServerFrontend.UpdateEmotes:input_type -> strims.chat.v1.UpdateEmotesRequest
-	72,  // 116: strims.chat.v1.ChatServerFrontend.ListEmoteLabels:input_type -> strims.chat.v1.ListEmoteLabelsRequest
-	50,  // 117: strims.chat.v1.ChatServerFrontend.CreateModifier:input_type -> strims.chat.v1.CreateModifierRequest
-	52,  // 118: strims.chat.v1.ChatServerFrontend.UpdateModifier:input_type -> strims.chat.v1.UpdateModifierRequest
-	54,  // 119: strims.chat.v1.ChatServerFrontend.DeleteModifier:input_type -> strims.chat.v1.DeleteModifierRequest
-	56,  // 120: strims.chat.v1.ChatServerFrontend.GetModifier:input_type -> strims.chat.v1.GetModifierRequest
-	58,  // 121: strims.chat.v1.ChatServerFrontend.ListModifiers:input_type -> strims.chat.v1.ListModifiersRequest
-	60,  // 122: strims.chat.v1.ChatServerFrontend.CreateTag:input_type -> strims.chat.v1.CreateTagRequest
-	62,  // 123: strims.chat.v1.ChatServerFrontend.UpdateTag:input_type -> strims.chat.v1.UpdateTagRequest
-	64,  // 124: strims.chat.v1.ChatServerFrontend.DeleteTag:input_type -> strims.chat.v1.DeleteTagRequest
-	66,  // 125: strims.chat.v1.ChatServerFrontend.GetTag:input_type -> strims.chat.v1.GetTagRequest
-	68,  // 126: strims.chat.v1.ChatServerFrontend.ListTags:input_type -> strims.chat.v1.ListTagsRequest
-	70,  // 127: strims.chat.v1.ChatServerFrontend.SyncAssets:input_type -> strims.chat.v1.SyncAssetsRequest
-	74,  // 128: strims.chat.v1.ChatFrontend.OpenClient:input_type -> strims.chat.v1.OpenClientRequest
-	76,  // 129: strims.chat.v1.ChatFrontend.ClientSendMessage:input_type -> strims.chat.v1.ClientSendMessageRequest
-	78,  // 130: strims.chat.v1.ChatFrontend.ClientMute:input_type -> strims.chat.v1.ClientMuteRequest
-	80,  // 131: strims.chat.v1.ChatFrontend.ClientUnmute:input_type -> strims.chat.v1.ClientUnmuteRequest
-	82,  // 132: strims.chat.v1.ChatFrontend.ClientGetMute:input_type -> strims.chat.v1.ClientGetMuteRequest
-	84,  // 133: strims.chat.v1.ChatFrontend.Whisper:input_type -> strims.chat.v1.WhisperRequest
-	86,  // 134: strims.chat.v1.ChatFrontend.ListWhispers:input_type -> strims.chat.v1.ListWhispersRequest
-	88,  // 135: strims.chat.v1.ChatFrontend.WatchWhispers:input_type -> strims.chat.v1.WatchWhispersRequest
-	90,  // 136: strims.chat.v1.ChatFrontend.MarkWhispersRead:input_type -> strims.chat.v1.MarkWhispersReadRequest
-	92,  // 137: strims.chat.v1.ChatFrontend.DeleteWhisperThread:input_type -> strims.chat.v1.DeleteWhisperThreadRequest
-	94,  // 138: strims.chat.v1.ChatFrontend.SetUIConfig:input_type -> strims.chat.v1.SetUIConfigRequest
-	96,  // 139: strims.chat.v1.ChatFrontend.WatchUIConfig:input_type -> strims.chat.v1.WatchUIConfigRequest
-	98,  // 140: strims.chat.v1.ChatFrontend.Ignore:input_type -> strims.chat.v1.IgnoreRequest
-	100, // 141: strims.chat.v1.ChatFrontend.Unignore:input_type -> strims.chat.v1.UnignoreRequest
-	102, // 142: strims.chat.v1.ChatFrontend.Highlight:input_type -> strims.chat.v1.HighlightRequest
-	104, // 143: strims.chat.v1.ChatFrontend.Unhighlight:input_type -> strims.chat.v1.UnhighlightRequest
-	106, // 144: strims.chat.v1.ChatFrontend.Tag:input_type -> strims.chat.v1.TagRequest
-	108, // 145: strims.chat.v1.ChatFrontend.Untag:input_type -> strims.chat.v1.UntagRequest
-	110, // 146: strims.chat.v1.Chat.SendMessage:input_type -> strims.chat.v1.SendMessageRequest
-	112, // 147: strims.chat.v1.Chat.Mute:input_type -> strims.chat.v1.MuteRequest
-	114, // 148: strims.chat.v1.Chat.Unmute:input_type -> strims.chat.v1.UnmuteRequest
-	116, // 149: strims.chat.v1.Chat.GetMute:input_type -> strims.chat.v1.GetMuteRequest
-	120, // 150: strims.chat.v1.Whisper.SendMessage:input_type -> strims.chat.v1.WhisperSendMessageRequest
-	25,  // 151: strims.chat.v1.ChatServerFrontend.CreateServer:output_type -> strims.chat.v1.CreateServerResponse
-	27,  // 152: strims.chat.v1.ChatServerFrontend.UpdateServer:output_type -> strims.chat.v1.UpdateServerResponse
-	29,  // 153: strims.chat.v1.ChatServerFrontend.DeleteServer:output_type -> strims.chat.v1.DeleteServerResponse
-	31,  // 154: strims.chat.v1.ChatServerFrontend.GetServer:output_type -> strims.chat.v1.GetServerResponse
-	33,  // 155: strims.chat.v1.ChatServerFrontend.ListServers:output_type -> strims.chat.v1.ListServersResponse
-	35,  // 156: strims.chat.v1.ChatServerFrontend.UpdateServerIcon:output_type -> strims.chat.v1.UpdateServerIconResponse
-	37,  // 157: strims.chat.v1.ChatServerFrontend.GetServerIcon:output_type -> strims.chat.v1.GetServerIconResponse
-	39,  // 158: strims.chat.v1.ChatServerFrontend.CreateEmote:output_type -> strims.chat.v1.CreateEmoteResponse
-	41,  // 159: strims.chat.v1.ChatServerFrontend.UpdateEmote:output_type -> strims.chat.v1.UpdateEmoteResponse
-	43,  // 160: strims.chat.v1.ChatServerFrontend.DeleteEmote:output_type -> strims.chat.v1.DeleteEmoteResponse
-	45,  // 161: strims.chat.v1.ChatServerFrontend.GetEmote:output_type -> strims.chat.v1.GetEmoteResponse
-	47,  // 162: strims.chat.v1.ChatServerFrontend.ListEmotes:output_type -> strims.chat.v1.ListEmotesResponse
-	49,  // 163: strims.chat.v1.ChatServerFrontend.UpdateEmotes:output_type -> strims.chat.v1.UpdateEmotesResponse
-	73,  // 164: strims.chat.v1.ChatServerFrontend.ListEmoteLabels:output_type -> strims.chat.v1.ListEmoteLabelsResponse
-	51,  // 165: strims.chat.v1.ChatServerFrontend.CreateModifier:output_type -> strims.chat.v1.CreateModifierResponse
-	53,  // 166: strims.chat.v1.ChatServerFrontend.UpdateModifier:output_type -> strims.chat.v1.UpdateModifierResponse
-	55,  // 167: strims.chat.v1.ChatServerFrontend.DeleteModifier:output_type -> strims.chat.v1.DeleteModifierResponse
-	57,  // 168: strims.chat.v1.ChatServerFrontend.GetModifier:output_type -> strims.chat.v1.GetModifierResponse
-	59,  // 169: strims.chat.v1.ChatServerFrontend.ListModifiers:output_type -> strims.chat.v1.ListModifiersResponse
-	61,  // 170: strims.chat.v1.ChatServerFrontend.CreateTag:output_type -> strims.chat.v1.CreateTagResponse
-	63,  // 171: strims.chat.v1.ChatServerFrontend.UpdateTag:output_type -> strims.chat.v1.UpdateTagResponse
-	65,  // 172: strims.chat.v1.ChatServerFrontend.DeleteTag:output_type -> strims.chat.v1.DeleteTagResponse
-	67,  // 173: strims.chat.v1.ChatServerFrontend.GetTag:output_type -> strims.chat.v1.GetTagResponse
-	69,  // 174: strims.chat.v1.ChatServerFrontend.ListTags:output_type -> strims.chat.v1.ListTagsResponse
-	71,  // 175: strims.chat.v1.ChatServerFrontend.SyncAssets:output_type -> strims.chat.v1.SyncAssetsResponse
-	75,  // 176: strims.chat.v1.ChatFrontend.OpenClient:output_type -> strims.chat.v1.OpenClientResponse
-	77,  // 177: strims.chat.v1.ChatFrontend.ClientSendMessage:output_type -> strims.chat.v1.ClientSendMessageResponse
-	79,  // 178: strims.chat.v1.ChatFrontend.ClientMute:output_type -> strims.chat.v1.ClientMuteResponse
-	81,  // 179: strims.chat.v1.ChatFrontend.ClientUnmute:output_type -> strims.chat.v1.ClientUnmuteResponse
-	83,  // 180: strims.chat.v1.ChatFrontend.ClientGetMute:output_type -> strims.chat.v1.ClientGetMuteResponse
-	85,  // 181: strims.chat.v1.ChatFrontend.Whisper:output_type -> strims.chat.v1.WhisperResponse
-	87,  // 182: strims.chat.v1.ChatFrontend.ListWhispers:output_type -> strims.chat.v1.ListWhispersResponse
-	89,  // 183: strims.chat.v1.ChatFrontend.WatchWhispers:output_type -> strims.chat.v1.WatchWhispersResponse
-	91,  // 184: strims.chat.v1.ChatFrontend.MarkWhispersRead:output_type -> strims.chat.v1.MarkWhispersReadResponse
-	93,  // 185: strims.chat.v1.ChatFrontend.DeleteWhisperThread:output_type -> strims.chat.v1.DeleteWhisperThreadResponse
-	95,  // 186: strims.chat.v1.ChatFrontend.SetUIConfig:output_type -> strims.chat.v1.SetUIConfigResponse
-	97,  // 187: strims.chat.v1.ChatFrontend.WatchUIConfig:output_type -> strims.chat.v1.WatchUIConfigResponse
-	99,  // 188: strims.chat.v1.ChatFrontend.Ignore:output_type -> strims.chat.v1.IgnoreResponse
-	101, // 189: strims.chat.v1.ChatFrontend.Unignore:output_type -> strims.chat.v1.UnignoreResponse
-	103, // 190: strims.chat.v1.ChatFrontend.Highlight:output_type -> strims.chat.v1.HighlightResponse
-	105, // 191: strims.chat.v1.ChatFrontend.Unhighlight:output_type -> strims.chat.v1.UnhighlightResponse
-	107, // 192: strims.chat.v1.ChatFrontend.Tag:output_type -> strims.chat.v1.TagResponse
-	109, // 193: strims.chat.v1.ChatFrontend.Untag:output_type -> strims.chat.v1.UntagResponse
-	111, // 194: strims.chat.v1.Chat.SendMessage:output_type -> strims.chat.v1.SendMessageResponse
-	113, // 195: strims.chat.v1.Chat.Mute:output_type -> strims.chat.v1.MuteResponse
-	115, // 196: strims.chat.v1.Chat.Unmute:output_type -> strims.chat.v1.UnmuteResponse
-	117, // 197: strims.chat.v1.Chat.GetMute:output_type -> strims.chat.v1.GetMuteResponse
-	121, // 198: strims.chat.v1.Whisper.SendMessage:output_type -> strims.chat.v1.WhisperSendMessageResponse
-	151, // [151:199] is the sub-list for method output_type
-	103, // [103:151] is the sub-list for method input_type
-	103, // [103:103] is the sub-list for extension type_name
-	103, // [103:103] is the sub-list for extension extendee
-	0,   // [0:103] is the sub-list for field type_name
+	5,   // 25: strims.chat.v1.UIConfig.animate_emotes:type_name -> strims.chat.v1.UIConfig.AnimateEmotes
+	4,   // 26: strims.chat.v1.UIConfig.user_presence_indicator:type_name -> strims.chat.v1.UIConfig.UserPresenceIndicator
+	146, // 27: strims.chat.v1.UIConfigHighlight.version:type_name -> strims.dao.v1.VersionVector
+	146, // 28: strims.chat.v1.UIConfigTag.version:type_name -> strims.dao.v1.VersionVector
+	146, // 29: strims.chat.v1.UIConfigIgnore.version:type_name -> strims.dao.v1.VersionVector
+	8,   // 30: strims.chat.v1.CreateServerRequest.room:type_name -> strims.chat.v1.Room
+	9,   // 31: strims.chat.v1.CreateServerResponse.server:type_name -> strims.chat.v1.Server
+	8,   // 32: strims.chat.v1.UpdateServerRequest.room:type_name -> strims.chat.v1.Room
+	9,   // 33: strims.chat.v1.UpdateServerResponse.server:type_name -> strims.chat.v1.Server
+	9,   // 34: strims.chat.v1.GetServerResponse.server:type_name -> strims.chat.v1.Server
+	9,   // 35: strims.chat.v1.ListServersResponse.servers:type_name -> strims.chat.v1.Server
+	145, // 36: strims.chat.v1.UpdateServerIconRequest.image:type_name -> strims.type.Image
+	10,  // 37: strims.chat.v1.UpdateServerIconResponse.server_icon:type_name -> strims.chat.v1.ServerIcon
+	10,  // 38: strims.chat.v1.GetServerIconResponse.server_icon:type_name -> strims.chat.v1.ServerIcon
+	12,  // 39: strims.chat.v1.CreateEmoteRequest.images:type_name -> strims.chat.v1.EmoteImage
+	13,  // 40: strims.chat.v1.CreateEmoteRequest.effects:type_name -> strims.chat.v1.EmoteEffect
+	14,  // 41: strims.chat.v1.CreateEmoteRequest.contributor:type_name -> strims.chat.v1.EmoteContributor
+	15,  // 42: strims.chat.v1.CreateEmoteResponse.emote:type_name -> strims.chat.v1.Emote
+	12,  // 43: strims.chat.v1.UpdateEmoteRequest.images:type_name -> strims.chat.v1.EmoteImage
+	13,  // 44: strims.chat.v1.UpdateEmoteRequest.effects:type_name -> strims.chat.v1.EmoteEffect
+	14,  // 45: strims.chat.v1.UpdateEmoteRequest.contributor:type_name -> strims.chat.v1.EmoteContributor
+	15,  // 46: strims.chat.v1.UpdateEmoteResponse.emote:type_name -> strims.chat.v1.Emote
+	15,  // 47: strims.chat.v1.GetEmoteResponse.emote:type_name -> strims.chat.v1.Emote
+	6,   // 48: strims.chat.v1.ListEmotesRequest.parts:type_name -> strims.chat.v1.ListEmotesRequest.Part
+	15,  // 49: strims.chat.v1.ListEmotesResponse.emotes:type_name -> strims.chat.v1.Emote
+	147, // 50: strims.chat.v1.UpdateEmotesRequest.enable:type_name -> google.protobuf.BoolValue
+	11,  // 51: strims.chat.v1.CreateModifierRequest.style_sheet:type_name -> strims.chat.v1.StyleSheet
+	16,  // 52: strims.chat.v1.CreateModifierResponse.modifier:type_name -> strims.chat.v1.Modifier
+	11,  // 53: strims.chat.v1.UpdateModifierRequest.style_sheet:type_name -> strims.chat.v1.StyleSheet
+	16,  // 54: strims.chat.v1.UpdateModifierResponse.modifier:type_name -> strims.chat.v1.Modifier
+	16,  // 55: strims.chat.v1.GetModifierResponse.modifier:type_name -> strims.chat.v1.Modifier
+	16,  // 56: strims.chat.v1.ListModifiersResponse.modifiers:type_name -> strims.chat.v1.Modifier
+	17,  // 57: strims.chat.v1.CreateTagResponse.tag:type_name -> strims.chat.v1.Tag
+	17,  // 58: strims.chat.v1.UpdateTagResponse.tag:type_name -> strims.chat.v1.Tag
+	17,  // 59: strims.chat.v1.GetTagResponse.tag:type_name -> strims.chat.v1.Tag
+	17,  // 60: strims.chat.v1.ListTagsResponse.tags:type_name -> strims.chat.v1.Tag
+	140, // 61: strims.chat.v1.OpenClientResponse.open:type_name -> strims.chat.v1.OpenClientResponse.Open
+	141, // 62: strims.chat.v1.OpenClientResponse.server_events:type_name -> strims.chat.v1.OpenClientResponse.ServerEvents
+	18,  // 63: strims.chat.v1.OpenClientResponse.asset_bundle:type_name -> strims.chat.v1.AssetBundle
+	119, // 64: strims.chat.v1.ListWhispersResponse.thread:type_name -> strims.chat.v1.WhisperThread
+	120, // 65: strims.chat.v1.ListWhispersResponse.whispers:type_name -> strims.chat.v1.WhisperRecord
+	119, // 66: strims.chat.v1.WatchWhispersResponse.thread_update:type_name -> strims.chat.v1.WhisperThread
+	142, // 67: strims.chat.v1.WatchWhispersResponse.thread_delete:type_name -> strims.chat.v1.WatchWhispersResponse.WhisperThreadDelete
+	120, // 68: strims.chat.v1.WatchWhispersResponse.whisper_update:type_name -> strims.chat.v1.WhisperRecord
+	143, // 69: strims.chat.v1.WatchWhispersResponse.whisper_delete:type_name -> strims.chat.v1.WatchWhispersResponse.WhisperDelete
+	21,  // 70: strims.chat.v1.SetUIConfigRequest.ui_config:type_name -> strims.chat.v1.UIConfig
+	21,  // 71: strims.chat.v1.WatchUIConfigResponse.ui_config:type_name -> strims.chat.v1.UIConfig
+	22,  // 72: strims.chat.v1.WatchUIConfigResponse.ui_config_highlight:type_name -> strims.chat.v1.UIConfigHighlight
+	22,  // 73: strims.chat.v1.WatchUIConfigResponse.ui_config_highlight_delete:type_name -> strims.chat.v1.UIConfigHighlight
+	23,  // 74: strims.chat.v1.WatchUIConfigResponse.ui_config_tag:type_name -> strims.chat.v1.UIConfigTag
+	23,  // 75: strims.chat.v1.WatchUIConfigResponse.ui_config_tag_delete:type_name -> strims.chat.v1.UIConfigTag
+	24,  // 76: strims.chat.v1.WatchUIConfigResponse.ui_config_ignore:type_name -> strims.chat.v1.UIConfigIgnore
+	24,  // 77: strims.chat.v1.WatchUIConfigResponse.ui_config_ignore_delete:type_name -> strims.chat.v1.UIConfigIgnore
+	146, // 78: strims.chat.v1.WhisperThread.version:type_name -> strims.dao.v1.VersionVector
+	146, // 79: strims.chat.v1.WhisperRecord.version:type_name -> strims.dao.v1.VersionVector
+	2,   // 80: strims.chat.v1.WhisperRecord.state:type_name -> strims.chat.v1.MessageState
+	19,  // 81: strims.chat.v1.WhisperRecord.message:type_name -> strims.chat.v1.Message
+	145, // 82: strims.chat.v1.StyleSheet.Asset.image:type_name -> strims.type.Image
+	11,  // 83: strims.chat.v1.EmoteEffect.CustomCSS.style_sheet:type_name -> strims.chat.v1.StyleSheet
+	130, // 84: strims.chat.v1.Message.Entities.links:type_name -> strims.chat.v1.Message.Entities.Link
+	131, // 85: strims.chat.v1.Message.Entities.emotes:type_name -> strims.chat.v1.Message.Entities.Emote
+	132, // 86: strims.chat.v1.Message.Entities.emojis:type_name -> strims.chat.v1.Message.Entities.Emoji
+	133, // 87: strims.chat.v1.Message.Entities.nicks:type_name -> strims.chat.v1.Message.Entities.Nick
+	134, // 88: strims.chat.v1.Message.Entities.tags:type_name -> strims.chat.v1.Message.Entities.Tag
+	135, // 89: strims.chat.v1.Message.Entities.code_blocks:type_name -> strims.chat.v1.Message.Entities.CodeBlock
+	136, // 90: strims.chat.v1.Message.Entities.spoilers:type_name -> strims.chat.v1.Message.Entities.Spoiler
+	137, // 91: strims.chat.v1.Message.Entities.green_text:type_name -> strims.chat.v1.Message.Entities.GenericEntity
+	137, // 92: strims.chat.v1.Message.Entities.self_message:type_name -> strims.chat.v1.Message.Entities.GenericEntity
+	148, // 93: strims.chat.v1.Message.DirectoryRef.listing:type_name -> strims.network.v1.directory.Listing
+	129, // 94: strims.chat.v1.Message.Entities.Link.bounds:type_name -> strims.chat.v1.Message.Entities.Bounds
+	129, // 95: strims.chat.v1.Message.Entities.Emote.bounds:type_name -> strims.chat.v1.Message.Entities.Bounds
+	129, // 96: strims.chat.v1.Message.Entities.Emoji.bounds:type_name -> strims.chat.v1.Message.Entities.Bounds
+	129, // 97: strims.chat.v1.Message.Entities.Nick.bounds:type_name -> strims.chat.v1.Message.Entities.Bounds
+	128, // 98: strims.chat.v1.Message.Entities.Nick.viewed_listing:type_name -> strims.chat.v1.Message.DirectoryRef
+	129, // 99: strims.chat.v1.Message.Entities.Tag.bounds:type_name -> strims.chat.v1.Message.Entities.Bounds
+	129, // 100: strims.chat.v1.Message.Entities.CodeBlock.bounds:type_name -> strims.chat.v1.Message.Entities.Bounds
+	129, // 101: strims.chat.v1.Message.Entities.Spoiler.bounds:type_name -> strims.chat.v1.Message.Entities.Bounds
+	129, // 102: strims.chat.v1.Message.Entities.GenericEntity.bounds:type_name -> strims.chat.v1.Message.Entities.Bounds
+	7,   // 103: strims.chat.v1.OpenClientResponse.ServerEvents.events:type_name -> strims.chat.v1.ServerEvent
+	25,  // 104: strims.chat.v1.ChatServerFrontend.CreateServer:input_type -> strims.chat.v1.CreateServerRequest
+	27,  // 105: strims.chat.v1.ChatServerFrontend.UpdateServer:input_type -> strims.chat.v1.UpdateServerRequest
+	29,  // 106: strims.chat.v1.ChatServerFrontend.DeleteServer:input_type -> strims.chat.v1.DeleteServerRequest
+	31,  // 107: strims.chat.v1.ChatServerFrontend.GetServer:input_type -> strims.chat.v1.GetServerRequest
+	33,  // 108: strims.chat.v1.ChatServerFrontend.ListServers:input_type -> strims.chat.v1.ListServersRequest
+	35,  // 109: strims.chat.v1.ChatServerFrontend.UpdateServerIcon:input_type -> strims.chat.v1.UpdateServerIconRequest
+	37,  // 110: strims.chat.v1.ChatServerFrontend.GetServerIcon:input_type -> strims.chat.v1.GetServerIconRequest
+	39,  // 111: strims.chat.v1.ChatServerFrontend.CreateEmote:input_type -> strims.chat.v1.CreateEmoteRequest
+	41,  // 112: strims.chat.v1.ChatServerFrontend.UpdateEmote:input_type -> strims.chat.v1.UpdateEmoteRequest
+	43,  // 113: strims.chat.v1.ChatServerFrontend.DeleteEmote:input_type -> strims.chat.v1.DeleteEmoteRequest
+	45,  // 114: strims.chat.v1.ChatServerFrontend.GetEmote:input_type -> strims.chat.v1.GetEmoteRequest
+	47,  // 115: strims.chat.v1.ChatServerFrontend.ListEmotes:input_type -> strims.chat.v1.ListEmotesRequest
+	49,  // 116: strims.chat.v1.ChatServerFrontend.UpdateEmotes:input_type -> strims.chat.v1.UpdateEmotesRequest
+	73,  // 117: strims.chat.v1.ChatServerFrontend.ListEmoteLabels:input_type -> strims.chat.v1.ListEmoteLabelsRequest
+	51,  // 118: strims.chat.v1.ChatServerFrontend.CreateModifier:input_type -> strims.chat.v1.CreateModifierRequest
+	53,  // 119: strims.chat.v1.ChatServerFrontend.UpdateModifier:input_type -> strims.chat.v1.UpdateModifierRequest
+	55,  // 120: strims.chat.v1.ChatServerFrontend.DeleteModifier:input_type -> strims.chat.v1.DeleteModifierRequest
+	57,  // 121: strims.chat.v1.ChatServerFrontend.GetModifier:input_type -> strims.chat.v1.GetModifierRequest
+	59,  // 122: strims.chat.v1.ChatServerFrontend.ListModifiers:input_type -> strims.chat.v1.ListModifiersRequest
+	61,  // 123: strims.chat.v1.ChatServerFrontend.CreateTag:input_type -> strims.chat.v1.CreateTagRequest
+	63,  // 124: strims.chat.v1.ChatServerFrontend.UpdateTag:input_type -> strims.chat.v1.UpdateTagRequest
+	65,  // 125: strims.chat.v1.ChatServerFrontend.DeleteTag:input_type -> strims.chat.v1.DeleteTagRequest
+	67,  // 126: strims.chat.v1.ChatServerFrontend.GetTag:input_type -> strims.chat.v1.GetTagRequest
+	69,  // 127: strims.chat.v1.ChatServerFrontend.ListTags:input_type -> strims.chat.v1.ListTagsRequest
+	71,  // 128: strims.chat.v1.ChatServerFrontend.SyncAssets:input_type -> strims.chat.v1.SyncAssetsRequest
+	75,  // 129: strims.chat.v1.ChatFrontend.OpenClient:input_type -> strims.chat.v1.OpenClientRequest
+	77,  // 130: strims.chat.v1.ChatFrontend.ClientSendMessage:input_type -> strims.chat.v1.ClientSendMessageRequest
+	79,  // 131: strims.chat.v1.ChatFrontend.ClientMute:input_type -> strims.chat.v1.ClientMuteRequest
+	81,  // 132: strims.chat.v1.ChatFrontend.ClientUnmute:input_type -> strims.chat.v1.ClientUnmuteRequest
+	83,  // 133: strims.chat.v1.ChatFrontend.ClientGetMute:input_type -> strims.chat.v1.ClientGetMuteRequest
+	85,  // 134: strims.chat.v1.ChatFrontend.Whisper:input_type -> strims.chat.v1.WhisperRequest
+	87,  // 135: strims.chat.v1.ChatFrontend.ListWhispers:input_type -> strims.chat.v1.ListWhispersRequest
+	89,  // 136: strims.chat.v1.ChatFrontend.WatchWhispers:input_type -> strims.chat.v1.WatchWhispersRequest
+	91,  // 137: strims.chat.v1.ChatFrontend.MarkWhispersRead:input_type -> strims.chat.v1.MarkWhispersReadRequest
+	93,  // 138: strims.chat.v1.ChatFrontend.DeleteWhisperThread:input_type -> strims.chat.v1.DeleteWhisperThreadRequest
+	95,  // 139: strims.chat.v1.ChatFrontend.SetUIConfig:input_type -> strims.chat.v1.SetUIConfigRequest
+	97,  // 140: strims.chat.v1.ChatFrontend.WatchUIConfig:input_type -> strims.chat.v1.WatchUIConfigRequest
+	99,  // 141: strims.chat.v1.ChatFrontend.Ignore:input_type -> strims.chat.v1.IgnoreRequest
+	101, // 142: strims.chat.v1.ChatFrontend.Unignore:input_type -> strims.chat.v1.UnignoreRequest
+	103, // 143: strims.chat.v1.ChatFrontend.Highlight:input_type -> strims.chat.v1.HighlightRequest
+	105, // 144: strims.chat.v1.ChatFrontend.Unhighlight:input_type -> strims.chat.v1.UnhighlightRequest
+	107, // 145: strims.chat.v1.ChatFrontend.Tag:input_type -> strims.chat.v1.TagRequest
+	109, // 146: strims.chat.v1.ChatFrontend.Untag:input_type -> strims.chat.v1.UntagRequest
+	111, // 147: strims.chat.v1.Chat.SendMessage:input_type -> strims.chat.v1.SendMessageRequest
+	113, // 148: strims.chat.v1.Chat.Mute:input_type -> strims.chat.v1.MuteRequest
+	115, // 149: strims.chat.v1.Chat.Unmute:input_type -> strims.chat.v1.UnmuteRequest
+	117, // 150: strims.chat.v1.Chat.GetMute:input_type -> strims.chat.v1.GetMuteRequest
+	121, // 151: strims.chat.v1.Whisper.SendMessage:input_type -> strims.chat.v1.WhisperSendMessageRequest
+	26,  // 152: strims.chat.v1.ChatServerFrontend.CreateServer:output_type -> strims.chat.v1.CreateServerResponse
+	28,  // 153: strims.chat.v1.ChatServerFrontend.UpdateServer:output_type -> strims.chat.v1.UpdateServerResponse
+	30,  // 154: strims.chat.v1.ChatServerFrontend.DeleteServer:output_type -> strims.chat.v1.DeleteServerResponse
+	32,  // 155: strims.chat.v1.ChatServerFrontend.GetServer:output_type -> strims.chat.v1.GetServerResponse
+	34,  // 156: strims.chat.v1.ChatServerFrontend.ListServers:output_type -> strims.chat.v1.ListServersResponse
+	36,  // 157: strims.chat.v1.ChatServerFrontend.UpdateServerIcon:output_type -> strims.chat.v1.UpdateServerIconResponse
+	38,  // 158: strims.chat.v1.ChatServerFrontend.GetServerIcon:output_type -> strims.chat.v1.GetServerIconResponse
+	40,  // 159: strims.chat.v1.ChatServerFrontend.CreateEmote:output_type -> strims.chat.v1.CreateEmoteResponse
+	42,  // 160: strims.chat.v1.ChatServerFrontend.UpdateEmote:output_type -> strims.chat.v1.UpdateEmoteResponse
+	44,  // 161: strims.chat.v1.ChatServerFrontend.DeleteEmote:output_type -> strims.chat.v1.DeleteEmoteResponse
+	46,  // 162: strims.chat.v1.ChatServerFrontend.GetEmote:output_type -> strims.chat.v1.GetEmoteResponse
+	48,  // 163: strims.chat.v1.ChatServerFrontend.ListEmotes:output_type -> strims.chat.v1.ListEmotesResponse
+	50,  // 164: strims.chat.v1.ChatServerFrontend.UpdateEmotes:output_type -> strims.chat.v1.UpdateEmotesResponse
+	74,  // 165: strims.chat.v1.ChatServerFrontend.ListEmoteLabels:output_type -> strims.chat.v1.ListEmoteLabelsResponse
+	52,  // 166: strims.chat.v1.ChatServerFrontend.CreateModifier:output_type -> strims.chat.v1.CreateModifierResponse
+	54,  // 167: strims.chat.v1.ChatServerFrontend.UpdateModifier:output_type -> strims.chat.v1.UpdateModifierResponse
+	56,  // 168: strims.chat.v1.ChatServerFrontend.DeleteModifier:output_type -> strims.chat.v1.DeleteModifierResponse
+	58,  // 169: strims.chat.v1.ChatServerFrontend.GetModifier:output_type -> strims.chat.v1.GetModifierResponse
+	60,  // 170: strims.chat.v1.ChatServerFrontend.ListModifiers:output_type -> strims.chat.v1.ListModifiersResponse
+	62,  // 171: strims.chat.v1.ChatServerFrontend.CreateTag:output_type -> strims.chat.v1.CreateTagResponse
+	64,  // 172: strims.chat.v1.ChatServerFrontend.UpdateTag:output_type -> strims.chat.v1.UpdateTagResponse
+	66,  // 173: strims.chat.v1.ChatServerFrontend.DeleteTag:output_type -> strims.chat.v1.DeleteTagResponse
+	68,  // 174: strims.chat.v1.ChatServerFrontend.GetTag:output_type -> strims.chat.v1.GetTagResponse
+	70,  // 175: strims.chat.v1.ChatServerFrontend.ListTags:output_type -> strims.chat.v1.ListTagsResponse
+	72,  // 176: strims.chat.v1.ChatServerFrontend.SyncAssets:output_type -> strims.chat.v1.SyncAssetsResponse
+	76,  // 177: strims.chat.v1.ChatFrontend.OpenClient:output_type -> strims.chat.v1.OpenClientResponse
+	78,  // 178: strims.chat.v1.ChatFrontend.ClientSendMessage:output_type -> strims.chat.v1.ClientSendMessageResponse
+	80,  // 179: strims.chat.v1.ChatFrontend.ClientMute:output_type -> strims.chat.v1.ClientMuteResponse
+	82,  // 180: strims.chat.v1.ChatFrontend.ClientUnmute:output_type -> strims.chat.v1.ClientUnmuteResponse
+	84,  // 181: strims.chat.v1.ChatFrontend.ClientGetMute:output_type -> strims.chat.v1.ClientGetMuteResponse
+	86,  // 182: strims.chat.v1.ChatFrontend.Whisper:output_type -> strims.chat.v1.WhisperResponse
+	88,  // 183: strims.chat.v1.ChatFrontend.ListWhispers:output_type -> strims.chat.v1.ListWhispersResponse
+	90,  // 184: strims.chat.v1.ChatFrontend.WatchWhispers:output_type -> strims.chat.v1.WatchWhispersResponse
+	92,  // 185: strims.chat.v1.ChatFrontend.MarkWhispersRead:output_type -> strims.chat.v1.MarkWhispersReadResponse
+	94,  // 186: strims.chat.v1.ChatFrontend.DeleteWhisperThread:output_type -> strims.chat.v1.DeleteWhisperThreadResponse
+	96,  // 187: strims.chat.v1.ChatFrontend.SetUIConfig:output_type -> strims.chat.v1.SetUIConfigResponse
+	98,  // 188: strims.chat.v1.ChatFrontend.WatchUIConfig:output_type -> strims.chat.v1.WatchUIConfigResponse
+	100, // 189: strims.chat.v1.ChatFrontend.Ignore:output_type -> strims.chat.v1.IgnoreResponse
+	102, // 190: strims.chat.v1.ChatFrontend.Unignore:output_type -> strims.chat.v1.UnignoreResponse
+	104, // 191: strims.chat.v1.ChatFrontend.Highlight:output_type -> strims.chat.v1.HighlightResponse
+	106, // 192: strims.chat.v1.ChatFrontend.Unhighlight:output_type -> strims.chat.v1.UnhighlightResponse
+	108, // 193: strims.chat.v1.ChatFrontend.Tag:output_type -> strims.chat.v1.TagResponse
+	110, // 194: strims.chat.v1.ChatFrontend.Untag:output_type -> strims.chat.v1.UntagResponse
+	112, // 195: strims.chat.v1.Chat.SendMessage:output_type -> strims.chat.v1.SendMessageResponse
+	114, // 196: strims.chat.v1.Chat.Mute:output_type -> strims.chat.v1.MuteResponse
+	116, // 197: strims.chat.v1.Chat.Unmute:output_type -> strims.chat.v1.UnmuteResponse
+	118, // 198: strims.chat.v1.Chat.GetMute:output_type -> strims.chat.v1.GetMuteResponse
+	122, // 199: strims.chat.v1.Whisper.SendMessage:output_type -> strims.chat.v1.WhisperSendMessageResponse
+	152, // [152:200] is the sub-list for method output_type
+	104, // [104:152] is the sub-list for method input_type
+	104, // [104:104] is the sub-list for extension type_name
+	104, // [104:104] is the sub-list for extension extendee
+	0,   // [0:104] is the sub-list for field type_name
 }
 
 func init() { file_chat_v1_chat_proto_init() }
@@ -9260,7 +9325,7 @@ func file_chat_v1_chat_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_chat_v1_chat_proto_rawDesc), len(file_chat_v1_chat_proto_rawDesc)),
-			NumEnums:      6,
+			NumEnums:      7,
 			NumMessages:   137,
 			NumExtensions: 0,
 			NumServices:   4,

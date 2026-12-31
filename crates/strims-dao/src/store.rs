@@ -39,7 +39,7 @@ use crate::table::{Singleton, Table};
 /// The store format this build writes. It reads older ones back to
 /// [`OLDEST_STORE_VERSION`](crate::migrate::OLDEST_STORE_VERSION),
 /// upgrading them as it opens them.
-pub const STORE_VERSION: u32 = 9;
+pub const STORE_VERSION: u32 = 10;
 
 /// Ids a store reserves from its ranges at a time.
 const ID_RESERVATION: u64 = 100;

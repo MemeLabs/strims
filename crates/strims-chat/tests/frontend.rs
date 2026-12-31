@@ -32,6 +32,7 @@ use strims_proto::chat::v1::errors::ErrorCode;
 use strims_proto::chat::v1::list_emotes_request::Part;
 use strims_proto::chat::v1::message::DirectoryRef;
 use strims_proto::chat::v1::open_client_response::Body as OpenBody;
+use strims_proto::chat::v1::ui_config::AnimateEmotes;
 use strims_proto::chat::v1::watch_ui_config_response::Config as UiBody;
 use strims_proto::chat::v1::watch_whispers_response::Body as WhisperBody;
 use strims_proto::chat::v1::{
@@ -1172,13 +1173,17 @@ fn ui_settings_are_set_watched_and_removed() {
             ui_config: Some(UiConfig {
                 show_time: true,
                 max_lines: 250,
+                animate_emotes: AnimateEmotes::Never.into(),
                 ..Default::default()
             }),
         })
         .await
         .unwrap();
         match body(next(&mut w, 5).await) {
-            UiBody::UiConfig(c) => assert_eq!((c.show_time, c.max_lines), (true, 250)),
+            UiBody::UiConfig(c) => {
+                assert_eq!((c.show_time, c.max_lines), (true, 250));
+                assert_eq!(c.animate_emotes(), AnimateEmotes::Never);
+            }
             b => panic!("not the config: {b:?}"),
         }
 

@@ -1848,6 +1848,7 @@ export type IUIConfig = {
   autocompleteEmotePreview?: boolean;
   taggedVisibility?: boolean;
   hideNsfw?: boolean;
+  animateEmotes?: UIConfig_AnimateEmotes;
   animateForever?: boolean;
   formatterGreen?: boolean;
   formatterEmote?: boolean;
@@ -1885,6 +1886,7 @@ export class UIConfig {
   autocompleteEmotePreview: boolean;
   taggedVisibility: boolean;
   hideNsfw: boolean;
+  animateEmotes: UIConfig_AnimateEmotes;
   animateForever: boolean;
   formatterGreen: boolean;
   formatterEmote: boolean;
@@ -1921,6 +1923,7 @@ export class UIConfig {
     this.autocompleteEmotePreview = v?.autocompleteEmotePreview || false;
     this.taggedVisibility = v?.taggedVisibility || false;
     this.hideNsfw = v?.hideNsfw || false;
+    this.animateEmotes = v?.animateEmotes || 0;
     this.animateForever = v?.animateForever || false;
     this.formatterGreen = v?.formatterGreen || false;
     this.formatterEmote = v?.formatterEmote || false;
@@ -1959,6 +1962,7 @@ export class UIConfig {
     if (m.autocompleteEmotePreview) w.uint32(168).bool(m.autocompleteEmotePreview);
     if (m.taggedVisibility) w.uint32(176).bool(m.taggedVisibility);
     if (m.hideNsfw) w.uint32(184).bool(m.hideNsfw);
+    if (m.animateEmotes) w.uint32(304).uint32(m.animateEmotes);
     if (m.animateForever) w.uint32(192).bool(m.animateForever);
     if (m.formatterGreen) w.uint32(200).bool(m.formatterGreen);
     if (m.formatterEmote) w.uint32(208).bool(m.formatterEmote);
@@ -2045,6 +2049,9 @@ export class UIConfig {
         break;
         case 23:
         m.hideNsfw = r.bool();
+        break;
+        case 38:
+        m.animateEmotes = r.uint32();
         break;
         case 24:
         m.animateForever = r.bool();
@@ -2151,6 +2158,13 @@ export enum UIConfig_UserPresenceIndicator {
   USER_PRESENCE_INDICATOR_BAR = 1,
   USER_PRESENCE_INDICATOR_DOT = 2,
   USER_PRESENCE_INDICATOR_ARRAY = 3,
+}
+
+export enum UIConfig_AnimateEmotes {
+  /** As the system each device runs prefers. */
+  ANIMATE_EMOTES_SYSTEM = 0,
+  ANIMATE_EMOTES_ALWAYS = 1,
+  ANIMATE_EMOTES_NEVER = 2,
 }
 
 export type IUIConfigHighlight = {

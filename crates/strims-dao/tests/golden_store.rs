@@ -17,7 +17,8 @@
 //! byte; `STRIMS_GOLDEN=update` records it again (see `strims-golden`).
 //!
 //! `golden/store-v8.hex` is the scenario as store version 8 recorded it,
-//! kept as it was: it opens upgraded ([`strims_dao::migrate`]).
+//! kept as it was: it opens upgraded ([`strims_dao::migrate`]). So does
+//! `golden/store-v9.hex`, as version 9 did.
 
 // Tests panic on failure by design.
 #![allow(
@@ -77,6 +78,7 @@ use strims_dao::{
 };
 use strims_kv::{Dump, MemoryKv};
 use strims_proto::autoseed::v1 as autoseed;
+use strims_proto::chat::v1::ui_config::AnimateEmotes;
 use strims_proto::chat::v1::{self as chat, emote_effect};
 use strims_proto::dao::v1::{Mutex, SecondaryIndexKey, VersionVector};
 use strims_proto::debug::v1 as debug;
@@ -102,6 +104,7 @@ use strims_proto::vnic::v1 as vnic;
 
 const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/golden/store.hex");
 const V8_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/golden/store-v8.hex");
+const V9_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/golden/store-v9.hex");
 
 fn block<T>(f: impl Future<Output = T>) -> T {
     f.now_or_never()
@@ -456,6 +459,7 @@ async fn record_store() -> String {
                 replicate: true,
                 show_time: true,
                 highlight: true,
+                animate_emotes: AnimateEmotes::Never.into(),
                 ..Default::default()
             },
         )
@@ -1231,6 +1235,24 @@ fn the_version_8_store_opens_upgraded() {
         }
     }
     assert_eq!(owned, 1);
+}
+
+/// The version 9 recording opens upgraded, its records as recorded.
+#[test]
+fn the_version_9_store_opens_upgraded() {
+    let text =
+        std::fs::read_to_string(V9_PATH).unwrap_or_else(|e| panic!("reading {V9_PATH}: {e}"));
+    let g = parse(&text);
+    let (_, store) = open(&g);
+    let mut tx = block(store.read()).unwrap();
+    let version = block(StoreVersions::get(&mut tx)).unwrap().unwrap();
+    assert_eq!(version.version, STORE_VERSION);
+    for (ns, id, bytes) in &g.records {
+        let got = read(&mut tx, *ns, *id).unwrap_or_else(|| panic!("missing {ns}/{id}"));
+        assert_eq!(got, canonical(*ns, bytes), "{ns}/{id}");
+    }
+    let config = block(ChatUiConfig::get(&mut tx)).unwrap().unwrap();
+    assert_eq!(config.animate_emotes(), AnimateEmotes::System);
 }
 
 /// The keys of `T`'s rows and index entries. A record whose unique key
