@@ -390,11 +390,11 @@ impl Drop for Shown {
 }
 
 /// How emotes show: `forever` or as often as their room says, or as stills
-/// if the desktop's animations are off.
+/// if the user has the desktop's animations off.
 pub fn show(forever: bool) -> Show {
     Show {
         animate_forever: forever,
         modifiers: true,
-        motion: gtk::Settings::default().is_none_or(|s| s.is_gtk_enable_animations()),
+        motion: still::is_moving(),
     }
 }

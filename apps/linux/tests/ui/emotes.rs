@@ -33,6 +33,10 @@ pub const TESTS: &[Test] = &[
     ("a_bundle_resizes_emotes", a_bundle_resizes_emotes),
     ("a_redraw_keeps_animations", a_redraw_keeps_animations),
     ("the_pointer_plays_an_emote", the_pointer_plays_an_emote),
+    (
+        "emotes_move_as_the_user_chose",
+        emotes_move_as_the_user_chose,
+    ),
 ];
 
 /// Not a test: `cargo test --release --test ui -- bench_emotes` says what 40
@@ -445,4 +449,25 @@ fn the_pointer_plays_an_emote(app: &adw::Application) {
     settle(300);
     assert!(!moves(), "the pointer left it");
     chat.window.destroy();
+}
+
+/// GNOME reports animations off on a desktop without a GPU.
+fn emotes_move_as_the_user_chose(app: &adw::Application) {
+    let reported = gtk::Settings::default().unwrap();
+    let chosen = gtk::gio::Settings::new("org.gnome.desktop.interface");
+    let moves = || {
+        let chat = Chat::new(app, styled::assets(), &["PEPE:jam PEPE:spin"]);
+        settle(300);
+        let frames = chat.theater().frames();
+        settle(400);
+        let moved = chat.theater().frames() - frames > 8;
+        chat.window.destroy();
+        moved
+    };
+    reported.set_gtk_enable_animations(false);
+    assert!(moves(), "only the report is off");
+    chosen.set_boolean("enable-animations", false).unwrap();
+    assert!(!moves(), "the user has them off");
+    chosen.reset("enable-animations");
+    reported.set_gtk_enable_animations(true);
 }

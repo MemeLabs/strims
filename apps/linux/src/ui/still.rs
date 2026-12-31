@@ -6,11 +6,15 @@
 use std::cell::Cell;
 
 use adw::prelude::*;
-use gtk::glib;
+use gtk::{gio, glib};
 
 thread_local! {
     static HELD: Cell<Option<i64>> = const { Cell::new(None) };
     static BUSY: Cell<bool> = const { Cell::new(false) };
+    static CHOSEN: (Option<gio::Settings>, Option<gio::Settings>) = (
+        settings("org.gnome.desktop.interface", "enable-animations"),
+        settings("org.gnome.desktop.a11y.interface", "reduced-motion"),
+    );
 }
 
 /// Says whether pictures on the screen are still being drawn.
@@ -30,6 +34,32 @@ pub fn hold(now: i64) {
         settings.set_gtk_enable_animations(false);
         settings.set_gtk_cursor_blink(false);
     }
+}
+
+/// Whether emotes move. GNOME reports animations off to apps on a desktop
+/// drawn without a GPU, whatever its user chose, so their own choice counts.
+pub fn is_moving() -> bool {
+    HELD.get().is_none() && chosen().unwrap_or_else(reported)
+}
+
+fn reported() -> bool {
+    gtk::Settings::default().is_none_or(|s| s.is_gtk_enable_animations())
+}
+
+/// What the user chose in GNOME's settings, if it has them.
+fn chosen() -> Option<bool> {
+    CHOSEN.with(|(on, reduced)| {
+        let on = on.as_ref()?.boolean("enable-animations");
+        let reduced = reduced.as_ref().map(|s| s.string("reduced-motion"));
+        Some(on && reduced.is_none_or(|r| r != "reduce"))
+    })
+}
+
+/// GNOME's settings of a schema that has a key.
+fn settings(schema: &str, key: &str) -> Option<gio::Settings> {
+    let source = gio::SettingsSchemaSource::default()?;
+    source.lookup(schema, true).filter(|s| s.has_key(key))?;
+    Some(gio::Settings::new(schema))
 }
 
 /// The time in Unix seconds.
