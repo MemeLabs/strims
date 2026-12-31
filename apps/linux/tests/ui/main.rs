@@ -86,6 +86,9 @@ fn main() {
         let (part, of) = f.split_once('/')?;
         Some((part.parse::<usize>().ok()?, of.parse::<usize>().ok()?))
     });
+    if filter.as_deref() == Some(emotes::BENCH.0) {
+        return emotes::BENCH.1(&app);
+    }
     for (i, (name, test)) in tests.into_iter().flatten().enumerate() {
         if match (part, &filter) {
             (Some((part, of)), _) => i % of == part % of,

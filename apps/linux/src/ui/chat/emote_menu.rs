@@ -34,6 +34,8 @@ const EMOJI: i32 = 32;
 const EMOTE: i32 = 40;
 /// The space around an emote.
 const PADDING: i32 = 8;
+/// The most room a picture takes.
+const PICTURE: (i32, i32) = (WIDTH - PADDING, EMOJI);
 /// How far out of view rows are kept.
 const MARGIN: f64 = 200.0;
 /// The view's height before it has one.
@@ -538,7 +540,7 @@ impl Menu {
     /// An emote's width in its row: its picture's, `EMOJI` high at most.
     fn emote_width(&self, e: &Emote) -> i32 {
         let room = self.0.room.as_ref();
-        let fit = room.and_then(|(_, room)| EmotePicture::fit(room, &e.name, EMOJI));
+        let fit = room.and_then(|(_, room)| EmotePicture::fit(room, &e.name, PICTURE));
         // One without a picture is its name.
         let w = fit.map_or(64, |((w, _), _)| w).min(WIDTH - PADDING);
         w.max(EMOJI - PADDING) + PADDING
@@ -672,7 +674,7 @@ impl Menu {
         match item {
             Item::Emote(e) => {
                 let room = self.0.room.as_ref();
-                let picture = room.and_then(|(_, r)| EmotePicture::new(r, &e.name, EMOJI));
+                let picture = room.and_then(|(_, r)| EmotePicture::new(r, &e.name, PICTURE));
                 match picture {
                     Some(picture) => picture.upcast(),
                     None => ui::line(&e.name, &[]).upcast(),

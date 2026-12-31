@@ -272,12 +272,12 @@ struct EmoteRow {
     picture: adw::Bin,
 }
 
-/// How high the listed emotes' pictures are.
+/// The listed emotes' pictures' sides.
 const PICTURE: i32 = 32;
 
 impl EmoteRow {
     fn show(&self, room: &emotes::Room, name: &str) {
-        let picture = EmotePicture::new(room, name, PICTURE);
+        let picture = EmotePicture::new(room, name, (PICTURE, PICTURE));
         self.picture.set_child(picture.as_ref());
     }
 }

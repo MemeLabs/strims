@@ -35,6 +35,35 @@ pub const TESTS: &[Test] = &[
     ("the_pointer_plays_an_emote", the_pointer_plays_an_emote),
 ];
 
+/// Not a test: `cargo test --release --test ui -- bench_emotes` says what 40
+/// emotes in motion take.
+pub const BENCH: Test = ("bench_emotes", bench_emotes);
+
+fn bench_emotes(app: &adw::Application) {
+    let line =
+        "PEPE:spin PEPE:pride PeepoRun PEPE:hyper PEPE:rain PEPE:jam:wide PEPE:slide PEPE:love";
+    let cpu = || -> u64 {
+        let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
+        let after = stat.rsplit(')').next().unwrap();
+        let ticks = after.split_whitespace().skip(11).take(2);
+        ticks.map(|t| t.parse::<u64>().unwrap()).sum()
+    };
+    for (what, bodies) in [("still", vec!["PEPE"; 5]), ("moving", vec![line; 5])] {
+        let chat = Chat::new(app, styled::assets(), &bodies);
+        settle(1000);
+        let (frames, before, at) = (chat.theater().frames(), cpu(), glib::monotonic_time());
+        settle(4000);
+        let secs = (glib::monotonic_time() - at) as f64 / 1e6;
+        println!(
+            "{what}: {} emotes, {:.0} frames/s, {:.0}% of a core",
+            chat.view.emotes_in_view().len(),
+            (chat.theater().frames() - frames) as f64 / secs,
+            (cpu() - before) as f64 / secs,
+        );
+        chat.window.destroy();
+    }
+}
+
 /// RGBA, multiplied by alpha.
 struct Pixels {
     width: usize,

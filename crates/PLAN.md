@@ -16,23 +16,16 @@ on it is in `CONVENTIONS.md`.
   Safari tab, in portrait and landscape, with the main panels swapped and
   not. Then set the layout's back-swipe guard from it: its band
   (`BACK_SWIPE_EDGE_PX`), or no guard.
-- Show emotes in the native apps with `strims-emote-stage`: a path
-  dependency in the Linux app, uniffi through `strims-mobile` in the
-  Android one. Each app gives a `Stage` its rooms' `AssetBundle`s and the
-  lines on the screen, and calls `Worker::frame` when it's woken and at
-  `Stage::next_change`. It draws the layers with a GPU texture for each
-  `Texture::id`, until `Stage::take_freed` names it.
-  - Linux: a paintable that puts the layers in GTK's scene graph.
-  - Android: layers cross uniffi as records, and pixels are read by
-    pointer.
-  - Both: a `Decoder` for GIFs and SVGs, and `Glyphs` for emoji.
+- Show emotes in the Android app with `strims-emote-stage`, through
+  `strims-mobile`'s uniffi, as the Linux app does (`src/ui/emotes`).
+  - Layers cross uniffi as records, and pixels are read by pointer.
+  - A `Decoder` for GIFs and SVGs, and `Glyphs` for emoji.
   - Then measure on a phone, with `compare --bench`'s chat of 40, and set
     `Limits::draw_rate` and `Limits::redraw_interval` from it.
 
 ### Linux app
 `apps/linux` follows the web UI's PC stories. In order: the composer and the
-messages, which share the inline drawing of emotes and wait for the shared
-renderer of their styles, then the rest.
+messages, which share the inline drawing of emotes, then the rest.
 
 - **Composer.**
   - Wrap the text.
@@ -45,7 +38,8 @@ renderer of their styles, then the rest.
     candidates in place; the whole word under the cursor is replaced; Tab
     works with the helper off.
 - **Messages.**
-  - Draw emote modifiers, custom emote styles and the room's style sheets.
+  - With the desktop's animations off, show `lag`, `slide` and `peek`, whose
+    first frames are empty: `Stage` stills are an emote's first moment.
   - Clicking an emote opens its details: picture, code, contributor, link.
   - Twitch, YouTube and AngelThump links show the service and channel, open
     in the app, and have an icon that opens the site; `strims://` links go to
@@ -54,12 +48,11 @@ renderer of their styles, then the rest.
     click anywhere in the message joins.
   - Tagged links take the tag's colour.
   - Viewer indicators: bar, dot, array or off.
-  - Failed whispers have an icon; timestamps a full-date tooltip; emotes
-    replay on hover; clicking a mentioned name also selects the author;
-    hidden emotes are dimmed.
+  - Failed whispers have an icon; timestamps a full-date tooltip; clicking a
+    mentioned name also selects the author; hidden emotes are dimmed.
 - **Chat settings.** Compact emote spacing, viewer indicator style, include
   mentions when focused, visibility of tagged users, emote previews in
-  completion, the modifiers switch.
+  completion.
 - **Translations.**
 - **Pictures given as URLs.** Decide whether to load them, which tells their
   hosts who is looking; embeds have no others.

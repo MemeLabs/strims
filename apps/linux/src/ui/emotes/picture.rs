@@ -77,21 +77,22 @@ glib::wrapper! {
 }
 
 impl EmotePicture {
-    /// The size an emote of `room`'s has at most `height` high, and how much
-    /// smaller than it is that is. None if the room has no such emote.
-    pub fn fit(room: &Room, name: &str, height: i32) -> Option<((i32, i32), f64)> {
+    /// The size an emote of `room`'s has within `most`, and how much smaller
+    /// than it is that is. None if the room has no such emote.
+    pub fn fit(room: &Room, name: &str, most: (i32, i32)) -> Option<((i32, i32), f64)> {
         let sizes = room.measure(&[Piece::emote(name, &[])], show(true));
         let (w, h) = sizes.into_iter().next()??;
         let (w, h) = (f64::from(w), f64::from(h));
-        let shrink = (f64::from(height) / h.max(1.0)).min(1.0);
+        let within = |most: i32, side: f64| f64::from(most) / side.max(1.0);
+        let shrink = within(most.0, w).min(within(most.1, h)).min(1.0);
         #[allow(clippy::cast_possible_truncation)]
         let size = ((w * shrink).ceil() as i32, (h * shrink).ceil() as i32);
         Some((size, shrink))
     }
 
-    /// An emote of `room`'s, at most `height` high.
-    pub fn new(room: &Room, name: &str, height: i32) -> Option<EmotePicture> {
-        let (size, shrink) = EmotePicture::fit(room, name, height)?;
+    /// An emote of `room`'s, `most` wide and high at most.
+    pub fn new(room: &Room, name: &str, most: (i32, i32)) -> Option<EmotePicture> {
+        let (size, shrink) = EmotePicture::fit(room, name, most)?;
         let picture: EmotePicture = glib::Object::builder()
             .property("halign", gtk::Align::Center)
             .property("valign", gtk::Align::Center)
