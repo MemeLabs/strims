@@ -4,7 +4,7 @@
 //! Draws hack/emote-compare/compare.py's cells and reports how far they are
 //! from Chromium's pictures of them, in DIR/index.html:
 //!
-//!     cargo run --release -p strims-emote-stage --example compare -- DIR [MODIFIER...]
+//!     cargo run --release -p strims-emote-stage --example compare -- DIR [--still] [MODIFIER...]
 //!     cargo run --release -p strims-emote-stage --example compare -- --bench DIR [CELL...]
 //!     cargo run --release -p strims-emote-stage --example compare -- --cases DIR
 //!     cargo run --release -p strims-emote-stage --example compare -- --fixture DIR
@@ -115,6 +115,7 @@ struct Theater {
     stage: Stage,
     painter: Painter,
     room: RoomId,
+    motion: bool,
 }
 
 /// SVGs as the script had Chromium draw them.
@@ -170,6 +171,7 @@ impl Theater {
             stage,
             painter: Painter::new(textures),
             room,
+            motion: true,
         }
     }
 
@@ -188,6 +190,7 @@ impl Theater {
         let pieces: Vec<Piece> = code.split(' ').map(piece).collect();
         let show = Show {
             animate_forever: true,
+            motion: self.motion,
             ..Show::default()
         };
         let line = self.stage.show(Duration::ZERO, self.room, &pieces, show);
@@ -246,7 +249,10 @@ fn main() {
         }
         [flag, dir] if flag == "--cases" => cases(Path::new(dir)),
         [flag, dir] if flag == "--fixture" => fixture(&Path::new(dir).join("web")),
-        [dir, only @ ..] => compare(Path::new(dir), only, &mut glyphs),
+        [dir, flag, only @ ..] if flag == "--still" => {
+            compare(Path::new(dir), only, false, &mut glyphs)
+        }
+        [dir, only @ ..] => compare(Path::new(dir), only, true, &mut glyphs),
         [] => panic!("usage: compare [--bench | --cases | --fixture] DIR [MODIFIER...]"),
     }
 }
@@ -283,13 +289,14 @@ fn number(cell: &serde_json::Value, key: &str) -> f32 {
     cell[key].as_f64().unwrap() as f32
 }
 
-fn compare(dir: &Path, only: &[String], glyphs: &mut Emoji) {
+fn compare(dir: &Path, only: &[String], motion: bool, glyphs: &mut Emoji) {
     let web = dir.join("web");
     let limits = Limits {
         draw_rate: 1 << 60,
         ..Limits::default()
     };
     let mut theater = Theater::new(&web, read_bundle(&web), limits);
+    theater.motion = motion;
     let cells: Vec<serde_json::Value> =
         serde_json::from_str(&std::fs::read_to_string(web.join("cells.json")).unwrap()).unwrap();
     let mut shots: Vec<(u32, u32, Vec<u8>, u32)> = Vec::new();

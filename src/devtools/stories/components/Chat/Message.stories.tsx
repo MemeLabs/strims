@@ -5,7 +5,7 @@ import "./chat.stories.scss";
 
 import React from "react";
 
-import { MessageState } from "../../../../apis/strims/chat/v1/chat.pb";
+import { MessageState, UIConfig_AnimateEmotes } from "../../../../apis/strims/chat/v1/chat.pb";
 import {
   MessageList,
   MessageListProps,
@@ -274,6 +274,15 @@ const stories: Story[] = [
     name: "Modifiers off",
     component: () => (
       <MessageStory messages={modifiers} options={{ uiConfig: { emoteModifiers: false } }} />
+    ),
+  },
+  {
+    name: "Modifiers still",
+    component: () => (
+      <MessageStory
+        messages={modifiers}
+        options={{ uiConfig: { animateEmotes: UIConfig_AnimateEmotes.ANIMATE_EMOTES_NEVER } }}
+      />
     ),
   },
   {

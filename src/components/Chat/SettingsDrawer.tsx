@@ -10,6 +10,7 @@ import { useForm } from "react-hook-form";
 import { Trans, useTranslation } from "react-i18next";
 
 import {
+  UIConfig_AnimateEmotes,
   UIConfig_ShowRemoved,
   UIConfig_SoundFile,
   UIConfig_UserPresenceIndicator,
@@ -44,6 +45,10 @@ interface SettingsFormData {
   autocompleteEmotePreview: boolean;
   taggedVisibility: boolean;
   hideNsfw: boolean;
+  animateEmotes: {
+    value: UIConfig_AnimateEmotes;
+    label: string;
+  };
   animateForever: boolean;
   formatterGreen: boolean;
   formatterEmote: boolean;
@@ -126,12 +131,28 @@ const SettingsDrawer: React.FC = () => {
     },
   ];
 
+  const animateEmotesOptions = [
+    {
+      value: UIConfig_AnimateEmotes.ANIMATE_EMOTES_SYSTEM,
+      label: t("chat.settings.animateSystem"),
+    },
+    {
+      value: UIConfig_AnimateEmotes.ANIMATE_EMOTES_ALWAYS,
+      label: t("chat.settings.animateAlways"),
+    },
+    {
+      value: UIConfig_AnimateEmotes.ANIMATE_EMOTES_NEVER,
+      label: t("chat.settings.animateNever"),
+    },
+  ];
+
   const [{ uiConfig }, { mergeUIConfig }] = useChat();
 
   const { control, getValues, reset } = useForm<SettingsFormData>({ mode: "onBlur" });
 
   useEffect(() => {
     const {
+      animateEmotes,
       showRemoved,
       userPresenceIndicator,
       notificationSoundFile,
@@ -140,6 +161,7 @@ const SettingsDrawer: React.FC = () => {
     } = uiConfig;
 
     reset({
+      animateEmotes: animateEmotesOptions.find(({ value }) => value === animateEmotes),
       showRemoved: showRemovedOptions.find(({ value }) => value === showRemoved),
       userPresenceIndicator: userPresenceIndicatorOptions.find(
         ({ value }) => value === userPresenceIndicator
@@ -157,6 +179,7 @@ const SettingsDrawer: React.FC = () => {
 
   const handleChange = () => {
     const {
+      animateEmotes: { value: animateEmotes },
       showRemoved: { value: showRemoved },
       userPresenceIndicator: { value: userPresenceIndicator },
       notificationSoundFile,
@@ -165,6 +188,7 @@ const SettingsDrawer: React.FC = () => {
     const values = pick(getValues(), primitivePropNames);
 
     mergeUIConfig({
+      animateEmotes,
       showRemoved,
       userPresenceIndicator,
       notificationSoundFile: notificationSoundFile
@@ -213,6 +237,15 @@ const SettingsDrawer: React.FC = () => {
             label={t("chat.settings.hideNsfw")}
             name="hideNsfw"
             onChange={handleChange}
+          />
+          <SelectInput
+            control={control}
+            label={t("chat.settings.animateEmotes")}
+            name="animateEmotes"
+            options={animateEmotesOptions}
+            onChange={handleChange}
+            isSearchable={false}
+            menuPortalTarget={ref.current}
           />
           <ToggleInput
             control={control}

@@ -7,6 +7,7 @@ import React from "react";
 
 import {
   IUIConfig,
+  UIConfig_AnimateEmotes,
   UIConfig_ShowRemoved,
   UIConfig_UserPresenceIndicator,
 } from "../../../../apis/strims/chat/v1/chat.pb";
@@ -39,6 +40,7 @@ const stories: Story[] = [
       <Settings
         uiConfig={{
           showTime: true,
+          animateEmotes: UIConfig_AnimateEmotes.ANIMATE_EMOTES_NEVER,
           compactEmoteSpacing: true,
           maxLines: 250,
           userPresenceIndicator: UIConfig_UserPresenceIndicator.USER_PRESENCE_INDICATOR_DOT,

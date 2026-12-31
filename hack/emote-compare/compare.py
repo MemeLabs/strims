@@ -13,7 +13,8 @@ the crate's `compare` example draw the same cells from the same asset bundle
 and write target/emote-compare/index.html: each cell's web picture, native
 picture and difference. `--only` keeps the cells whose modifiers are all
 named. `--styled` takes the "Styled emotes" story instead: emotes with CSS of
-their own, some beside each other.
+their own, some beside each other. `--still` has the browser ask for less motion,
+and compares every cell's still.
 
 With `--cases`, Chromium draws the pairs of style sheets in the crate's
 tests/data/same.json instead, on a page without the storybook. The report,
@@ -186,6 +187,7 @@ def main():
     p.add_argument("--times", nargs="*", type=int, default=[0, 200, 500, 1000, 1700], metavar="MS")
     p.add_argument("--scales", nargs="*", type=int, default=[1, 3])
     p.add_argument("--styled", action="store_true", help="compare the emotes with CSS of their own")
+    p.add_argument("--still", action="store_true", help="compare emotes that don't move")
     p.add_argument("--web-only", action="store_true", help="shoot the web's pictures, draw nothing")
     args = p.parse_args()
 
@@ -197,10 +199,15 @@ def main():
         p.error("--port is needed")
     if args.styled and args.only is not None:
         p.error("--styled takes every cell")
-    only = PROTOTYPED if args.only is None else args.only
+    only = ([] if args.still else PROTOTYPED) if args.only is None else args.only
+    if args.still:
+        # The second would show any that moves.
+        args.times = [0, 1700]
     if args.build:
         check.build()
     out = OUT / "styled" if args.styled else OUT
+    if args.still:
+        out = out / "still"
     web = out / "web"
     web.mkdir(parents=True, exist_ok=True)
     for old in web.glob("*x-*ms.png"):
@@ -211,6 +218,9 @@ def main():
             browser = check.Browser(check.find_chromium(None), work, 0, (1200, 1000), check.COMPARE_FLAGS)
             try:
                 story = "Styled%20emotes" if args.styled else "Native%20reference"
+                if args.still:
+                    browser.page.call("Emulation.setEmulatedMedia", {
+                        "features": [{"name": "prefers-reduced-motion", "value": "reduce"}]})
                 shoot(browser.page, base + STORY + story, args.times, args.scales, web)
                 bundle = browser.page.eval("document.getElementById('asset-bundle').dataset.base64")
                 (web / "bundle.binpb").write_bytes(base64.b64decode(bundle))
@@ -228,7 +238,7 @@ def main():
         return 0
     return subprocess.run(
         ["cargo", "run", "--release", "-q", "-p", "strims-emote-stage", "--example", "compare", "--", str(out),
-         *([] if args.styled else only)], cwd=ROOT).returncode
+         *(["--still"] if args.still else []), *([] if args.styled else only)], cwd=ROOT).returncode
 
 
 if __name__ == "__main__":

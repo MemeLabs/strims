@@ -1,7 +1,7 @@
 // Copyright 2022 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
   Emote,
@@ -15,8 +15,11 @@ import {
   UIConfigTag,
 } from "../../apis/strims/chat/v1/chat.pb";
 import { ChatStyles } from "../../contexts/Chat";
+import useMediaQuery from "../../hooks/useMediaQuery";
 import { createImageObjectURL } from "../../lib/image";
+import { REDUCED_MOTION, areEmotesAnimated } from "../../lib/motion";
 import { sanitizeStyleSheet } from "./modifierCSS";
+import { useStillEmotes, useStillModifiers } from "./stillImages";
 
 const toMimeType = (fileType: EmoteFileType): string => {
   switch (fileType) {
@@ -51,6 +54,14 @@ export const computeEmoteWidth = (e: Emote) => {
   }
 
   return width;
+};
+
+// In a layer, whose important rules count over any of a room's own.
+const stillRule = (scope: string) => {
+  const parts = ["chat__emote", "chat__emote_container"].flatMap((name) =>
+    ["", "::before", "::after"].map((pseudo) => `#${scope} .${name}${pseudo}`)
+  );
+  return `@layer still { ${parts.join(", ")} { animation: none !important; } }`;
 };
 
 export type ExtraRules = { [key: string]: PropList };
@@ -110,7 +121,7 @@ const defaultUIConfigIgnores: Map<string, UIConfigIgnore> = new Map();
 
 const StyleSheet: React.FC<StyleSheetProps> = ({
   id,
-  liveEmotes,
+  liveEmotes: allEmotes,
   styles,
   uiConfig,
   uiConfigHighlights = defaultUIConfigHighlights,
@@ -125,6 +136,12 @@ const StyleSheet: React.FC<StyleSheetProps> = ({
   const modifiersRef = useRef<HTMLStyleElement>(null);
   const [, setEmotes] = useState(new Map<Emote, EmoteState>());
   const scope = `chat-${id}`;
+
+  const isReduced = useMediaQuery(REDUCED_MOTION);
+  const isStill = !areEmotesAnimated(uiConfig.animateEmotes, isReduced);
+  const liveEmotes = useStillEmotes(allEmotes, isStill);
+  const allModifiers = useMemo(() => Array.from(styles.modifiers.values()), [styles]);
+  const modifiers = useStillModifiers(allModifiers, isStill);
 
   useLayoutEffect(() => {
     setEmotes((prev) => {
@@ -227,7 +244,6 @@ const StyleSheet: React.FC<StyleSheetProps> = ({
 
   useLayoutEffect(() => {
     setModifiers((prev) => {
-      const modifiers = Array.from(styles.modifiers.values());
       const removed = Array.from(prev.entries()).filter(([e]) => !modifiers.includes(e));
       if (removed.length === 0 && modifiers.every((m) => prev.has(m))) {
         return prev;
@@ -259,7 +275,7 @@ const StyleSheet: React.FC<StyleSheetProps> = ({
 
       return next;
     });
-  }, [styles]);
+  }, [modifiers]);
 
   useLayoutEffect(() => {
     deleteMatchingCSSRules(ref.current.sheet, (r) => r.cssText.includes("chat__message--tag_"));
@@ -348,6 +364,7 @@ const StyleSheet: React.FC<StyleSheetProps> = ({
     <>
       <style ref={ref} />
       <style ref={modifiersRef} />
+      {isStill && <style>{stillRule(scope)}</style>}
     </>
   );
 };

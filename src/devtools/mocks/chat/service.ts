@@ -38,6 +38,7 @@ export const defaultUIConfig: chatv1.IUIConfig = {
   autocompleteEmotePreview: true,
   taggedVisibility: false,
   hideNsfw: false,
+  animateEmotes: chatv1.UIConfig_AnimateEmotes.ANIMATE_EMOTES_SYSTEM,
   animateForever: true,
   formatterGreen: true,
   formatterEmote: true,
