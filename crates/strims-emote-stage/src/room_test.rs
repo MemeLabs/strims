@@ -139,4 +139,15 @@ fn a_room_is_bounded() {
     let typed: Vec<String> = room.modifier_names.keys().cloned().collect();
     assert_eq!(room.resolve("a", &typed).unwrap().images.len(), MAX_IMAGES);
     assert_eq!(room.problems().len(), MAX_PROBLEMS);
+
+    let mut many = modifier(1, "m", "");
+    let assets = &mut many.style_sheet.as_mut().unwrap().assets;
+    *assets = (0..MAX_IMAGES + 3)
+        .map(|i| strims_proto::chat::v1::style_sheet::Asset {
+            name: i.to_string(),
+            ..assets[0].clone()
+        })
+        .collect();
+    room.apply(bundle(vec![], vec![many]));
+    assert_eq!(room.modifiers[&1].value.assets.len(), MAX_IMAGES);
 }

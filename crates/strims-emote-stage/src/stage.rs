@@ -487,13 +487,15 @@ impl Stage {
             cost,
         });
         // Charged as it goes out, so that its view's next one waits its turn.
+        if let Some(view) = self.views.get(&view) {
+            self.turn = self.turn.max(view.spent);
+        }
         self.charge(view, cost);
         Some(job)
     }
 
     fn charge(&mut self, view: ViewId, cost: u64) {
         if let Some(view) = self.views.get_mut(&view) {
-            self.turn = self.turn.max(view.spent);
             view.spent = view.spent.saturating_add(cost);
         }
     }

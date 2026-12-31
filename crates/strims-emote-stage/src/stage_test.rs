@@ -273,10 +273,14 @@ fn freed_textures_are_told_of_once() {
     assert_eq!(t.stage.take_freed(), [0; 0]);
 }
 
-/// Draws as much as `rate` a second lets a worker, for `seconds` at 60 Hz.
-fn run(t: &mut Theater, views: &[ViewId], seconds: i64) -> (u64, BTreeMap<ViewId, usize>) {
+/// Draws as much as the stage lets a worker, for some seconds at 60 Hz.
+fn run(
+    t: &mut Theater,
+    views: &[ViewId],
+    seconds: std::ops::Range<i64>,
+) -> (u64, BTreeMap<ViewId, usize>) {
     let (mut cost, mut drawn) = (0, BTreeMap::new());
-    for n in 0..seconds * 60 {
+    for n in seconds.start * 60..seconds.end * 60 {
         t.frame(n * 1000 / 60, views);
         while let Some(job) = t.stage.next_job() {
             let view = t.stage.sent.last().unwrap().view;
@@ -289,33 +293,110 @@ fn run(t: &mut Theater, views: &[ViewId], seconds: i64) -> (u64, BTreeMap<ViewId
     (cost, drawn)
 }
 
-#[test]
-fn hostile_emotes_neither_use_up_nor_starve() {
-    // Longer than the test, so that nothing comes round.
+/// Some emotes that are heavy to draw, and after them one that isn't, whose
+/// pictures don't come round for 10 s.
+fn hostile(rate: u64, count: usize) -> (Theater, Vec<ViewId>) {
     let hue = HUE.replace("1s", "10s");
-    let modifiers = vec![modifier(2, "hue", &hue), modifier(3, "heavy", &heavy())];
+    let modifiers = vec![modifier(998, "hue", &hue), modifier(999, "heavy", &heavy())];
+    let emotes = (0..=count).map(|id| emote(id as u64, &format!("e{id}"), vec![]));
     let limits = Limits {
-        draw_rate: 2 << 20,
+        draw_rate: rate,
         ..Limits::default()
     };
-    let mut t = Theater::with(limits, vec![emote(1, "a", vec![])], modifiers);
-    let mut line = vec![Piece::emote("a", &["hue"])];
-    // Unlike each other, so that each has its own to draw.
-    line.extend((0..6).map(|i| Piece::Emote {
-        name: "a".to_owned(),
-        modifiers: [vec!["heavy".to_owned()], vec!["hue".to_owned(); i % 2]].concat(),
-    }));
-    let (_, views) = t.show(0, &line);
-    let seconds = 3;
-    let (cost, drawn) = run(&mut t, &views, seconds);
-    let most = limits.draw_rate * (seconds as u64 + 2);
+    let mut t = Theater::with(limits, emotes.collect(), modifiers);
+    let modified = |id| if id < count { "heavy" } else { "hue" };
+    let line = (0..=count).map(|id| Piece::emote(&format!("e{id}"), &[modified(id)]));
+    let (_, views) = t.show(0, &line.collect::<Vec<_>>());
+    (t, views)
+}
+
+#[test]
+fn hostile_emotes_neither_use_up_nor_starve() {
+    let (rate, seconds) = (4 << 20, 3);
+    let (mut t, views) = hostile(rate, 4);
+    let (cost, drawn) = run(&mut t, &views, 0..seconds);
+    let most = rate * (seconds as u64 + 2);
     assert!(cost < most, "{cost} of {most}");
     assert!(cost > most / 4, "{cost} of {most}");
     // Nearly every frame.
-    let light = drawn[&views[0]];
+    let light = drawn[&views[4]];
     assert!(light > 150, "{light}");
+    let heavy: Vec<usize> = views[..4].iter().map(|v| drawn[v]).collect();
+    let (least, most) = (heavy.iter().min().unwrap(), heavy.iter().max().unwrap());
+    assert!(*least > 2 && most - least < 3, "{heavy:?}");
     // What waits for the budget asks to be shown again when it's there.
     assert!(t.stage.next_change(ms(3000)).is_some());
+}
+
+#[test]
+fn a_view_that_was_away_takes_turns() {
+    let (mut t, views) = hostile(2 << 20, 2);
+    run(&mut t, &views[..2], 0..1);
+    run(&mut t, &views[..1], 1..4);
+    let (_, drawn) = run(&mut t, &views[..2], 4..6);
+    let (stayed, back) = (drawn[&views[0]], drawn[&views[1]]);
+    assert!(stayed > 2 && back.abs_diff(stayed) < 3, "{stayed} {back}");
+}
+
+#[test]
+fn the_budget_has_a_top_and_a_floor() {
+    let (mut t, _) = hostile(1 << 20, 1);
+    let still = Show {
+        motion: false,
+        ..Show::default()
+    };
+    let line = t
+        .stage
+        .show(ms(0), t.room, &[Piece::emote("e0", &["heavy"])], still);
+    let views: Vec<ViewId> = line.views.into_iter().flatten().collect();
+    t.frame(0, &[]);
+    t.frame(3_600_000, &[]);
+    assert_eq!(t.stage.budget.left, t.stage.budget.full());
+    // Even for what shows nothing yet.
+    t.stage.budget.left = -(3 << 19);
+    assert!(t.frame(3_600_000, &views)[0].is_late);
+    assert_eq!(t.draw(), 0);
+    let next = t.stage.next_change(ms(3_600_000)).unwrap();
+    t.frame(next.as_millis() + 1, &views);
+    assert!(next > ms(3_600_400) && t.stage.next_job().is_some());
+}
+
+#[test]
+fn a_job_awaited_for_long_is_for_each_spot_once() {
+    let mut t = Theater::new(vec![emote(1, "a", vec![])], vec![]);
+    let (_, views) = t.show(0, &[Piece::emote("a", &[]), Piece::emote("a", &[])]);
+    t.frame(0, &views);
+    let job = t.stage.next_job().unwrap();
+    for at in 0..50 {
+        assert!(t.stage.next_job().is_none());
+        t.frame(at, &views);
+    }
+    assert_eq!(t.stage.sent[0].spots.len(), 2);
+    t.stage.done(&t.painter.draw(job));
+    assert!(t.frame(50, &views).iter().all(|f| !f.is_late));
+}
+
+#[test]
+fn only_so_many_modifiers_count() {
+    let pad = |id: u64| modifier(id, &format!("m{id}"), ".this { padding-left: 1px }");
+    let mut t = Theater::new(vec![emote(99, "a", vec![])], (0..40).map(pad).collect());
+    let named = |range: std::ops::Range<usize>| Piece::Emote {
+        name: "a".to_owned(),
+        modifiers: range.map(|id| format!("m{id}")).collect(),
+    };
+    let mut unknown = named(100..100 + MAX_TYPED);
+    let Piece::Emote { modifiers, .. } = &mut unknown else {
+        panic!()
+    };
+    modifiers.push("m0".to_owned());
+    let (_, views) = t.show(0, &[named(0..40), unknown]);
+    let widths = [0, 1].map(|i| t.stage.layout(views[i]).unwrap().width);
+    let one = {
+        let (_, views) = t.show(0, &[named(0..0)]);
+        t.stage.layout(views[0]).unwrap().width
+    };
+    assert!(widths[0] > one);
+    assert_eq!(widths[1], one);
 }
 
 #[test]
