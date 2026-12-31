@@ -105,6 +105,11 @@ impl Modifier {
         &self.name
     }
 
+    /// Whether it styles emotes by what is beside them.
+    pub fn is_beside(&self) -> bool {
+        self.sheet.is_beside()
+    }
+
     /// The properties, at-rules and selectors that were skipped because this
     /// crate doesn't draw them.
     pub fn unsupported(&self) -> &[String] {
@@ -531,7 +536,7 @@ impl Emote {
         let Some((scene, clip)) = self.scene(time, scale, glyphs) else {
             return (Vec::new(), Vec::new());
         };
-        let mut placer = Placer::new(pictures, spots, self.id, scale);
+        let mut placer = Placer::new(pictures, spots, self.id);
         let layers = placer.layers(&scene, Matrix::scale(scale, scale), &clip);
         (layers, placer.finish())
     }

@@ -258,6 +258,19 @@ fn both([a, b, c]: Set, [x, y, z]: Set) -> Set {
     [a & x, b & y, c & z]
 }
 
+impl Complex {
+    /// Whether it tells what is beside an emote.
+    fn is_beside(&self) -> bool {
+        self.0.iter().any(|(joint, compound)| {
+            *joint == Joint::Next
+                || compound.0.iter().any(|simple| match simple {
+                    Simple::Not(list) | Simple::Has(list) => list.iter().any(Complex::is_beside),
+                    _ => false,
+                })
+        })
+    }
+}
+
 impl Family {
     fn all(&self) -> Set {
         self.0.each_ref().map(|chain| match chain.len() {
@@ -716,6 +729,12 @@ pub struct Sheet {
 }
 
 impl Sheet {
+    /// Whether what's beside an emote, or an emote this isn't on, matters.
+    pub fn is_beside(&self) -> bool {
+        let mut selectors = self.rules.iter().flat_map(|r| &r.selectors);
+        selectors.any(|s| s.complex.is_beside())
+    }
+
     /// A modifier's sheet, whose `.this` stands for `class`.
     pub fn scoped(css: &str, class: &Arc<str>, assets: &Assets) -> Result<Sheet, SheetError> {
         Sheet::read(css, &Scope::This(class), assets)

@@ -119,15 +119,11 @@ pub(crate) struct Onto<'a> {
 
 /// Where the pictures in layers come from.
 pub(crate) trait Shelf {
-    /// A part of an image. In its place there may be the whole of an earlier
-    /// layer, or nothing.
-    fn part(&mut self, image: &Image, part: Part) -> Option<Cut>;
+    /// A part of an image, or one of its size to go on with.
+    fn part(&mut self, image: &Image, part: Part) -> Option<Arc<Texture>>;
 
     /// A group drawn on a grid, or as it was on an earlier one.
     fn drawn(&mut self, group: &Group, grid: Grid) -> Option<(Arc<Texture>, Grid)>;
-
-    /// Told of the layer that shows the part last asked for.
-    fn shown(&mut self, _: &Layer) {}
 
     /// `group`'s layers, `matrix` onto the output and seen only in `clip`.
     fn layers(&mut self, group: &Group, matrix: Matrix, clip: &Polygon) -> Vec<Layer> {
@@ -189,16 +185,8 @@ pub(crate) trait Shelf {
                 let Some((part, matrix)) = cut(image, *rect, &onto) else {
                     return;
                 };
-                match self.part(image, part) {
-                    Some(Cut::Now(texture)) => {
-                        let before = out.len();
-                        push(texture, matrix, &onto, item.blend, out);
-                        if let Some(layer) = out.get(before) {
-                            self.shown(layer);
-                        }
-                    }
-                    Some(Cut::Before(layer)) => out.push(layer),
-                    None => {}
+                if let Some(texture) = self.part(image, part) {
+                    push(texture, matrix, &onto, item.blend, out);
                 }
             }
             Kind::Fills(_) | Kind::Shadow(_) => {
@@ -280,12 +268,6 @@ pub(crate) trait Shelf {
     }
 }
 
-/// A part of an image to show.
-pub(crate) enum Cut {
-    Now(Arc<Texture>),
-    Before(Layer),
-}
-
 /// The part of `image` that shows, halved while it's twice the size it
 /// shows at, and that part's matrix.
 fn cut(image: &Image, rect: Rect, onto: &Onto<'_>) -> Option<(Part, Matrix)> {
@@ -343,8 +325,8 @@ fn cut(image: &Image, rect: Rect, onto: &Onto<'_>) -> Option<(Part, Matrix)> {
 
 /// Draws what isn't kept yet.
 impl Shelf for Rasterizer<'_> {
-    fn part(&mut self, image: &Image, part: Part) -> Option<Cut> {
-        self.textures.part(image, part).map(Cut::Now)
+    fn part(&mut self, image: &Image, part: Part) -> Option<Arc<Texture>> {
+        self.textures.part(image, part)
     }
 
     fn drawn(&mut self, group: &Group, grid: Grid) -> Option<(Arc<Texture>, Grid)> {
@@ -374,18 +356,7 @@ impl<'a> Rasterizer<'a> {
 
     /// Draws `group`, and none that costs too much.
     pub fn draw(&mut self, group: &Group, grid: Grid) -> Option<Texture> {
-        let fills = |f: &[Fill]| f.len() as u64;
-        let steps = group
-            .items
-            .iter()
-            .fold(1 + 2 * group.filter.len() as u64, |n, i| match &i.kind {
-                Kind::Fills(f) => n + 1 + fills(f),
-                _ => n + 1,
-            })
-            + group.mask.as_ref().map_or(0, |m| 1 + fills(&m.fills));
-        self.left = self
-            .left
-            .checked_sub(steps * u64::from(grid.width) * u64::from(grid.height))?;
+        self.left = self.left.checked_sub(cost(group, &grid, false))?;
         let mut pixmap = Pixmap::new(grid.width, grid.height)?;
         let matrix = Matrix {
             a: grid.sx,
@@ -559,6 +530,22 @@ impl<'a> Rasterizer<'a> {
         }
         Some(())
     }
+}
+
+/// What drawing `group` costs, besides the shadows in it and, unless they're
+/// taken as large as it, the groups.
+pub(crate) fn cost(group: &Group, grid: &Grid, with_inner: bool) -> u64 {
+    fn steps(group: &Group, with_inner: bool) -> u64 {
+        let fills = |f: &[Fill]| f.len() as u64;
+        let items = group.items.iter().map(|i| match &i.kind {
+            Kind::Fills(f) => 1 + fills(f),
+            Kind::Group(inner) if with_inner => 1 + steps(inner, true),
+            _ => 1,
+        });
+        let mask = group.mask.as_ref().map_or(0, |m| 1 + fills(&m.fills));
+        1 + 2 * group.filter.len() as u64 + items.sum::<u64>() + mask
+    }
+    steps(group, with_inner) * u64::from(grid.width) * u64::from(grid.height)
 }
 
 fn push(

@@ -10,7 +10,7 @@ use strims_base::time::Duration;
 
 use super::*;
 use crate::{
-    Decoder, Emote, Modifier, ModifierSource, Neighbors, NoGlyphs, Options, Source, flatten,
+    Decoder, Emote, Layer, Modifier, ModifierSource, Neighbors, NoGlyphs, Options, Source, flatten,
 };
 
 const FILM: &[u8] = include_bytes!("../tests/data/apng/split.png");
@@ -156,6 +156,28 @@ fn what_moves_goes_on_while_nothing_is_drawn() {
     assert_eq!(later[0].texture.id(), first[0].texture.id());
     let left = |layers: &[Layer]| layers[0].bounds().x;
     assert!((left(&later) - left(&first) - 50.0).abs() < 1.0);
+}
+
+#[test]
+fn a_picture_that_comes_late_shows() {
+    let css = ".this { animation: k 1s linear infinite }
+        @keyframes k { 0% { filter: hue-rotate(0deg) } 100% { filter: hue-rotate(360deg) } }";
+    let emote = emote(still(20), css);
+    let mut screen = Screen::new(Textures::new());
+    let mut late: Option<Drawn> = None;
+    for ms in 0..10 {
+        // What was asked for at the last frame is done after this one.
+        let (layers, mut jobs) = screen.place(&emote, ms * 16);
+        assert_eq!(
+            (layers.len(), jobs[0].is_blank()),
+            ((ms > 1).into(), ms < 2)
+        );
+        if let Some(drawn) = late {
+            screen.pictures.keep(&drawn);
+            screen.spots.show(drawn.job().spot(), &drawn);
+        }
+        late = Some(screen.painter.draw(jobs.remove(0)));
+    }
 }
 
 #[test]

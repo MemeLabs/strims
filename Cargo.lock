@@ -2299,6 +2299,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "strims-emote-stage"
+version = "0.1.0"
+dependencies = [
+ "png",
+ "proptest",
+ "prost",
+ "serde_json",
+ "strims-base",
+ "strims-emote",
+ "strims-proto",
+ "tiny-skia",
+ "ttf-parser",
+]
+
+[[package]]
 name = "strims-golden"
 version = "0.1.0"
 dependencies = [

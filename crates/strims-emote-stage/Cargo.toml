@@ -1,0 +1,23 @@
+[package]
+name = "strims-emote-stage"
+description = "The emotes on an app's screen: rooms' emotes placed on its UI thread and drawn on another"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+strims-base.workspace = true
+strims-emote.workspace = true
+strims-proto.workspace = true
+
+[dev-dependencies]
+prost.workspace = true
+proptest.workspace = true
+serde_json.workspace = true
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
+png = "0.18"
+ttf-parser = "0.25"

@@ -18,6 +18,9 @@ pub const MAX_FRAMES: u32 = 512;
 /// The most bytes a PNG's frames can take once decoded.
 pub const MAX_PNG_BYTES: u64 = 32 << 20;
 
+/// What reading a pixel from a file costs, next to cutting one.
+pub(crate) const READING: u64 = 4;
+
 pub(crate) fn next_id() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     NEXT.fetch_add(1, Ordering::Relaxed)
@@ -254,6 +257,11 @@ impl Image {
     fn film(&self) -> Option<&Film> {
         let film = self.origin.film.get()?.as_ref()?;
         (self.frame.is_none() && film.ends.len() > 1).then_some(film)
+    }
+
+    /// Whether its file, if it has one, has been read.
+    pub(crate) fn is_read(&self) -> bool {
+        self.origin.film.get().is_some()
     }
 
     /// Whether its file was found damaged.
@@ -526,8 +534,7 @@ impl Textures {
             }
         };
         for (frame, texture) in frames.iter().enumerate() {
-            // Reading a pixel takes a few times what cutting it does.
-            self.made += 4 * u64::from(size.0) * u64::from(size.1);
+            self.made += READING * u64::from(size.0) * u64::from(size.1);
             let image = Image {
                 origin: image.origin.clone(),
                 frame: Some(frame),

@@ -7,9 +7,8 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
-use crate::Layer;
-use crate::image::{Image, Part, Parts, Texture, Textures};
-use crate::raster::{Cache, Cut, Grid, Rasterizer, Shelf};
+use crate::image::{Image, Part, Parts, READING, Texture, Textures};
+use crate::raster::{Cache, Grid, Rasterizer, Shelf};
 use crate::scene::Group;
 
 /// The most drawings that can't be made remembered of an emote.
@@ -35,10 +34,30 @@ pub struct Job {
 }
 
 impl Job {
+    /// [`crate::Emote::id`] of the emote it is for.
+    pub fn emote(&self) -> u64 {
+        self.emote
+    }
+
     /// Which of its emote's pictures it's for: a later job for the same one
     /// takes its place.
     pub fn spot(&self) -> usize {
         self.spot
+    }
+
+    /// About what it will take, as [`Drawn::cost`] counts it.
+    pub fn cost(&self) -> u64 {
+        match &self.want {
+            Want::Part(image, part) => {
+                let area = |w: u32, h: u32| u64::from(w) * u64::from(h);
+                let read = match image.is_read() {
+                    true => 0,
+                    false => READING * area(image.width(), image.height()),
+                };
+                read + area(part.width, part.height)
+            }
+            Want::Group(group) => crate::raster::cost(&group.0, &group.1, true),
+        }
     }
 
     /// Whether nothing shows until it's done.
@@ -217,21 +236,46 @@ impl Pictures {
     }
 }
 
+#[derive(Clone)]
 enum Spot {
     Empty,
-    Part(Box<Layer>, Image),
+    Part(Image, Part, Arc<Texture>),
     Group(Shape, Arc<Texture>, Grid),
 }
 
 /// What tells one group from another whatever is animated in it.
 type Shape = (usize, usize, bool);
 
+fn shape(group: &Group) -> Shape {
+    (group.items.len(), group.filter.len(), group.mask.is_some())
+}
+
 /// What one showing of an emote last showed, to go on with until what comes
 /// next is drawn.
 #[derive(Default)]
-pub struct Spots {
-    list: Vec<Spot>,
-    scale: f32,
+pub struct Spots(Vec<Spot>);
+
+impl Spots {
+    /// Shows a job done at the spot it, or one that [is the same](Job::is_same),
+    /// was for. What comes next may be on its way already.
+    pub fn show(&mut self, spot: usize, drawn: &Drawn) {
+        let Some(texture) = drawn.texture.clone() else {
+            return;
+        };
+        self.set(
+            spot,
+            match &drawn.job.want {
+                Want::Part(image, part) => Spot::Part(image.clone(), *part, texture),
+                Want::Group(group) => Spot::Group(shape(&group.0), texture, group.1),
+            },
+        );
+    }
+
+    fn set(&mut self, at: usize, spot: Spot) {
+        if let Some(old) = self.0.get_mut(at) {
+            *old = spot;
+        }
+    }
 }
 
 /// Takes the pictures there are, and asks for those there aren't.
@@ -241,53 +285,31 @@ pub(crate) struct Placer<'a> {
     emote: u64,
     next: usize,
     jobs: Vec<Job>,
-    part: Option<Image>,
 }
 
 impl<'a> Placer<'a> {
-    pub fn new(
-        pictures: &'a mut Pictures,
-        spots: &'a mut Spots,
-        emote: u64,
-        scale: f32,
-    ) -> Placer<'a> {
-        if spots.scale != scale {
-            // Whole layers are only right where they were.
-            for spot in &mut spots.list {
-                if matches!(spot, Spot::Part(..)) {
-                    *spot = Spot::Empty;
-                }
-            }
-            spots.scale = scale;
-        }
+    pub fn new(pictures: &'a mut Pictures, spots: &'a mut Spots, emote: u64) -> Placer<'a> {
         Placer {
             pictures,
             spots,
             emote,
             next: 0,
             jobs: Vec::new(),
-            part: None,
         }
     }
 
     pub fn finish(self) -> Vec<Job> {
-        self.spots.list.truncate(self.next);
+        self.spots.0.truncate(self.next);
         self.jobs
     }
 
     fn spot(&mut self) -> usize {
         let at = self.next;
         self.next += 1;
-        if self.spots.list.len() < self.next {
-            self.spots.list.push(Spot::Empty);
+        if self.spots.0.len() < self.next {
+            self.spots.0.push(Spot::Empty);
         }
         at
-    }
-
-    fn set(&mut self, at: usize, spot: Spot) {
-        if let Some(old) = self.spots.list.get_mut(at) {
-            *old = spot;
-        }
     }
 
     fn ask(&mut self, spot: usize, want: Want, blank: bool) {
@@ -301,19 +323,24 @@ impl<'a> Placer<'a> {
 }
 
 impl Shelf for Placer<'_> {
-    fn part(&mut self, image: &Image, part: Part) -> Option<Cut> {
+    fn part(&mut self, image: &Image, part: Part) -> Option<Arc<Texture>> {
         let at = self.spot();
         if image.is_bad() {
-            self.set(at, Spot::Empty);
+            self.spots.set(at, Spot::Empty);
             return None;
         }
         let ready = image.whole(part);
         if let Some(texture) = ready.or_else(|| self.pictures.parts.find(image, part)) {
-            self.part = Some(image.clone());
-            return Some(Cut::Now(texture));
+            let spot = Spot::Part(image.clone(), part, texture.clone());
+            self.spots.set(at, spot);
+            return Some(texture);
         }
-        let before = match self.spots.list.get(at) {
-            Some(Spot::Part(layer, of)) if of.is_of(image) => Some(Cut::Before((**layer).clone())),
+        // A sprite's frame before this one goes where this one will.
+        let size = |p: &Part| (p.level, p.width, p.height);
+        let before = match self.spots.0.get(at) {
+            Some(Spot::Part(of, p, texture)) if of.is_of(image) && size(p) == size(&part) => {
+                Some(texture.clone())
+            }
             _ => None,
         };
         self.ask(at, Want::Part(image.clone(), part), before.is_none());
@@ -322,30 +349,25 @@ impl Shelf for Placer<'_> {
 
     fn drawn(&mut self, group: &Group, grid: Grid) -> Option<(Arc<Texture>, Grid)> {
         let at = self.spot();
-        let shape = (group.items.len(), group.filter.len(), group.mask.is_some());
         let own = self.pictures.own(self.emote);
         if let Some(texture) = own.drawn.find(group, &grid) {
-            self.set(at, Spot::Group(shape, texture.clone(), grid));
+            let spot = Spot::Group(shape(group), texture.clone(), grid);
+            self.spots.set(at, spot);
             return Some((texture, grid));
         }
         if own.refused.iter().any(|(g, r)| *r == grid && g == group) {
-            self.set(at, Spot::Empty);
+            self.spots.set(at, Spot::Empty);
             return None;
         }
-        let before = match self.spots.list.get(at) {
-            Some(Spot::Group(s, texture, grid)) if *s == shape => Some((texture.clone(), *grid)),
+        let before = match self.spots.0.get(at) {
+            Some(Spot::Group(s, texture, grid)) if *s == shape(group) => {
+                Some((texture.clone(), *grid))
+            }
             _ => None,
         };
         let want = Want::Group(Box::new((group.clone(), grid)));
         self.ask(at, want, before.is_none());
         before
-    }
-
-    fn shown(&mut self, layer: &Layer) {
-        if let Some(image) = self.part.take() {
-            let at = self.next.saturating_sub(1);
-            self.set(at, Spot::Part(Box::new(layer.clone()), image));
-        }
     }
 }
 
