@@ -59,10 +59,20 @@ data class RoomAssets(
   fun since(old: RoomAssets): AssetBundle {
     // By identity: comparing them would read all their pictures.
     fun <T> changed(now: Map<Long, T>, then: Map<Long, T>) = now.filter { (id, it) -> then[id] !== it }.values.toList()
-    val ids = emotesById.keys + modifiersById.keys
+    // Of two with one name the later counts, and a delta can only add at the end.
+    fun reordered(now: Set<Long>, then: Set<Long>) = now.toList() != (then intersect now).toList() + (now - then)
+    val removed = (old.emotesById.keys - emotesById.keys) + (old.modifiersById.keys - modifiersById.keys)
+    // A removed id goes from both kinds, and the other may have it now.
+    if (
+      removed.any { it in emotesById || it in modifiersById } ||
+        reordered(emotesById.keys, old.emotesById.keys) ||
+        reordered(modifiersById.keys, old.modifiersById.keys)
+    ) {
+      return AssetBundle(emotes = emotesById.values.toList(), modifiers = modifiersById.values.toList())
+    }
     return AssetBundle(
       is_delta = true,
-      removed_ids = (old.emotesById.keys + old.modifiersById.keys - ids).toList(),
+      removed_ids = removed.toList(),
       emotes = changed(emotesById, old.emotesById),
       modifiers = changed(modifiersById, old.modifiersById),
     )

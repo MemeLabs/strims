@@ -111,6 +111,12 @@ class ChatStateTest {
     assertEquals(AssetBundle(is_delta = true, removed_ids = listOf(1), emotes = listOf(c)), delta.since(old))
     val new = old + AssetBundle(emotes = listOf(a))
     assertEquals(AssetBundle(is_delta = true, removed_ids = listOf(2, 3)), new.since(old))
+    // An id given to a modifier isn't the emote's any more.
+    val moved = old + AssetBundle(is_delta = true, removed_ids = listOf(1), modifiers = listOf(wide.copy(id = 1)))
+    assertEquals(AssetBundle(emotes = listOf(b), modifiers = listOf(wide, wide.copy(id = 1))), moved.since(old))
+    // Of two with one name the later counts.
+    val turned = old + AssetBundle(emotes = listOf(b, a), modifiers = listOf(wide))
+    assertEquals(AssetBundle(emotes = listOf(b, a), modifiers = listOf(wide)), turned.since(old))
   }
 
   @Test

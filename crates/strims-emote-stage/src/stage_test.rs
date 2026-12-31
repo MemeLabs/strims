@@ -99,6 +99,8 @@ fn a_size_is_known_before_anything_is_drawn() {
     let sizes: Vec<_> = line.views.iter().map(|v| size(*v)).collect();
     assert_eq!(sizes, [Some((46.0, 20.0)), None, None]);
     assert_eq!(line.views.iter().flatten().count(), 2);
+    let mut alone = |name| t.stage.measure(t.room, name).map(|l| (l.width, l.height));
+    assert_eq!([alone("a"), alone("none")], [Some((26.0, 20.0)), None]);
 
     let views: Vec<ViewId> = line.views.into_iter().flatten().collect();
     let frames = t.frame(0, &views);

@@ -18,9 +18,11 @@ import androidx.compose.runtime.RememberObserver
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -29,7 +31,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.invalidateDraw
@@ -60,10 +64,14 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+
+/** How many emotes are measured at a time: a frame may have to wait for them. */
+private const val MEASURED = 16
 
 /** How far outside an emote's box its modifiers can paint. */
 private val REACH = 160.dp
@@ -85,6 +93,9 @@ class Emotes(
   private var layers = emptyMap<ULong, List<EmoteLayer>>()
   internal val surfaces = LinkedHashSet<EmoteSurface>()
   private var closed = false
+
+  /** Whether something lies over all of them, which then stay as they are. */
+  var covered by mutableStateOf(false)
 
   /** The room of [topic], kept until [keep] leaves it out. */
   fun room(topic: Topic): EmoteRoom = rooms.getOrPut(topic) { EmoteRoom(this, stage.value.openRoom()) }
@@ -121,8 +132,21 @@ class Emotes(
   internal fun size(view: ULong): DpSize? =
     if (closed) null else stage.value.size(view)?.let { DpSize(it.width.dp, it.height.dp) }
 
-  internal fun sizes(room: ULong, names: List<String>): List<DpSize?> =
-    stage.value.sizes(room, names).map { size -> size?.let { DpSize(it.width.dp, it.height.dp) } }
+  /** The room each of these emotes takes up, but for those that can't be shown. */
+  internal suspend fun sizes(room: ULong, names: Collection<String>): Map<String, DpSize> =
+    withContext(reading) {
+      buildMap {
+        try {
+          for (some in names.chunked(MEASURED)) {
+            for ((name, size) in some.zip(stage.value.sizes(room, some))) {
+              if (size != null) put(name, DpSize(size.width.dp, size.height.dp))
+            }
+          }
+        } catch (_: IllegalStateException) {
+          // Closed meanwhile.
+        }
+      }
+    }
 
   internal fun hide(line: ULong) {
     if (closed) return
@@ -133,6 +157,7 @@ class Emotes(
   /** Draws the frames as they're due. */
   internal suspend fun run() {
     while (true) {
+      if (covered) snapshotFlow { covered }.first { !it }
       val next = withFrameNanos { if (stage.isInitialized()) frame().next else null }
       if (next == null) {
         wakes.receive()
@@ -252,6 +277,10 @@ class EmoteRoom internal constructor(internal val emotes: Emotes, internal val i
   internal var version by mutableIntStateOf(0)
     private set
 
+  /** The room each emote takes up. */
+  internal var sizes by mutableStateOf(emptyMap<String, DpSize>())
+    private set
+
   private val applying = Mutex()
   private var applied = RoomAssets()
 
@@ -265,13 +294,12 @@ class EmoteRoom internal constructor(internal val emotes: Emotes, internal val i
         applied = assets
         if (changes.emotes.isEmpty() && changes.modifiers.isEmpty() && changes.removed_ids.isEmpty()) return@withLock
         val changed = emotes.apply(id, changes)
-        if (changed || changes.emotes.isNotEmpty() || changes.removed_ids.isNotEmpty()) version++
+        val gone = !changes.is_delta || changes.removed_ids.isNotEmpty()
+        if (changed || changes.emotes.isNotEmpty() || gone) version++
         emotes.wake()
+        sizes = emotes.sizes(id, assets.emotes.keys)
       }
     }
-
-  /** The room each of these emotes takes up, null if it can't be shown. */
-  internal fun sizes(names: List<String>): List<DpSize?> = emotes.sizes(id, names)
 }
 
 /** The emotes the app shows, if not a chat's own. */
@@ -359,13 +387,20 @@ internal class EmoteSurface(private val emotes: Emotes) {
     return surface.localPositionOf(place, Offset.Zero)
   }
 
+  /** The spots that may paint where the surface is in the window. */
   fun visible(): List<EmoteSpot> {
-    val size = place?.takeIf { it.isAttached }?.size ?: return emptyList()
+    val surface = place?.takeIf { it.isAttached } ?: return emptyList()
+    val shown = surface.boundsInWindow()
+    if (shown.isEmpty) return emptyList()
+    val window = shown.translate(-surface.positionInWindow())
     val reach = REACH.value * density
     return spots.filter { spot ->
       val at = offset(spot) ?: return@filter false
       val (width, height) = spot.place!!.size
-      at.x < size.width + reach && at.x + width > -reach && at.y < size.height + reach && at.y + height > -reach
+      at.x < window.right + reach &&
+        at.x + width > window.left - reach &&
+        at.y < window.bottom + reach &&
+        at.y + height > window.top - reach
     }
   }
 
@@ -447,7 +482,11 @@ internal fun EmoteView(view: ULong, size: DpSize, label: String, modifier: Modif
   DisposableEffect(surface, spot) {
     surface?.spots?.add(spot)
     emotes?.wake()
-    onDispose { surface?.spots?.remove(spot) }
+    onDispose {
+      surface?.spots?.remove(spot)
+      surface?.invalidate()
+      emotes?.wake()
+    }
   }
   Box(
     modifier

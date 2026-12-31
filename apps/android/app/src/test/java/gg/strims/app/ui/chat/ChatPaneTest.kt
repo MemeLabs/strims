@@ -63,9 +63,11 @@ import gg.strims.ppspp.proto.EmoteImage
 import gg.strims.ppspp.proto.EmoteScale
 import gg.strims.ppspp.proto.Message
 import gg.strims.ppspp.proto.Message.DirectoryRef
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.awaitCancellation
 import okio.ByteString
 import okio.ByteString.Companion.encodeUtf8
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -77,10 +79,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
-@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [36], qualifiers = "w844dp-h390dp-land-mdpi")
 class ChatPaneTest {
   @get:Rule val compose = createComposeRule()
@@ -89,6 +89,7 @@ class ChatPaneTest {
   private val room = Topic(Topic.Type.Room, "room".encodeUtf8())
   private val listing = Listing(embed = Listing.Embed(id = "a"))
   private var videoTaps = 0
+  private val emotes = Emotes(reading = EmptyCoroutineContext)
   private var whispered = ""
   private var opened: DirectoryItem? = null
   private val state = mutableStateOf(chat())
@@ -117,6 +118,8 @@ class ChatPaneTest {
       )
   }
 
+  @After fun close() = emotes.close()
+
   private val actions =
     object : ChatActions {
       override fun openWhispers(peer: ByteString, networkKey: ByteString, alias: String) {
@@ -137,7 +140,7 @@ class ChatPaneTest {
     left: Boolean = false,
   ) = compose.setContent {
     val outside = remember { OutsideTouches() }
-    CompositionLocalProvider(LocalOutsideTouches provides outside, LocalChatOnLeft provides left) {
+    CompositionLocalProvider(LocalOutsideTouches provides outside, LocalChatOnLeft provides left, LocalEmotes provides emotes) {
       Row(Modifier.fillMaxSize()) {
         val video = @Composable {
           Box(Modifier.weight(1f).fillMaxHeight().outsideChat(outside).testTag("video").clickable { videoTaps++ })
@@ -163,6 +166,16 @@ class ChatPaneTest {
 
   /** The composer's button, whose label the menu's first category has too. */
   private fun toggleEmotes() = compose.onAllNodesWithContentDescription("Emotes").onFirst().performClick()
+
+  @Test
+  fun `its emotes stop while something lies over it`() {
+    val drawer = DrawerState(open = true)
+    show(400, drawer = drawer)
+    for (covered in listOf(true, false)) {
+      drawer.covered = covered
+      assertEquals(covered, compose.runOnIdle { emotes.covered })
+    }
+  }
 
   @Test
   @Config(qualifiers = "w1280dp-h800dp-land-mdpi")

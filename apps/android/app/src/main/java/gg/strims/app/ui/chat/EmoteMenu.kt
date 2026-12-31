@@ -157,11 +157,8 @@ fun EmoteMenu(
   val groups = emojiGroups()
   val emotesTitle = tr(R.string.chat_drawers_emotes)
   val room = LocalEmoteRoom.current
-  val all =
-    remember(assets, room, room?.version) {
-      val names = assets.emotes.keys.toList()
-      names.zip(room?.sizes(names).orEmpty()) { name, size -> size?.let { Sized(name, it) } }.filterNotNull()
-    }
+  val sizes = room?.sizes.orEmpty()
+  val all = remember(assets, sizes) { assets.emotes.keys.mapNotNull { name -> sizes[name]?.let { Sized(name, it) } } }
   val categories =
     remember(all, groups, state.query, config.ui.hidden_emotes, emotesTitle) {
       val query = state.query.trim()

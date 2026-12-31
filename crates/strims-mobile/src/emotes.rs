@@ -10,7 +10,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use prost::Message;
 use strims_base::time::Duration;
-use strims_emote::{Glyph, Glyphs, Image, LineMetrics, Texture};
+use strims_emote::{Glyph, Glyphs, Image, Layout, LineMetrics, Texture};
 use strims_emote_stage::{Decoders, Limits, LineId, Piece, RoomId, Show, Stage, ViewId, Worker};
 use strims_proto::chat::v1::AssetBundle;
 
@@ -249,13 +249,8 @@ impl EmoteStage {
         let mut inner = self.lock();
         let mut out = Vec::with_capacity(names.len());
         for name in &names {
-            let piece = [Piece::emote(name, &[])];
-            let line = inner
-                .stage
-                .show(Duration::ZERO, RoomId(room), &piece, Show::default());
-            let view = line.views.first().copied().flatten();
-            out.push(view.and_then(|v| inner.size(v)));
-            inner.stage.hide(line.id);
+            let layout = inner.stage.measure(RoomId(room), name);
+            out.push(layout.map(EmoteSize::from));
         }
         inner.tell(RoomId(room));
         out
@@ -277,11 +272,7 @@ impl EmoteStage {
 
 impl Inner {
     fn size(&self, view: ViewId) -> Option<EmoteSize> {
-        let layout = self.stage.layout(view)?;
-        Some(EmoteSize {
-            width: layout.width,
-            height: layout.height,
-        })
+        self.stage.layout(view).map(EmoteSize::from)
     }
 
     fn frame(&mut self, now: Duration, scale: f32, views: Vec<u64>) -> EmoteFrames {
@@ -332,6 +323,15 @@ impl Inner {
             tracing::warn!("emote style {:?}: {}", problem.name, problem.what);
         }
         *told = problems.len();
+    }
+}
+
+impl From<Layout> for EmoteSize {
+    fn from(layout: Layout) -> EmoteSize {
+        EmoteSize {
+            width: layout.width,
+            height: layout.height,
+        }
     }
 }
 

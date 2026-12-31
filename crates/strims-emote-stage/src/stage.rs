@@ -367,6 +367,25 @@ impl Stage {
         Line { id, views }
     }
 
+    /// The room an emote takes up by itself, without showing it.
+    pub fn measure(&mut self, room: RoomId, name: &str) -> Option<Layout> {
+        let assets = self.rooms.get_mut(&room)?;
+        let script = Script {
+            room,
+            show: Show::default(),
+            pieces: Vec::new(),
+            views: Vec::new(),
+            hovered: None,
+        };
+        match Actor::new(assets, &Piece::emote(name, &[]), &script, None) {
+            Actor::Emote(own) => {
+                let emote = own.build(None, None, self.limits.redraw_interval)?;
+                Some(emote.layout())
+            }
+            _ => None,
+        }
+    }
+
     /// Takes a line off the stage.
     pub fn hide(&mut self, line: LineId) {
         let Some(script) = self.lines.remove(&line) else {

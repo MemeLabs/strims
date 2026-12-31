@@ -163,6 +163,7 @@ private fun Suggestions(
   onSelect: (Suggestion) -> Unit,
 ) {
   val shape = RoundedCornerShape(3.2.dp)
+  val previews = remember(config.ui) { config.ui.copy(animate_forever = true) }
   EmoteSurface(
     modifier
       .padding(start = 5.dp, end = 10.dp)
@@ -194,7 +195,7 @@ private fun Suggestions(
           ) {
             val emote = assets.emotes[suggestion.value].takeIf { type == Suggestion.Type.Emote }
             if (emote != null && config.ui.autocomplete_emote_preview) {
-              EmoteView(emote.name, config.ui, Modifier.padding(end = 7.dp))
+              EmoteView(emote.name, previews, Modifier.padding(end = 7.dp))
             }
             BasicText(suggestion.value, style = style)
           }

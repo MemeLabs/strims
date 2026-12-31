@@ -36,6 +36,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -134,6 +135,7 @@ fun ChatPane(
   val drafts = remember { mutableStateMapOf<Topic, TextFieldValue>() }
   val emotes = remember { EmoteMenuState() }
   val pictures = rememberEmotes()
+  LaunchedEffect(pictures, drawer) { snapshotFlow { drawer.covered }.collect { pictures.covered = it } }
   val carousel = remember { CarouselPlace() }
   val keyboard = LocalSoftwareKeyboardController.current
   val thread = state.activeThread

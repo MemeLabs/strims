@@ -5,7 +5,10 @@ package gg.strims.app.ui.chat
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -13,16 +16,24 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performFirstLinkClick
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import gg.strims.app.chat.ChatConfig
 import gg.strims.app.chat.ChatMessage
+import gg.strims.app.chat.ChatThread
 import gg.strims.app.chat.RoomAssets
 import gg.strims.app.chat.Topic
 import gg.strims.ppspp.proto.AssetBundle
@@ -49,12 +60,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.GraphicsMode
 
 private const val SIDE = 30
 
 @RunWith(RobolectricTestRunner::class)
-@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [36], qualifiers = "mdpi")
 class EmotesTest {
   /** The system's scale of its animations' durations. */
@@ -98,31 +107,47 @@ class EmotesTest {
   private var config by mutableStateOf(ChatConfig())
   private var dimmed by mutableStateOf(false)
 
-  private fun show(first: Message) {
-    message = first
-    val topic = Topic(Topic.Type.Room, "a".encodeUtf8())
+  private val topic = Topic(Topic.Type.Room, "a".encodeUtf8())
+  private val actions = MessageActions({}, {}, {})
+  private var shift by mutableStateOf(0.dp)
+
+  private fun inRoom(content: @Composable () -> Unit) =
     compose.setContent {
       CompositionLocalProvider(LocalEmotes provides emotes) {
         val emotes = rememberEmotes()
-        CompositionLocalProvider(LocalEmoteRoom provides rememberEmoteRoom(emotes, topic, assets)) {
-          EmoteSurface(Modifier.size(300.dp)) {
-            message?.let {
-              val actions = MessageActions({}, {}, {})
-              ChatMessageView(ChatMessage(1, it), false, true, config, null, dimmed, actions)
-            }
-          }
+        CompositionLocalProvider(LocalEmoteRoom provides rememberEmoteRoom(emotes, topic, assets), content)
+      }
+    }
+
+  private fun show(first: Message) {
+    message = first
+    inRoom {
+      Box(Modifier.size(300.dp).clipToBounds()) {
+        EmoteSurface(Modifier.size(300.dp).offset { IntOffset(shift.roundToPx(), 0) }) {
+          message?.let { ChatMessageView(ChatMessage(1, it), false, true, config, null, dimmed, actions) }
         }
       }
     }
   }
 
+  private fun list(messages: List<Message>) = inRoom {
+    val thread =
+      ChatThread(topic, "n".encodeUtf8(), messages = messages.mapIndexed { i, it -> ChatMessage(i.toLong(), it) })
+    Messages(thread, config, null, actions, {}, {}, Modifier.size(300.dp))
+  }
+
   private fun message(vararg emotes: Entities.Emote, spoiler: Entities.Spoiler? = null) =
     Message(body = "a b c d e", nick = "n", entities = Entities(emotes = emotes.toList(), spoilers = listOfNotNull(spoiler)))
 
-  /** How many px of the screen are the color. */
+  /** How many px of the screen are the color, once all of it is drawn. */
   private fun count(color: Int): Int {
     compose.waitForIdle()
     compose.runOnUiThread { emotes.settle() }
+    return shown(color)
+  }
+
+  /** How many are as the app has drawn it by itself. */
+  private fun shown(color: Int): Int {
     val shot = compose.onRoot().captureToImage().asAndroidBitmap()
     val pixels = IntArray(shot.width * shot.height)
     shot.getPixels(pixels, 0, shot.width, 0, 0, shot.width, shot.height)
@@ -211,6 +236,74 @@ class EmotesTest {
     assertEquals(true, moves(AnimateEmotes.ANIMATE_EMOTES_SYSTEM, 0.5f))
     assertEquals(true, moves(AnimateEmotes.ANIMATE_EMOTES_ALWAYS, 0f))
     assertEquals(false, moves(AnimateEmotes.ANIMATE_EMOTES_NEVER, 1f))
+  }
+
+  @Test
+  fun aSpoilerClosedAgainHidesItsEmoteAtOnce() {
+    assets += AssetBundle(emotes = listOf(emote(1, "red", Color.RED)))
+    list(listOf(message(Entities.Emote(Bounds(6, 7), "red"), spoiler = Entities.Spoiler(Bounds(4, 9)))))
+    compose.waitForIdle()
+    assertEquals(0, shown(Color.RED))
+    fun toggle() =
+      compose.onNode(hasText("a b", substring = true)).performFirstLinkClick {
+        (it.item as? LinkAnnotation.Clickable)?.tag == "spoiler"
+      }
+    toggle()
+    compose.waitUntil(5_000) { shown(Color.RED) == SIDE * SIDE }
+    toggle()
+    compose.waitForIdle()
+    assertEquals(0, shown(Color.RED))
+  }
+
+  @Test
+  fun emotesFollowTheirMessagesAsTheyScroll() {
+    assets += AssetBundle(emotes = listOf(emote(1, "red", Color.RED), emote(2, "blue", Color.BLUE)))
+    // The newest is blue, and the oldest.
+    list(List(40) { message(Entities.Emote(Bounds(2, 3), if (it % 39 == 0) "blue" else "red")) })
+    val whole = SIDE * SIDE
+    compose.waitUntil(5_000) { shown(Color.BLUE) == whole && shown(Color.RED) > whole }
+    val list = compose.onNode(hasScrollToIndexAction())
+    list.performScrollToIndex(20)
+    compose.waitUntil(5_000) { shown(Color.BLUE) == 0 && shown(Color.RED) > whole }
+    list.performScrollToIndex(39)
+    compose.waitUntil(5_000) { shown(Color.BLUE) == whole }
+    list.performScrollToIndex(0)
+    compose.waitUntil(5_000) { shown(Color.BLUE) == whole && shown(Color.RED) > whole }
+  }
+
+  @Test
+  fun onlyEmotesInViewAreDrawn() {
+    assets += AssetBundle(emotes = listOf(sprite(1, "both", Color.RED, Color.BLUE)))
+    show(message(Entities.Emote(Bounds(2, 3), "both")))
+    compose.waitUntil(5_000) { shown(Color.RED) == SIDE * SIDE }
+    fun drawn() = compose.runOnIdle { emotes.surfaces.sumOf { it.visible().size } }
+    assertEquals(1, drawn())
+    shift = 300.dp
+    assertEquals(0, drawn())
+    shift = 0.dp
+    assertEquals(1, drawn())
+    compose.waitUntil(5_000) { shown(Color.RED) == SIDE * SIDE }
+
+    // Something over them stops them, and they go on from there without it.
+    emotes.covered = true
+    compose.waitForIdle()
+    now += 600_000_000
+    compose.mainClock.advanceTimeBy(2_000)
+    assertEquals(SIDE * SIDE, shown(Color.RED))
+    emotes.covered = false
+    compose.waitUntil(5_000) { shown(Color.BLUE) == SIDE * SIDE }
+  }
+
+  @Test
+  fun aRoomKnowsTheSizesOfItsEmotes() {
+    assets += AssetBundle(emotes = List(40) { emote(it + 1L, "e$it", Color.RED) })
+    show(message())
+    fun sizes() = compose.runOnIdle { emotes.room(topic).sizes }
+    assertEquals(40, sizes().size)
+    assertEquals((SIDE + 6).dp, sizes()["e39"]?.width)
+    assets += AssetBundle(is_delta = true, removed_ids = listOf(40))
+    assertEquals(null, sizes()["e39"])
+    assertEquals(39, sizes().size)
   }
 
   @Test
