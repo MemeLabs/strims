@@ -124,8 +124,8 @@ fn a_damaged_file_is_asked_for_once() {
 fn the_host_reads_other_files() {
     struct Sized(u32);
     impl Decoder for Sized {
-        fn decode(&mut self, file: &[u8]) -> Option<Image> {
-            assert_eq!(file, b"GIF");
+        fn decode(&mut self, file: &[u8], width: u32, height: u32) -> Option<Image> {
+            assert_eq!((file, width, height), (b"GIF".as_slice(), 20, 20));
             Some(still(self.0))
         }
     }

@@ -16,17 +16,18 @@ use crate::testing::{bundle, emote, modifier};
 
 const SOON: Wait = Wait::from_secs(20);
 
-/// Reads "ok" and is slow to give up on the rest.
-struct Slow;
+/// Reads "ok" and gives up on the rest.
+struct Reader;
 
-impl Decoder for Slow {
-    fn decode(&mut self, file: &[u8]) -> Option<Image> {
-        let still = Image::from_rgba(20, 20, vec![200; 20 * 20 * 4]).ok();
+impl Decoder for Reader {
+    fn decode(&mut self, file: &[u8], width: u32, height: u32) -> Option<Image> {
+        let data = vec![200; (width * height * 4) as usize];
+        let still = Image::from_rgba(width, height, data).ok();
         still.filter(|_| file == b"ok")
     }
 }
 
-/// Emotes "a", a PNG, "gif", which Slow reads, and "bad".
+/// Emotes "a", a PNG, "gif", which Reader reads, and "bad".
 fn stage() -> (Stage, Vec<ViewId>) {
     let file = |id, name: &str, data: &[u8]| {
         let mut e = emote(id, name, vec![]);
@@ -69,7 +70,7 @@ fn settle(
 fn it_wakes_the_app_for_what_it_draws() {
     let (mut stage, views) = stage();
     let (wake, woken) = channel();
-    let mut worker = Worker::spawn(Some(Box::new(Slow)), move || wake.send(()).unwrap()).unwrap();
+    let mut worker = Worker::spawn(Some(Box::new(Reader)), move || wake.send(()).unwrap()).unwrap();
     let frames = settle(&mut worker, &mut stage, &views, &woken);
     let shown: Vec<bool> = frames
         .iter()
@@ -82,11 +83,43 @@ fn it_wakes_the_app_for_what_it_draws() {
     assert_eq!(shown, [true, true, false]);
 }
 
+/// Doesn't finish a file until its worker is told to stop.
+struct Stuck {
+    begun: Sender<()>,
+    stop: Receiver<Arc<AtomicBool>>,
+}
+
+impl Decoder for Stuck {
+    fn decode(&mut self, _: &[u8], _: u32, _: u32) -> Option<Image> {
+        self.begun.send(()).unwrap();
+        let stop = self.stop.recv_timeout(SOON).unwrap();
+        while !stop.load(Ordering::Relaxed) {
+            std::thread::yield_now();
+        }
+        None
+    }
+}
+
+#[test]
+fn dropped_in_the_middle_it_leaves_the_rest() {
+    let (mut stage, views) = stage();
+    let (begun, began) = channel();
+    let (give, stop) = channel();
+    let mut worker = Worker::spawn(Some(Box::new(Stuck { begun, stop })), || {}).unwrap();
+    worker.frame(&mut stage, Duration::ZERO, 1.0, &views, &mut NoGlyphs);
+    began.recv_timeout(SOON).unwrap();
+    give.send(worker.stop.clone()).unwrap();
+    give.send(worker.stop.clone()).unwrap();
+    drop(worker);
+    // Of two files to decode.
+    assert!(began.try_recv().is_err());
+}
+
 #[test]
 fn it_ends_when_dropped() {
     let (mut stage, views) = stage();
     let (wake, woken) = channel();
-    let mut worker = Worker::spawn(Some(Box::new(Slow)), move || {
+    let mut worker = Worker::spawn(Some(Box::new(Reader)), move || {
         // The app may have gone.
         let _ = wake.send(());
     })

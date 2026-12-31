@@ -78,7 +78,8 @@ SEEK = """(async () => {
 })()"""
 
 
-# Each SVG asset as a PNG of its natural size, which apps decode their own way.
+# Each SVG asset as a PNG as large as its view box, which is the size its bundle
+# gives. Apps decode them their own way.
 SVGS = """(async () => {
   const out = {};
   for (const [name, svg] of Object.entries(%s)) {
@@ -86,8 +87,9 @@ SVGS = """(async () => {
     img.src = "data:image/svg+xml;base64," + svg;
     await img.decode();
     const canvas = document.createElement("canvas");
-    [canvas.width, canvas.height] = [img.naturalWidth, img.naturalHeight];
-    canvas.getContext("2d").drawImage(img, 0, 0);
+    const box = new DOMParser().parseFromString(atob(svg), "image/svg+xml").documentElement.viewBox.baseVal;
+    [canvas.width, canvas.height] = [box.width, box.height];
+    canvas.getContext("2d").drawImage(img, 0, 0, box.width, box.height);
     out[name] = canvas.toDataURL("image/png").split(",")[1];
   }
   return JSON.stringify(out);
@@ -189,7 +191,7 @@ def main():
 
     if args.cases:
         shoot_cases()
-        return subprocess.run(["cargo", "run", "--release", "-q", "-p", "strims-emote", "--example", "compare",
+        return subprocess.run(["cargo", "run", "--release", "-q", "-p", "strims-emote-stage", "--example", "compare",
                                "--", "--cases", str(OUT)], cwd=ROOT).returncode
     if args.port is None:
         p.error("--port is needed")
@@ -225,7 +227,7 @@ def main():
     if args.web_only:
         return 0
     return subprocess.run(
-        ["cargo", "run", "--release", "-q", "-p", "strims-emote", "--example", "compare", "--", str(out),
+        ["cargo", "run", "--release", "-q", "-p", "strims-emote-stage", "--example", "compare", "--", str(out),
          *([] if args.styled else only)], cwd=ROOT).returncode
 
 

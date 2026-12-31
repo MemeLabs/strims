@@ -347,6 +347,36 @@ fn a_waiting_picture_is_announced() {
 }
 
 #[test]
+fn few_jobs_go_out_at_a_time() {
+    let plain = (0..MAX_SENT as u64 + 9).map(|id| emote(id, &format!("e{id}"), vec![]));
+    let mut t = Theater::new(plain.collect(), vec![modifier(999, "heavy", &heavy())]);
+    let go_out = |t: &mut Theater, line: Vec<Piece>| {
+        let (line, views) = t.show(0, &line);
+        t.frame(0, &views);
+        let jobs: Vec<Job> = std::iter::from_fn(|| t.stage.next_job()).collect();
+        for job in &jobs {
+            t.stage.done(&t.painter.draw(job.clone()));
+        }
+        t.stage.hide(line);
+        jobs
+    };
+    let names = (0..MAX_SENT + 9).map(|id| format!("e{id}"));
+    let line: Vec<Piece> = names.map(|name| Piece::emote(&name, &[])).collect();
+    assert_eq!(go_out(&mut t, line).len(), MAX_SENT);
+
+    let names = (0..20).map(|id| format!("e{id}"));
+    let line: Vec<Piece> = names.map(|name| Piece::emote(&name, &["heavy"])).collect();
+    t.stage.budget.left = i64::MAX;
+    let jobs = go_out(&mut t, line);
+    let largest = jobs.iter().map(Job::cost).max().unwrap();
+    let cost: u64 = jobs.iter().map(Job::cost).sum();
+    assert!(
+        (MAX_SENT_COST..MAX_SENT_COST + largest).contains(&cost),
+        "{cost}"
+    );
+}
+
+#[test]
 fn closing_a_room_ends_its_lines() {
     let mut t = Theater::new(vec![emote(1, "a", vec![])], vec![]);
     let (_, views) = t.show(0, &[Piece::emote("a", &[])]);

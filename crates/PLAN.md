@@ -16,14 +16,18 @@ on it is in `CONVENTIONS.md`.
   Safari tab, in portrait and landscape, with the main panels swapped and
   not. Then set the layout's back-swipe guard from it: its band
   (`BACK_SWIPE_EDGE_PX`), or no guard.
-- Show emote modifiers in the native apps with `strims-emote`: a path
+- Show emotes in the native apps with `strims-emote-stage`: a path
   dependency in the Linux app, uniffi through `strims-mobile` in the
-  Android one. The host decodes images other than PNGs, keeps a GPU
-  texture for each `Texture::id`, draws emoji (`Glyphs`) and sleeps until
-  `Emote::next_change`. It passes an emote's own CSS
-  (`Modifier::for_emote`), its default modifiers, and what stands before
-  and after it in the message (`Neighbors`). Then measure gold's redraws
-  on a phone, and set `Options::redraw_interval` from it.
+  Android one. Each app gives a `Stage` its rooms' `AssetBundle`s and the
+  lines on the screen, and calls `Worker::frame` when it's woken and at
+  `Stage::next_change`. It draws the layers with a GPU texture for each
+  `Texture::id`, until `Stage::take_freed` names it.
+  - Linux: a paintable that puts the layers in GTK's scene graph.
+  - Android: layers cross uniffi as records, and pixels are read by
+    pointer.
+  - Both: a `Decoder` for GIFs and SVGs, and `Glyphs` for emoji.
+  - Then measure on a phone, with `compare --bench`'s chat of 40, and set
+    `Limits::draw_rate` and `Limits::redraw_interval` from it.
 
 ### Video
 - **Services.**

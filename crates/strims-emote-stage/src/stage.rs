@@ -539,7 +539,7 @@ impl Stage {
     }
 
     /// The ids of textures that were in layers and won't be again, once the
-    /// app has let go of the layers themselves.
+    /// app has let go of the layers themselves. They add up until it's asked.
     pub fn take_freed(&mut self) -> Vec<u64> {
         let gone = self.given.iter().filter(|(_, t)| t.strong_count() == 0);
         let gone: Vec<u64> = gone.map(|(id, _)| *id).collect();

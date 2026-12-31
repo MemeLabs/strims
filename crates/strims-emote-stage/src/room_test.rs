@@ -130,4 +130,13 @@ fn a_room_is_bounded() {
     let many = (0..MAX_ENTRIES as u64 + 9).map(|id| modifier(id, &format!("m{id}"), ""));
     room.apply(bundle(vec![], many.collect()));
     assert_eq!(room.modifiers.len(), MAX_ENTRIES);
+
+    let mut room = Room::new();
+    let mut a = emote(1, "a", vec![]);
+    a.images = vec![a.images[0].clone(); MAX_IMAGES + 3];
+    let bad = (0..MAX_PROBLEMS as u64 + 9).map(|id| modifier(id, &format!("m{id}"), "}"));
+    room.apply(bundle(vec![a], bad.collect()));
+    let typed: Vec<String> = room.modifier_names.keys().cloned().collect();
+    assert_eq!(room.resolve("a", &typed).unwrap().images.len(), MAX_IMAGES);
+    assert_eq!(room.problems().len(), MAX_PROBLEMS);
 }

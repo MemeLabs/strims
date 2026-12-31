@@ -140,9 +140,9 @@ impl Film {
 
 /// The host's reader of images that aren't PNGs.
 pub trait Decoder: Send {
-    /// The picture in `file`, none if it can't be read. It is only drawn if
-    /// it's as large as it was said to be.
-    fn decode(&mut self, file: &[u8]) -> Option<Image>;
+    /// The picture in `file`, none if it can't be read. It has to be `width`
+    /// by `height`, as its room says it is.
+    fn decode(&mut self, file: &[u8], width: u32, height: u32) -> Option<Image>;
 }
 
 impl PartialEq for Image {
@@ -513,7 +513,10 @@ impl Textures {
                 }
                 match pixels {
                     Pixels::Png(file) => Image::from_png(file).ok(),
-                    Pixels::Other(file) => self.decoder.as_mut().and_then(|d| d.decode(file)),
+                    Pixels::Other(file) => self
+                        .decoder
+                        .as_mut()
+                        .and_then(|d| d.decode(file, image.width(), image.height())),
                     Pixels::Here(_) => None,
                 }
             }

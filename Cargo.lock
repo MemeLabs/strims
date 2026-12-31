@@ -2289,13 +2289,10 @@ dependencies = [
  "cssparser",
  "png",
  "proptest",
- "prost",
  "serde_json",
  "strims-base",
- "strims-proto",
  "thiserror",
  "tiny-skia",
- "ttf-parser",
 ]
 
 [[package]]
