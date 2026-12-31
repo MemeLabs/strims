@@ -36,6 +36,8 @@
 mod decoders;
 mod room;
 mod stage;
+#[cfg(feature = "decoders")]
+mod svg_cost;
 #[cfg(test)]
 mod testing;
 mod worker;

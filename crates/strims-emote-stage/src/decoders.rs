@@ -11,6 +11,8 @@ use resvg::usvg::{self, ImageHrefResolver, Options, Resolvers, Tree};
 use strims_base::time::Duration;
 use strims_emote::{Decoder, Image, MAX_FRAMES, MAX_PNG_BYTES};
 
+use crate::svg_cost;
+
 /// The largest SVG read, in bytes: what it can ask for grows with its size.
 const MAX_SVG_BYTES: usize = 256 << 10;
 /// How deep an SVG's elements go, by what they use too: they're read and drawn
@@ -18,6 +20,9 @@ const MAX_SVG_BYTES: usize = 256 << 10;
 const MAX_SVG_DEPTH: u32 = 64;
 /// The most pixels along an SVG's side.
 const MAX_SVG_SIDE: u32 = 2048;
+/// The most an SVG may take to draw, in about pixels painted: a full picture's
+/// 64 times over at its largest.
+const MAX_SVG_COST: f32 = 268_435_456.0;
 /// How long a GIF's frame shows if it says less than two hundredths of a
 /// second, as in browsers.
 const DEFAULT_DELAY: Duration = Duration::from_millis(100);
@@ -51,11 +56,19 @@ fn read_gif(file: &[u8], width: u32, height: u32) -> Option<Image> {
     let (w, h) = (usize::try_from(width).ok()?, usize::try_from(height).ok()?);
     let mut canvas = vec![0u8; w * h * 4];
     let mut frames: Vec<(Image, Duration)> = Vec::new();
+    let (mut read, mut pixels) = (0, Vec::new());
     // A file cut short shows what there is of it.
-    while let Ok(Some(frame)) = reader.read_next_frame() {
+    while let Ok(Some(frame)) = reader.next_frame_info() {
+        let frame = frame.clone();
+        // A frame may be larger than the picture, and is read whole.
+        read += u64::from(frame.width) * u64::from(frame.height) * 4;
         let count = frames.len() as u64 + 1;
-        if count > u64::from(MAX_FRAMES) || count * canvas.len() as u64 > MAX_PNG_BYTES {
+        if count > u64::from(MAX_FRAMES) || read.max(count * canvas.len() as u64) > MAX_PNG_BYTES {
             return None;
+        }
+        pixels.resize(reader.buffer_size(), 0);
+        if reader.read_into_buffer(&mut pixels).is_err() {
+            break;
         }
         let under = (frame.dispose == DisposalMethod::Previous).then(|| canvas.clone());
         let (left, top) = (usize::from(frame.left), usize::from(frame.top));
@@ -71,7 +84,7 @@ fn read_gif(file: &[u8], width: u32, height: u32) -> Option<Image> {
             }
         };
         rows(&mut canvas, &mut |line, y| {
-            let source = frame.buffer.get(y * row..y * row + shown);
+            let source = pixels.get(y * row..y * row + shown);
             let source = source.unwrap_or_default().as_chunks::<4>().0;
             for (under, over) in line.as_chunks_mut::<4>().0.iter_mut().zip(source) {
                 if over[3] != 0 {
@@ -116,7 +129,11 @@ fn read_svg(file: &[u8], width: u32, height: u32) -> Option<Image> {
     let mut pixmap = Pixmap::new(width, height)?;
     let size: usvg::Size = tree.size();
     let (x, y) = (width as f32 / size.width(), height as f32 / size.height());
-    resvg::render(&tree, Transform::from_scale(x, y), &mut pixmap.as_mut());
+    let scale = Transform::from_scale(x, y);
+    if !svg_cost::is_within(tree.root(), scale, (width, height), MAX_SVG_COST) {
+        return None;
+    }
+    resvg::render(&tree, scale, &mut pixmap.as_mut());
     Image::from_premultiplied(width, height, pixmap.take()).ok()
 }
 

@@ -184,16 +184,84 @@ fn an_svg_made_to_break_its_reader_is_refused() {
             .is_none()
     );
     // Each of them twice the one before.
-    let doubled: String = (1..60)
-        .map(|i| {
-            format!(
-                r##"<g id="a{i}"><use xlink:href="#a{p}"/><use xlink:href="#a{p}"/></g>"##,
-                p = i - 1
-            )
-        })
-        .collect();
-    let doubled = svg(&format!(r#"<path id="a0" d="M0 0h1v1z"/>{doubled}"#));
-    let _ = Decoders.decode(doubled.as_bytes(), 8, 8);
+    let doubled = svg(&doubled(r#"<path id="a0" d="M0 0h1v1z"/>"#, 60));
+    assert!(!decode(doubled));
+}
+
+/// `a0`, and then each twice the one before.
+fn doubled(first: &str, times: u32) -> String {
+    let uses = (1..=times).map(|i| {
+        let p = i - 1;
+        format!(r##"<g id="a{i}"><use href="#a{p}"/><use href="#a{p}"/></g>"##)
+    });
+    first.to_owned() + &uses.collect::<String>()
+}
+
+/// A small file whose picture would take long to draw is refused at once,
+/// by whichever way it asks for the work.
+#[test]
+fn an_svg_that_takes_too_long_to_draw_is_refused() {
+    let side = 1024;
+    let decode = |inside: &str| {
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="{side}" height="{side}">{inside}</svg>"#
+        );
+        assert!(svg.len() <= MAX_SVG_BYTES);
+        Decoders.decode(svg.as_bytes(), side, side).is_some()
+    };
+    let full = r#"d="M0 0h1024v1024H0z""#;
+    // As much as pictures ask for.
+    assert!(decode(&format!("<path {full}/>").repeat(50)));
+    assert!(decode(
+        &"<path d='M9 9h20v20z' stroke='red'/>".repeat(2_000)
+    ));
+    let blur = r#"<filter id="f"><feGaussianBlur stdDeviation="3"/></filter>"#;
+    assert!(decode(&format!(r#"{blur}<path filter="url(#f)" {full}/>"#)));
+
+    let twice = |first: &str| doubled(first, 14);
+    let many = |each: &str| (0..500).map(|_| each).collect::<String>();
+    let zigzag = "L1024 1024L0 0".repeat(15_000);
+    for hostile in [
+        twice(&format!(r#"<path id="a0" {full}/>"#)),
+        twice(&format!(r#"<g id="a0" opacity=".5"><path {full}/></g>"#)),
+        format!("<path {full} fill-opacity='.5'/>").repeat(3_000),
+        doubled(&format!(r#"<path id="a0" d="M0 0{zigzag}z"/>"#), 2),
+        format!(
+            "{blur}{}",
+            many(&format!(r#"<path filter="url(#f)" {full}/>"#))
+        ),
+        format!(
+            r#"<clipPath id="c"><path {full}/></clipPath>{}"#,
+            many(&format!(r#"<g clip-path="url(#c)"><path {full}/></g>"#))
+        ),
+        format!(
+            r#"<mask id="m"><path {full}/></mask>{}"#,
+            many(&format!(r#"<g mask="url(#m)"><path {full}/></g>"#))
+        ),
+        // A pattern's picture isn't held to the size of what it fills.
+        format!(
+            r#"<pattern id="p" width="9000" height="9000" patternUnits="userSpaceOnUse"><path {full}/></pattern>{}"#,
+            many(r#"<path fill="url(#p)" d="M0 0h1v1z"/>"#)
+        ),
+        many(&format!(
+            r#"<path {full} fill="none" stroke="red" stroke-dasharray=".01"/>"#
+        )),
+    ] {
+        assert!(!decode(&hostile), "{}", hostile.get(..200).unwrap());
+    }
+}
+
+#[test]
+fn a_gifs_frames_larger_than_its_picture_count_in_full() {
+    let gif = |frames| {
+        gif(
+            1,
+            None,
+            &vec![frame((0, 0, 1024, 1024), 0, 10, DisposalMethod::Keep); frames],
+        )
+    };
+    assert!(Decoders.decode(&gif(8), 1, 1).is_some());
+    assert!(Decoders.decode(&gif(9), 1, 1).is_none());
 }
 
 proptest! {
